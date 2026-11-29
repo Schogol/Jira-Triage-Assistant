@@ -14,6 +14,12 @@ with JiTA.changelog.parse; tests/changelog-check.js fails the build on any line 
 node tests/release.js patch --fix "..." (or minor --feature "...") does the first three: see tests/README.md.
 -->
 
+## 3.58.4 (2026-11-29)
+
+### Fixed issues
+
+- Defect checklist: when the bug report's Reproduction Steps field is empty, steps written into the defect's own field tick the steps item. Before, the player's description was taken for the report's steps, and the item could stay open.
+
 ## 3.58.3 (2026-11-29)
 
 ### Fixed issues

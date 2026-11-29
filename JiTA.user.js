@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name        Jira Triage Assistant
-// @version     3.58.3
+// @version     3.58.4
 // @author      ISD BH Schogol, ISD Tulwar
 // @description Adds a Translate, Assign to GM, Convert to Defect and Close button to Jira, parses Log Files submitted from the EVE client, suggests similar existing defects on bug reports, and (on a defect) lists the open bug reports that best match it, brings back Jira's detail view (the issue list beside the open issue), and reads + translates text you select in screenshot attachments (in-browser OCR)
 // @updateURL   https://github.com/Schogol/Jira-Triage-Assistant/raw/main/JiTA.user.js
@@ -11,8 +11,8 @@
 // @match       https://fenriscreations.atlassian.net/wiki*
 // @match       https://*.cdn.prod.atlassian-dev.net/*
 // @require     https://ajax.googleapis.com/ajax/libs/jquery/3.7.1/jquery.min.js#sha256=/JqT3SQfawRcv/BIHPThkBvs0OEvtFFmqPF/lYI/Cxo=
-// @resource    changelog https://raw.githubusercontent.com/Schogol/Jira-Triage-Assistant/main/CHANGELOG.md?v=3.58.3
-// @resource    settingswindow https://raw.githubusercontent.com/Schogol/Jira-Triage-Assistant/main/settings-window.json?v=3.58.3
+// @resource    changelog https://raw.githubusercontent.com/Schogol/Jira-Triage-Assistant/main/CHANGELOG.md?v=3.58.4
+// @resource    settingswindow https://raw.githubusercontent.com/Schogol/Jira-Triage-Assistant/main/settings-window.json?v=3.58.4
 // @grant       GM_getResourceText
 // @grant       GM_addStyle
 // @grant       GM_getValue
@@ -16027,14 +16027,16 @@ JiTA.checklist = {
     },
     // The bug report, as the items compare with it. `ids` are the defect's custom fields (_ids): the report's steps are read
     // from its steps field, when this Jira has one, else from its description; and its EVE Server and EVE Build, the
-    // player's, which the conversion copies to the defect.
+    // player's, which the conversion copies to the defect. A steps field the player left empty means the report has no
+    // steps: up to v3.58.3 its description's lists or "Reproduction Steps" section were taken for them then, and a defect
+    // that kept a line of the player's text could never tick its steps, however they were written.
     _readSource: function (key, ids) {
         var C = JiTA.checklist, more = [ids && ids.steps, ids && ids.server, ids && ids.build].filter(function (x) { return !!x; });
         return JiTA.leadduty._get('/rest/api/3/issue/' + encodeURIComponent(key) + '?fields=summary,description,labels,attachment' + (more.length ? ',' + more.join(',') : '')).then(function (iss) {
             var f = (iss && iss.fields) || {}, field = function (id) { return id ? C._val(f[id]) : ''; };
             return {
                 key: key, summary: f.summary || '', desc: JiTA.util.toPlainText(f.description), labels: f.labels || [],
-                steps: C._steps(f.description, ids && ids.steps ? f[ids.steps] : null), eveServer: field(ids && ids.server), eveBuild: field(ids && ids.build),
+                steps: ids && ids.steps ? JiTA.util.toPlainText(f[ids.steps]) : C._steps(f.description, null), eveServer: field(ids && ids.server), eveBuild: field(ids && ids.build),
                 attachments: (f.attachment || []).map(function (a) { return { filename: a.filename, size: a.size, content: a.content }; })
             };
         });
