@@ -57,7 +57,7 @@ global.JiTA = {
 };
 JiTA.link.attachDuplicate = eval(S.members(src, 'JiTA.link', ['attachDuplicate'])).attachDuplicate;
 const realAttach = JiTA.link.attachDuplicate;
-Object.assign(JiTA.ui, eval(S.members(src, 'JiTA.ui', ['render', 'renderReports', 'renderReporterReports', 'renderSimilarReports', '_markDupButton', '_linkReport', '_attachReportButton'])));
+Object.assign(JiTA.ui, eval(S.members(src, 'JiTA.ui', ['render', 'renderReports', 'renderReporterReports', 'renderSimilarReports', '_markDupButton', '_linkReport', '_attachReportButton', '_dupOf'])));
 Object.assign(JiTA.ui, {
     currentKey: null, reporterMode: false, simReportsMode: false, trendMode: false, modeOverride: null,
     _ensurePanel() {}, _syncFilterBtn() {}, _filterTerms: () => [], renderLogLink() {}, renderExceptionCluster() {},

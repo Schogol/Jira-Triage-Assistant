@@ -972,7 +972,7 @@ const A = fp('KeyError: 2', FA), A2 = fp('KeyError: 2', FA2), B = fp('ValueError
     X._sweep = realSweep;
 
     // ================= the Attach control's options (the real one) =================
-    Object.assign(JiTA.ui, eval(S.members(src, 'JiTA.ui', ['_assigneeCache', 'ASSIGNEE_LANES', 'ASSIGNEE_MS', '_assigneeBusy', '_assigneeWait', '_assigneeAt', '_getAssignee', '_attachReportButton'])));
+    Object.assign(JiTA.ui, eval(S.members(src, 'JiTA.ui', ['_assigneeCache', 'ASSIGNEE_LANES', 'ASSIGNEE_MS', '_assigneeBusy', '_assigneeWait', '_assigneeAt', '_getAssignee', '_attachReportButton', '_dupOf'])));
     let attaches = [], assigned = [], dones = [], fades = 0, offList = [], live = {};
     Object.assign(JiTA.ui, { currentKey: null, _fadeOutAndReplace() { fades++; }, _takeOffList(keys, still) { offList.push(keys.join() + ':' + still()); return Promise.resolve(); },
         _liveStatus: (keys) => Promise.resolve(live), _statusNow: (k) => Promise.resolve(live), _isOpenStatus: (s) => !!s && !JiTA.util.isClosedStatus(s) });
@@ -1001,7 +1001,18 @@ const A = fp('KeyError: 2', FA), A2 = fp('KeyError: 2', FA2), B = fp('ValueError
     await flush();
     click(b[0]);
     await flush();
-    ok('a report attached in Jira meanwhile leaves the list too', attaches.length === 1 && dones.join() === 'EBR-9,EBR-8' && offList.join() === 'EBR-8:true', dones.join() + ' / ' + offList.join());
+    ok('a report attached in Jira meanwhile is linked all the same (one report can duplicate several defects), then leaves the list',
+        attaches.join() === 'EBR-9->EDR-77,EBR-8->EDR-77' && dones.join() === 'EBR-9,EBR-8' && !offList.length, attaches.join() + ' / ' + dones.join() + ' / ' + offList.join());
+    attaches = [];
+    live = { 'EBR-6': 'Attached' };
+    Object.defineProperty(live, '_links', { value: ['EDR-77'] });   // a duplicate of this very defect already
+    ajax['EBR-6?fields=assignee'] = { ok: true, data: { fields: { assignee: null } } };
+    b = JiTA.ui._attachReportButton('EBR-6', { defect: 'EDR-77', still: () => on, done: (k) => { dones.push(k); } });
+    await flush();
+    click(b[0]);
+    await flush();
+    ok('one that duplicates this defect already is not linked again, and leaves the list by the list\'s own steps',
+        attaches.length === 0 && dones.join() === 'EBR-9,EBR-8,EBR-6' && offList.join() === 'EBR-6:true', attaches.join() + ' / ' + dones.join() + ' / ' + offList.join());
     live = {};
 
     // a report someone else has
