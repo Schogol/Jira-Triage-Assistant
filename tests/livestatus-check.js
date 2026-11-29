@@ -208,15 +208,23 @@ Date.now = () => clock;
     JiTA.ui._liveStatus = realLive;
     JiTA.ui._collapseRow = (e) => { collapsed.push(e.key); };
     Object.assign(JiTA.ui, eval('({' + line('    _assigneeCache: {},') + line('    ASSIGNEE_LANES: 4,') + line('    ASSIGNEE_MS: ') + line('    _assigneeBusy: 0,') + line('    _assigneeWait: [],') + line('    _assigneeAt: {},') +
-        member('    _getAssignee: function (key) {') + member('    _attachReportButton: function (reportKey, opts) {') + member('    _statusNow: function (key) {') + '})'));
-    let attaches = [];
-    Object.assign(JiTA.ui, { currentKey: 'EDR-1', toast: (m) => { toasts.push(m); }, _hideTip() {}, _fadeOutAndReplace() {} });
+        member('    _getAssignee: function (key) {') + member('    _attachReportButton: function (reportKey, opts) {') + member('    _statusNow: function (key) {') +
+        member('    _dupKeys: function (links) {') + member('    _dupOf: function (st, defectKey) {') + '})'));
+    let attaches = [], assignees = [], fades = 0, attachRes = { attached: false, linked: true };   // Jira has no Attached transition from Attached
+    Object.assign(JiTA.ui, { currentKey: 'EDR-1', toast: (m) => { toasts.push(m); }, _hideTip() {}, _fadeOutAndReplace() { fades++; } });
     global.jitaCurrentKey = () => 'EDR-1'; global.jitaRefreshIssueView = () => {};   // softrefresh-check.js covers them
     JiTA.link.currentUser = () => Promise.resolve('me');
-    JiTA.link.attachDuplicate = (a, b) => { attaches.push(a + '->' + b); return Promise.resolve({ attached: true, linked: true }); };
+    JiTA.link.attachDuplicate = (a, b, s, r, to) => { attaches.push(a + '->' + b); assignees.push(to || null); return Promise.resolve(attachRes); };
     const tap = (b) => (b.el.handlers.click || []).forEach((f) => f.call(b, { preventDefault() {}, stopPropagation() {} }));
+    const DUP = { name: 'Duplicate', inward: 'is duplicated by', outward: 'duplicates' };
+    ok('the duplicate links are read either way round, and no other link counts', JSON.stringify(JiTA.ui._dupKeys([
+        { type: DUP, outwardIssue: { key: 'EDR-1' } },
+        { type: { name: 'Dup2', inward: 'duplicates', outward: 'is duplicated by' }, inwardIssue: { key: 'EDR-2' } },
+        { type: { name: 'Relates', inward: 'relates to', outward: 'relates to' }, inwardIssue: { key: 'EDR-3' } },
+        { type: { name: 'Cloners', inward: 'is cloned by', outward: 'clones' }, outwardIssue: { key: 'EDR-4' } }])) === '["EDR-1","EDR-2"]');
+    ok('...and a report not read duplicates nothing', !JiTA.ui._dupOf({}, 'EDR-1') && !JiTA.ui._dupOf(null, 'EDR-1'));
     // Attached in Jira seconds ago: the issue read says so, Jira's search (a step behind) still reads it as open.
-    ajaxScript = { 'EBR-9': { ok: true, data: { key: 'EBR-9', fields: { assignee: null, status: { name: 'Attached' } } } } };
+    ajaxScript = { 'EBR-9': { ok: true, data: { key: 'EBR-9', fields: { assignee: null, status: { name: 'Attached' }, issuelinks: [] } } } };
     postAnswer = () => Promise.resolve({ data: { issues: [{ key: 'EBR-9', fields: { status: { name: 'Open' } } }] } });
     rows = [row('EBR-9')]; collapsed = []; deleted = []; removed = []; renders = 0; toasts = [];
     let b = JiTA.ui._attachReportButton('EBR-9');
@@ -225,10 +233,60 @@ Date.now = () => clock;
     ajaxCalls = []; posts = [];
     tap(b);
     await flush();
-    ok('a report already attached in Jira is not attached again', attaches.length === 0, attaches.join());
-    ok('...told by the issue itself, which is up to date, not by the search, which lags', ajaxCalls.indexOf('https://jira/rest/api/2/issue/EBR-9?fields=status') >= 0 && !posts.length, ajaxCalls.join(' ') + ' / ' + posts.length);
-    ok('...the button and a toast say why', b.text() === 'Attached' && toasts.some((m) => /EBR-9 is already Attached in Jira - not attached/.test(m)), b.text() + ' / ' + toasts.join(' | '));
-    ok('...and it leaves the list and the local copy', collapsed.join() === 'EBR-9' && deleted.join('|') === 'EBR-9' && renders === 1, collapsed.join() + ' / ' + deleted.join('|') + ' / ' + renders);
+    ok('a report attached in Jira since the list was drawn is linked all the same (one report can duplicate several defects)', attaches.join() === 'EBR-9->EDR-1' && b.text() === '✓ linked',
+        attaches.join() + ' / ' + b.text());
+    ok('...its status and links told by the issue itself, which is up to date, not by the search, which lags',
+        ajaxCalls.indexOf('https://jira/rest/api/2/issue/EBR-9?fields=status,issuelinks') >= 0 && !posts.length, ajaxCalls.join(' ') + ' / ' + posts.length);
+    ok('...the toast says it stays Attached', toasts.some((m) => /^Linked EBR-9 to EDR-1 \(it stays Attached\)\.$/.test(m)), toasts.join(' | '));
+    ok('...and it leaves the list and the local copy, being no longer open', deleted.join('|') === 'EBR-9' && removed.join('|') === 'EBR-9' && fades === 1,
+        deleted.join('|') + ' / ' + removed.join('|') + ' / ' + fades);
+
+    // Someone else attached it meanwhile (to another defect): done with, so linked here too, and it keeps its assignee.
+    ajaxScript = { 'EBR-17': { ok: true, data: { key: 'EBR-17', fields: { assignee: null, status: { name: 'Open' } } } } };
+    attaches = []; assignees = []; toasts = [];
+    b = JiTA.ui._attachReportButton('EBR-17');
+    await flush();
+    ajaxScript = { 'EBR-17': { ok: true, data: { key: 'EBR-17', fields: { assignee: { accountId: 'bob', displayName: 'Bob' }, status: { name: 'Attached' },
+        issuelinks: [{ type: DUP, inwardIssue: { key: 'EDR-50' } }] } } } };
+    tap(b);
+    await flush();
+    ok('a report someone else attached meanwhile is linked as well, keeping its assignee', attaches.join() === 'EBR-17->EDR-1' && assignees.join() === '' && assignees.length === 1,
+        attaches.join() + ' / ' + JSON.stringify(assignees) + ' / ' + toasts.join(' | '));
+
+    // It duplicates this very defect already: a second link to the same defect.
+    ajaxScript = { 'EBR-16': { ok: true, data: { key: 'EBR-16', fields: { assignee: null, status: { name: 'Open' } } } } };
+    attaches = []; toasts = []; collapsed = []; deleted = []; renders = 0;
+    rows = [row('EBR-16')];
+    b = JiTA.ui._attachReportButton('EBR-16');
+    await flush();
+    ajaxScript = { 'EBR-16': { ok: true, data: { key: 'EBR-16', fields: { assignee: null, status: { name: 'Attached' }, issuelinks: [{ type: DUP, outwardIssue: { key: 'EDR-1' } }] } } } };
+    tap(b);
+    await flush();
+    ok('one that duplicates this very defect already is not linked a second time', attaches.length === 0, attaches.join());
+    ok('...the button and a toast say why', b.text() === 'linked' && (b.el.handlers.click || []).length === 0 && toasts.some((m) => /EBR-16 is already a duplicate of EDR-1 - not linked again/.test(m)),
+        b.text() + ' / ' + toasts.join(' | '));
+    ok('...and, no longer open, it leaves the list and the local copy', collapsed.join() === 'EBR-16' && deleted.join('|') === 'EBR-16' && renders === 1,
+        collapsed.join() + ' / ' + deleted.join('|') + ' / ' + renders);
+    ajaxScript = { 'EBR-15': { ok: true, data: { key: 'EBR-15', fields: { assignee: null, status: { name: 'Open' },
+        issuelinks: [{ type: { name: 'Relates', inward: 'relates to', outward: 'relates to' }, inwardIssue: { key: 'EDR-1' } }, { type: DUP, outwardIssue: { key: 'EDR-2' } }] } } } };
+    b = JiTA.ui._attachReportButton('EBR-15');
+    await flush();
+    tap(b);
+    await flush();
+    ok('...while one that only relates to it, or duplicates another defect, is linked', attaches.join() === 'EBR-15->EDR-1', attaches.join() + ' / ' + toasts.join(' | '));
+
+    // Moved to another key: Jira no longer has it under this one.
+    ajaxScript = { 'EBR-14': { ok: true, data: { key: 'EBR-14', fields: { assignee: null, status: { name: 'Open' } } } }, myself: { ok: true, data: { accountId: 'me' } } };
+    attaches = []; toasts = []; collapsed = []; deleted = [];
+    rows = [row('EBR-14')];
+    b = JiTA.ui._attachReportButton('EBR-14');
+    await flush();
+    ajaxScript['EBR-14'] = { ok: true, data: { key: 'EBR-99', fields: { assignee: null, status: { name: 'Open' } } } };
+    tap(b);
+    await flush();
+    ok('one Jira no longer has is refused, and leaves the list', attaches.length === 0 && b.text() === 'gone' && toasts.some((m) => /EBR-14 is no longer in Jira - not attached/.test(m)) &&
+        collapsed.join() === 'EBR-14', b.text() + ' / ' + toasts.join(' | ') + ' / ' + collapsed.join());
+    attachRes = { attached: true, linked: true };
 
     postAnswer = () => Promise.resolve({ data: { issues: [{ key: 'EBR-8', fields: { status: { name: 'Open' } } }] } });
     ajaxScript = { 'EBR-8': { ok: true, data: { key: 'EBR-8', fields: { assignee: null, status: { name: 'Open' } } } } };

@@ -14,6 +14,13 @@ with JiTA.changelog.parse; tests/changelog-check.js fails the build on any line 
 node tests/release.js patch --fix "..." (or minor --feature "...") does the first three: see tests/README.md.
 -->
 
+## 3.58.3 (2026-11-29)
+
+### Fixed issues
+
+- Attach works again on a bug report that is Attached or Closed, so one report can be linked to several defects. Only a second link to the same defect, or a report Jira no longer has, is refused.
+- After an Attach on a bug report, only other rows for that same defect stop offering it. Rows for other defects keep their Attach.
+
 ## 3.58.2 (2026-11-25)
 
 ### Fixed issues

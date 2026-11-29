@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name        Jira Triage Assistant
-// @version     3.58.2
+// @version     3.58.3
 // @author      ISD BH Schogol, ISD Tulwar
 // @description Adds a Translate, Assign to GM, Convert to Defect and Close button to Jira, parses Log Files submitted from the EVE client, suggests similar existing defects on bug reports, and (on a defect) lists the open bug reports that best match it, brings back Jira's detail view (the issue list beside the open issue), and reads + translates text you select in screenshot attachments (in-browser OCR)
 // @updateURL   https://github.com/Schogol/Jira-Triage-Assistant/raw/main/JiTA.user.js
@@ -11,8 +11,8 @@
 // @match       https://fenriscreations.atlassian.net/wiki*
 // @match       https://*.cdn.prod.atlassian-dev.net/*
 // @require     https://ajax.googleapis.com/ajax/libs/jquery/3.7.1/jquery.min.js#sha256=/JqT3SQfawRcv/BIHPThkBvs0OEvtFFmqPF/lYI/Cxo=
-// @resource    changelog https://raw.githubusercontent.com/Schogol/Jira-Triage-Assistant/main/CHANGELOG.md?v=3.58.2
-// @resource    settingswindow https://raw.githubusercontent.com/Schogol/Jira-Triage-Assistant/main/settings-window.json?v=3.58.2
+// @resource    changelog https://raw.githubusercontent.com/Schogol/Jira-Triage-Assistant/main/CHANGELOG.md?v=3.58.3
+// @resource    settingswindow https://raw.githubusercontent.com/Schogol/Jira-Triage-Assistant/main/settings-window.json?v=3.58.3
 // @grant       GM_getResourceText
 // @grant       GM_addStyle
 // @grant       GM_getValue
@@ -9997,6 +9997,7 @@ JiTA.ui = {
         var forKey = JiTA.ui.currentKey;   // the bug report this row is drawn for: the panel only paints the issue on screen
         var $dup = $('<span class="jita-sd-link"></span>')
             .text('Attach')
+            .attr('data-jita-defect', defectKey)   // _linkReport finds the rows offering the same defect by it
             .attr('title', 'Link this bug report as a duplicate of ' + defectKey);
         $dup.on('click', function (ev) {
             ev.preventDefault();
@@ -10010,33 +10011,42 @@ JiTA.ui = {
             if (JiTA.ui.currentKey !== ebr) { JiTA.ui.toast('This list was drawn for ' + ebr + ', not the issue on screen - wait for it to refresh.'); return; }
             if (!confirm('Link ' + ebr + ' as a duplicate of ' + defectKey + ' and set it to Attached?')) { return; }
             $btn.addClass('jita-sd-linking').text('…');
-            // Attached or closed in Jira itself since the page was drawn (another triager, Jira's own Attach): linking it
-            // again posted a second duplicate link. Asked of the issue, which is up to date (_statusNow).
+            // Linked whatever its status: one bug report can duplicate several defects, and an Attached or Closed one is linked
+            // all the same (v3.53.22 refused those). Refused only when it duplicates this very defect already (another
+            // triager, Jira's own Attach: a second link to the same defect) or Jira no longer has it. Asked of the issue,
+            // which is up to date (_statusNow).
             JiTA.ui._statusNow(ebr).then(function (st) {
-                if (Object.prototype.hasOwnProperty.call(st, ebr) && !JiTA.ui._isOpenStatus(st[ebr])) {
-                    $btn.removeClass('jita-sd-linking').addClass('jita-sd-noattach').text(st[ebr] || 'gone').attr('title', ebr + ' is no longer an open bug report in Jira');
-                    JiTA.ui.toast(st[ebr] ? (ebr + ' is already ' + st[ebr] + ' in Jira - not linked.') : (ebr + ' is no longer an open bug report in Jira - not linked.'));
+                var now = Object.prototype.hasOwnProperty.call(st, ebr) ? st[ebr] : null;   // null: could not be asked
+                if (now === '' || JiTA.ui._dupOf(st, defectKey)) {
+                    $btn.removeClass('jita-sd-linking').addClass('jita-sd-noattach').text(now ? 'linked' : 'gone')
+                        .attr('title', now ? ebr + ' is linked to ' + defectKey + ' already' : ebr + ' is no longer in Jira');
+                    JiTA.ui.toast(now ? (ebr + ' is already a duplicate of ' + defectKey + ' - not linked again.') : (ebr + ' is no longer in Jira - not linked.'));
                     return null;
                 }
-                return JiTA.ui._linkReport($btn, ebr, defectKey);
+                return JiTA.ui._linkReport($btn, ebr, defectKey, now);
             });
         });
         return $dup;
     },
     // The bug report on screen linked as a duplicate of defectKey from one of its rows ($btn), once its status allowed it.
-    _linkReport: function ($btn, ebr, defectKey) {
+    // `status`: the report's status as Jira gave it at the click (null when it could not be asked).
+    _linkReport: function ($btn, ebr, defectKey, status) {
         // Single call: the Attached transition sets the status, resolution AND the duplicate link at once.
         return JiTA.link.attachDuplicate(ebr, defectKey, 'Attached', 'Duplicate').then(function (res) {
             JiTA.ui._hideTip();
             $btn.removeClass('jita-sd-linking').addClass('jita-sd-linked').text(res.attached ? '✓ attached' : '✓ linked');
-            // The report is linked now: the other rows' Attach would link it a second time ($btn is linked already).
+            // The report duplicates this defect now: another row offering the same defect (the log rows and the list can
+            // both show it) would link it a second time ($btn is linked already). Rows of other defects stay: one report
+            // can duplicate several.
             if (res.attached || res.linked) {
-                $('#jita-sd-list .jita-sd-link, #jita-sd-loglink .jita-sd-link').not('.jita-sd-linked').addClass('jita-sd-noattach')
+                var same = '.jita-sd-link[data-jita-defect="' + defectKey + '"]';
+                $('#jita-sd-list ' + same + ', #jita-sd-loglink ' + same).not('.jita-sd-linked').addClass('jita-sd-noattach')
                     .attr('title', ebr + ' is linked to ' + defectKey + ' now');
             }
             var msg = res.attached
                 ? ('Linked ' + ebr + ' as a duplicate of ' + defectKey + ' and set it to Attached.')
-                : ('Linked ' + ebr + ' as a duplicate of ' + defectKey + ' (could not set Attached).');
+                : ('Linked ' + ebr + ' as a duplicate of ' + defectKey +
+                    (status && !JiTA.ui._isOpenStatus(status) ? ' (it stays ' + status + ').' : ' (could not set Attached).'));
             if (!res.linked) { msg = 'Set ' + ebr + ' to Attached, but the duplicate link failed.'; }
             // Jira shows the new status and the duplicate link once told to read the issue again. A Jira that
             // does not hear that gets the status patched in by hand, as before, and the link on a reload.
@@ -10143,18 +10153,27 @@ JiTA.ui = {
                 delete JiTA.ui._assigneeCache[reportKey];
                 Promise.all([JiTA.link.currentUser(), JiTA.ui._getAssignee(reportKey), JiTA.ui._statusNow(reportKey)]).then(function (r0) {
                     var me = r0[0], now = r0[1], st = r0[2], taken = theirs(now, me);
+                    var status = Object.prototype.hasOwnProperty.call(st, reportKey) ? st[reportKey] : null;   // null: could not be asked
+                    // Attached or closed in Jira itself since the list was drawn: linked all the same (one bug report can
+                    // duplicate several defects; v3.40.2 refused it), then it leaves the open-report list.
+                    var shut = !!status && !JiTA.ui._isOpenStatus(status);
                     who(now, me);
-                    // Attached or closed in Jira itself since the list was drawn: attaching would add a second link to it.
-                    if (Object.prototype.hasOwnProperty.call(st, reportKey) && !JiTA.ui._isOpenStatus(st[reportKey])) {
-                        $b.off('click').removeClass('jita-sd-linking').addClass('jita-sd-noattach').text(st[reportKey] || 'gone')
-                            .attr('title', 'No longer an open bug report in Jira');
-                        JiTA.ui.toast(st[reportKey] ? (reportKey + ' is already ' + st[reportKey] + ' in Jira - not attached.')
-                            : (reportKey + ' is no longer an open bug report in Jira - not attached.'));
-                        JiTA.ui._takeOffList([reportKey], still);
-                        if (opts.done) { opts.done(reportKey); }
+                    // Refused only when it duplicates this very defect already (a second link to the same defect) or Jira no
+                    // longer has it.
+                    if (status === '' || JiTA.ui._dupOf(st, defectKey)) {
+                        $b.off('click').removeClass('jita-sd-linking').addClass('jita-sd-noattach').text(status ? 'linked' : 'gone')
+                            .attr('title', status ? reportKey + ' is linked to ' + defectKey + ' already' : reportKey + ' is no longer in Jira');
+                        JiTA.ui.toast(status ? (reportKey + ' is already a duplicate of ' + defectKey + ' - not linked again.')
+                            : (reportKey + ' is no longer in Jira - not attached.'));
+                        if (!status || shut) {
+                            JiTA.ui._takeOffList([reportKey], still);
+                            if (opts.done) { opts.done(reportKey); }
+                        }
                         return;
                     }
-                    if (taken && !opts.anyAssignee) {
+                    // Someone else's report is theirs to work while it is open. One they have attached or closed is done
+                    // with: it is linked, and keeps its assignee.
+                    if (taken && !opts.anyAssignee && !shut) {
                         $b.off('click').removeClass('jita-sd-linking').addClass('jita-sd-noattach').text('assigned')
                             .attr('title', 'Assigned to ' + (now.name || 'someone else') + ' - only unassigned reports or ones assigned to you can be attached');
                         JiTA.ui.toast(reportKey + ' was taken by ' + (now.name || 'someone else') + ' meanwhile - not attached.');
@@ -10165,7 +10184,7 @@ JiTA.ui = {
                         $b.removeClass('jita-sd-linking').addClass('jita-sd-linked').text(res.attached ? '✓ attached' : '✓ linked');
                         var msg = res.attached
                             ? ('Attached ' + reportKey + ' to ' + defectKey + (taken ? ', still assigned to ' + named(now) : '') + '.')
-                            : ('Linked ' + reportKey + ' to ' + defectKey + ' (could not set Attached).');
+                            : ('Linked ' + reportKey + ' to ' + defectKey + (shut ? ' (it stays ' + status + ').' : ' (could not set Attached).'));
                         if (!res.linked) { msg = 'Set ' + reportKey + ' to Attached, but the duplicate link failed.'; }
                         JiTA.ui.toast(msg);
                         if (res.linked && jitaCurrentKey() === defectKey) { jitaRefreshIssueView(); }   // the defect's own Linked work items
@@ -10173,8 +10192,9 @@ JiTA.ui = {
                         // resolved). Drop it from the local open-report DB, mark the EBR indexes dirty, then
                         // collapse/fade its row out (the rows below slide up) and re-render so a fresh
                         // suggestion loads into the freed slot. If only the link was created (status still
-                        // open), leave the row in place - the report is still an open match.
-                        if (res.attached) {
+                        // open), leave the row in place - the report is still an open match. One attached or closed
+                        // in Jira meanwhile (shut) leaves as well: it is no longer open.
+                        if (res.attached || shut) {
                             // Not returned into the chain below: a local IndexedDB failure here was reported as "Could not
                             // attach", the button went back to Attach, and a retry posted a second issue link.
                             JiTA.db.deleteDefects([reportKey]).then(function () {
@@ -10274,15 +10294,35 @@ JiTA.ui = {
 
     // One report's status as Jira has it this moment, for the check made when Attach is clicked: { key: status name }, '' for
     // one Jira no longer has, nothing when it could not be asked (unknown, never closed). The issue read is up to date, the
-    // search _liveStatus makes is not (Jira's search catches up a little later): a report attached in Jira seconds before
-    // read as open there, and attaching it again posted a second duplicate link.
+    // search _liveStatus makes is not (Jira's search catches up a little later). Unlisted, as _links, it also carries the
+    // issues the report duplicates already (_dupKeys): a report attached in Jira seconds before read as open in the search,
+    // and attaching it to the same defect again posted a second duplicate link (_dupOf).
     _statusNow: function (key) {
         return new Promise(function (resolve) {
             var out = {};
-            $.ajax({ url: JiTA.HOST + '/rest/api/2/issue/' + encodeURIComponent(key) + '?fields=status', dataType: 'json' })
-                .done(function (d) { out[key] = (d && d.key === key && d.fields && d.fields.status && d.fields.status.name) || ''; resolve(out); })
+            $.ajax({ url: JiTA.HOST + '/rest/api/2/issue/' + encodeURIComponent(key) + '?fields=status,issuelinks', dataType: 'json' })
+                .done(function (d) {
+                    var f = (d && d.key === key && d.fields) || null;   // a moved key answers with its new key: gone
+                    out[key] = (f && f.status && f.status.name) || '';
+                    if (f) { Object.defineProperty(out, '_links', { value: JiTA.ui._dupKeys(f.issuelinks) }); }
+                    resolve(out);
+                })
                 .fail(function (xhr) { if (xhr && xhr.status === 404) { out[key] = ''; } resolve(out); });
         }).then(JiTA.ui._ifSignedIn);   // a lapsed session reads every issue as gone (404): then nothing is known
+    },
+    // The issues a report's duplicate links point at, whichever way round: the link type worded "duplicates", as dupInfo
+    // finds it. Other links (relates to, clones) are not duplicates: attaching turns those into one.
+    _dupKeys: function (links) {
+        var out = [];
+        (links || []).forEach(function (l) {
+            var t = l && l.type, other = l && (l.outwardIssue || l.inwardIssue);
+            if (t && other && other.key && (/^duplicates$/i.test(t.outward || '') || /^duplicates$/i.test(t.inward || ''))) { out.push(other.key); }
+        });
+        return out;
+    },
+    // Whether the report _statusNow read (st) duplicates defectKey already. Unknown (not read) is no.
+    _dupOf: function (st, defectKey) {
+        return !!(st && st._links && st._links.indexOf(defectKey) >= 0);
     },
 
     // Jira shows no issues at all to a visitor whose session has lapsed, so every key of a batch would read as gone, and
