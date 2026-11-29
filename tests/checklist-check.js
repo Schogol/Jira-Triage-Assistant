@@ -637,6 +637,12 @@ const byId = (items, id) => items.filter((it) => it.id === id)[0];
     const s11 = await C._readSource('EBR-11', { steps: 'customfield_107' });
     ok('the bug report\'s steps are read from the steps field when the defect\'s Jira has one', s11.steps === 'Open the map Zoom' &&
         gets.some((p) => /EBR-11\?fields=summary,description,labels,attachment,customfield_107$/.test(p)), s11.steps + ' / ' + J(gets));
+    // The player left the steps field empty, and the description holds a "Reproduction Steps" section and a list of its own.
+    sourceOf['EBR-12'] = { key: 'EBR-12', fields: { summary: 's', description: adf(['Reproduction Steps: 1. undock 2. it crashes'], ['I undock', 'It crashes']), labels: [], attachment: [], customfield_107: null } };
+    const s12 = await C._readSource('EBR-12', { steps: 'customfield_107' });
+    ok('...and a steps field the player left empty means the report has no steps: its description is not taken for them', s12.steps === '', J(s12.steps));
+    sourceOf['EBR-13'] = { key: 'EBR-13', fields: { summary: 's', description: adf(['Reproduction Steps: 1. undock 2. it crashes']), labels: [], attachment: [] } };
+    ok('...nor when Jira leaves the empty field out of its answer', (await C._readSource('EBR-13', { steps: 'customfield_107' })).steps === '');
     gets = [];
     const s10 = await C._readSource('EBR-10', { server: 'customfield_105', build: 'customfield_106' });
     ok('...else from its description\'s Reproduction Steps', s10.steps.trim() === '1. undock 2. it crashes', s10.steps);
