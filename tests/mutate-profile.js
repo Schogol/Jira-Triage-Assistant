@@ -5,6 +5,12 @@ const { execSync } = require('child_process');
 const src = fs.readFileSync(process.env.JITA_SRC || require('path').join(__dirname, '..', 'JiTA.user.js'), 'utf8').replace(/\r\n/g, '\n');
 const H = 'profile-check.js';
 const muts = [
+    // ---- a reading of 2 is read again only when it holds a uuid (v3.58.5) ----
+    [H, 'every reading of 2 read again', '(rec.lv === P.LOG_V || (rec.lv === 2 && !P._uuidSig(rec)) ||', '(rec.lv === P.LOG_V || false ||'],
+    [H, 'a reading of 2 holding a uuid kept', '(rec.lv === 2 && !P._uuidSig(rec))', '(rec.lv === 2)'],
+    [H, 'a reading of 1 kept as well', '(rec.lv === 2 && !P._uuidSig(rec))', '(rec.lv <= 2 && !P._uuidSig(rec))'],
+    [H, 'the reader not raised to 3', '    LOG_V: 3,', '    LOG_V: 2,'],
+    [H, 'a uuid looked for in the message, not the signature', String.raw`/uuid: "/.test(e.sig || '')`, String.raw`/uuid: "/.test(e.msg || '')`],
     // Computer Info
     [H, 'Windows 11 is not told from Windows 10', "        if (build >= 22000) { return 'Windows 11'; }\n", ''],
     [H, 'the driver date mixes up month and day', "hw.driverDate = rd[3] + '-' + P._p2(rd[1]) + '-' + P._p2(rd[2]);", "hw.driverDate = rd[3] + '-' + P._p2(rd[2]) + '-' + P._p2(rd[1]);"],

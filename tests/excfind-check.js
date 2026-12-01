@@ -349,9 +349,9 @@ const A = fp('KeyError: 2', FA), A2 = fp('KeyError: 2', FA2), B = fp('ValueError
     ok('a reading made before the reader read stacktraces is read again, its logs only, what the zip said kept', r.cached === false && reads.length === 1 &&
         reads[0].rec.logs === true && reads[0].rec.lv === undefined && reads[0].rec.zip === true && reads[0].rec.wer === true && reads[0].zip === false, JSON.stringify(reads[0] && reads[0].rec));
     reads = [];
-    meta['rp:EBR-5'].lv = P.LOG_V - 1;
+    meta['rp:EBR-5'].lv = 1;   // read before stacktraces (a reading of 2 is current unless it holds a uuid)
     r = await X._read(it5);
-    ok('...as is one made by an older reader that said so', r.cached === false && reads.length === 1 && reads[0].rec.lv === P.LOG_V - 1);
+    ok('...as is one made by an older reader that said so', r.cached === false && reads.length === 1 && reads[0].rec.lv === 1);
     reads = [];
     meta['rp:EBR-5'] = { v: P.V, key: 'EBR-5', logs: true, hasLog: true, exc: [{ sig: B.sig }], logSig: '', zip: true, hasZip: true };
     r = await X._read({ key: 'EBR-5', desc: [], fields: { attachment: [att('igbr.zip', 900)] } });

@@ -44,6 +44,8 @@ const muts = [
     [H, 'the shared copy leaves the schema out', 'normMsg: normMsg, dbSchema: dbSchema, handles: handles,', 'normMsg: normMsg, handles: handles,'],
     [H, 'a long number is kept', "            .replace(/\\b\\d{4,}\\b/g, '#');              // other long numeric ids (a bare scalar < 4 digits survives)\n    }",
         "            .replace(/\\b\\d{5,}\\b/g, '#');              // other long numeric ids (a bare scalar < 4 digits survives)\n    }"],
+    [H, 'a printed request\'s uuids kept in the message', String.raw`            .replace(/uuid: "(?:[^"\\]|\\.)*"/g, 'uuid: "#"')   // a printed request's uuids (escaped bytes)` + '\n', ''],
+    [H, 'a uuid cut at an escaped quote in it', String.raw`.replace(/uuid: "(?:[^"\\]|\\.)*"/g,`, String.raw`.replace(/uuid: "[^"]*"/g,`],
     [H, 'the signatures turn numbers their own way', '        var nmsg = normMsg(msg);\n', "        var nmsg = msg.replace(/0x[0-9a-fA-F]+/g, '0x#');\n"],
     [H, 'the exception search turns numbers its own way', '    _normMsg: JITA_SH.normMsg,   // jitaShared', "    _normMsg: function (msg) { return String(msg == null ? '' : msg).replace(/\\b\\d{4,}\\b/g, '#'); },"],
     [H, 'the page makes no stores', 'req.onupgradeneeded = function (e) { JITA_SH.dbSchema(e.target.result); };', 'req.onupgradeneeded = function (e) { };'],

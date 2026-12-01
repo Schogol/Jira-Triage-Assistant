@@ -14,6 +14,13 @@ with JiTA.changelog.parse; tests/changelog-check.js fails the build on any line 
 node tests/release.js patch --fix "..." (or minor --feature "...") does the first three: see tests/README.md.
 -->
 
+## 3.58.5 (2026-12-01)
+
+### Fixed issues
+
+- Exceptions whose message lists uuids (claiming an achievement reward fails with Not Found) are now the same exception in every report that has them, so they match their defect. Bug reports holding one have their logs read once more.
+- Foreign bug reports: when a translation comes back with much of the text still untranslated, the other translator is asked too and the better answer kept. Stored translations still mostly untranslated are translated once more.
+
 ## 3.58.4 (2026-11-29)
 
 ### Fixed issues

@@ -146,7 +146,11 @@ const J = (x) => JSON.stringify(x);
 
     // ---- the number rules, the local copy's schema, a member's handles and the Lead rule (refactor 1 PR 4) ----
     const NUMS = [['KeyError: 2', 'KeyError: 2'], ['TypeError: x (12, 1677)', 'TypeError: x (#, #)'], ['at 0x254ffd0 here', 'at 0x# here'], ['KeyError: 90022218L', 'KeyError: #'],
-        ['item 123456 gone', 'item # gone'], ['type 1677 missing', 'type # missing'], ['code 999 kept', 'code 999 kept'], ['[3, 4]', '[#, #]'], [null, '']];
+        ['item 123456 gone', 'item # gone'], ['type 1677 missing', 'type # missing'], ['code 999 kept', 'code 999 kept'], ['[3, 4]', '[#, #]'], [null, ''],
+        // a printed request's uuids, escaped bytes that can hold an escaped quote (v3.58.5, EO-27203); other quoted text kept
+        ['GenericError: Request: Claim Reward: achievement_source { achievement { uuid: "\\203\\334\\021" } milestone { uuid: "Y\\020\\"q,7" } } ERROR: Not Found(404)',
+            'GenericError: Request: Claim Reward: achievement_source { achievement { uuid: "#" } milestone { uuid: "#" } } ERROR: Not Found(#)'],
+        ['rewards { uuid: "" } rewards { uuid: "a1" }', 'rewards { uuid: "#" } rewards { uuid: "#" }'], ['name: "Rifter 12" uuid "x"', 'name: "Rifter 12" uuid "x"']];
     const offNums = NUMS.filter(([a, b]) => SH.normMsg(a) !== b).map(([a]) => a + ' -> ' + SH.normMsg(a));
     ok('the message number rules turn the volatile numbers into #, a bare short one kept', !offNums.length, offNums.join(' | '));
     ok('...the exception signatures turn them so', /\n        var nmsg = normMsg\(msg\);\n/.test(S.fn(src, 'fingerprint', sharedSrc)));
