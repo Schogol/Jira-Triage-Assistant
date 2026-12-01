@@ -14,6 +14,12 @@ with JiTA.changelog.parse; tests/changelog-check.js fails the build on any line 
 node tests/release.js patch --fix "..." (or minor --feature "...") does the first three: see tests/README.md.
 -->
 
+## 3.60.0 (2026-12-01)
+
+### New features
+
+- Similar defects counts the bug reports already attached: a defect that reports like this one were attached to ranks higher, marked with ⊞ and how many (its hover names them). Settings, Triage Assistant, Attached reports vote.
+
 ## 3.59.0 (2026-12-01)
 
 ### New features
