@@ -42,7 +42,7 @@ const muts = [
     [CF, 'the date in full', '        var when = JiTA.util.shortDate(r.created);', '        var when = JiTA.util.fmtDate(r.created);', FOOT],
     [CF, 'the date without its hover', ".attr('title', 'Created ' + JiTA.util.fmtDate(r.created))", '', FOOT],
     [CF, 'a symbol without its hover', ".addClass('jita-mark-' + cls).attr('title', title).text(", ".addClass('jita-mark-' + cls).text("],
-    [CF, 'the warning an emoji', "warn: '⚠\\uFE0E' },", "warn: '⚠' },"],
+    [CF, 'the warning an emoji', "warn: '⚠\\uFE0E', vote: '⊞' },", "warn: '⚠', vote: '⊞' },"],
     [CF, 'the trending badge a flame again', '.text(JiTA.ui.SYM.hot + n)', ".text('🔥 ' + n)"],
     [CF, 'the trending switch a flame again', "JiTA.ui.SYM.hot + ' Trending defects'", "'🔥 Trending defects'"],
     [TR, 'the trend note\'s warning an emoji', "bits.push(JiTA.ui.SYM.warn + ' ' + r.afterFix + ' filed after the fix');", "bits.push('⚠ ' + r.afterFix + ' filed after the fix');"],
