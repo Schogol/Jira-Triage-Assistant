@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name        Jira Triage Assistant
-// @version     3.58.5
+// @version     3.59.0
 // @author      ISD BH Schogol, ISD Tulwar
 // @description Adds a Translate, Assign to GM, Convert to Defect and Close button to Jira, parses Log Files submitted from the EVE client, suggests similar existing defects on bug reports, and (on a defect) lists the open bug reports that best match it, brings back Jira's detail view (the issue list beside the open issue), and reads + translates text you select in screenshot attachments (in-browser OCR)
 // @updateURL   https://github.com/Schogol/Jira-Triage-Assistant/raw/main/JiTA.user.js
@@ -11,8 +11,8 @@
 // @match       https://fenriscreations.atlassian.net/wiki*
 // @match       https://*.cdn.prod.atlassian-dev.net/*
 // @require     https://ajax.googleapis.com/ajax/libs/jquery/3.7.1/jquery.min.js#sha256=/JqT3SQfawRcv/BIHPThkBvs0OEvtFFmqPF/lYI/Cxo=
-// @resource    changelog https://raw.githubusercontent.com/Schogol/Jira-Triage-Assistant/main/CHANGELOG.md?v=3.58.5
-// @resource    settingswindow https://raw.githubusercontent.com/Schogol/Jira-Triage-Assistant/main/settings-window.json?v=3.58.5
+// @resource    changelog https://raw.githubusercontent.com/Schogol/Jira-Triage-Assistant/main/CHANGELOG.md?v=3.59.0
+// @resource    settingswindow https://raw.githubusercontent.com/Schogol/Jira-Triage-Assistant/main/settings-window.json?v=3.59.0
 // @grant       GM_getResourceText
 // @grant       GM_addStyle
 // @grant       GM_getValue
@@ -5226,10 +5226,37 @@ function jitaShared() {
     var K1 = 1.5, B = 0.75, STOP = {};   // BM25's term-frequency saturation and length normalization; the words left out
     ('the a an and or of to in for on with is are was were be been it this that these those as at by from we you they i he she his her its their our your not no but if then than so such can will would should could may might do does did has have had into over under out up down off about your yours')
         .split(' ').forEach(function (w) { STOP[w] = true; });
+    // The words of a text, lowercased, in any script: letters and digits of every language are kept (Cyrillic, accented
+    // Latin, Chinese...), everything else separates words. Before, only a-z and 0-9 were, so a report not translated (yet),
+    // and every word a translation left as it was, had no words at all. Chinese, Japanese and Korean are written without
+    // spaces between words, so a run of them is cut into overlapping two-character words (装备无法 -> 装备 备无 无法) on
+    // both sides, the index and the query; a single such character is a word of its own. Script extensions, so the long
+    // vowel mark of katakana (ー) stays inside its word.
+    var CJK_RUN = /[\p{scx=Han}\p{scx=Hiragana}\p{scx=Katakana}\p{scx=Hangul}]+/gu, CJK_WORD = /^[\p{scx=Han}\p{scx=Hiragana}\p{scx=Katakana}\p{scx=Hangul}]/u;
     function tokenize(text) {
-        var raw = (text || '').toLowerCase().replace(/[^a-z0-9\s]+/g, ' ').split(/\s+/), out = [];
-        for (var i = 0; i < raw.length; i++) { var t = raw[i]; if (t.length >= 2 && !STOP[t]) { out.push(t); } }
+        var raw = (text || '').toLowerCase().replace(/[^\p{L}\p{N}\s]+/gu, ' ').replace(CJK_RUN, ' $& ').split(/\s+/), out = [];
+        for (var i = 0; i < raw.length; i++) {
+            var t = raw[i];
+            if (CJK_WORD.test(t)) {
+                var cs = Array.from(t);   // by character, not UTF-16 unit: a rare Han character is two
+                if (cs.length === 1) { out.push(t); }
+                for (var j = 0; j + 1 < cs.length; j++) { out.push(cs[j] + cs[j + 1]); }
+            } else if (t.length >= 2 && !STOP[t]) { out.push(t); }
+        }
         return out;
+    }
+    // The words the keyword index takes for a record: its effective text's, and for a translated report also the words of
+    // its own wording the translation does not have, so it is found by a report in its language through the words they
+    // share (a query adds the same: JiTA.rank._kwQuery). They never lengthen it: `len` counts the effective text's alone,
+    // so an English query ranks a translated report exactly as before.
+    function keywordTokens(rec) {
+        var toks = tokenize(effectiveText(rec)), len = toks.length;
+        if (rec && rec.enText) {
+            var have = {}, own = tokenize(cleanForCompare(rec.summary, rec.description));
+            for (var i = 0; i < len; i++) { have[toks[i]] = true; }
+            for (var j = 0; j < own.length; j++) { if (!have[own[j]]) { toks.push(own[j]); } }
+        }
+        return { toks: toks, len: len };
     }
     // True when `hay` (a doc's lowercased key+summary+description) contains EVERY term. Drives the filter box, which
     // restricts the ranked corpus to issues matching the typed text before the top N is taken.
@@ -5246,15 +5273,15 @@ function jitaShared() {
         for (var i = 0; i < (records || []).length; i++) {
             var rec = records[i];
             if (!keep(rec)) { continue; }
-            var toks = tokenize(effectiveText(rec)), tf = {}, seen = {};   // English translation for foreign reports, else cleaned original
+            var kt = keywordTokens(rec), toks = kt.toks, tf = {}, seen = {};   // English translation for foreign reports (and their own words), else cleaned original
             for (var j = 0; j < toks.length; j++) {
                 var tk = toks[j];
                 tf[tk] = (tf[tk] || 0) + 1;
                 if (!seen[tk]) { df[tk] = (df[tk] || 0) + 1; seen[tk] = true; }
             }
-            totalLen += toks.length;
+            totalLen += kt.len;
             docs.push({ key: rec.key, project: rec.project, summary: rec.summary, status: rec.status, resolution: rec.resolution, resolutiondate: rec.resolutiondate, created: rec.created,
-                tf: tf, len: toks.length, hay: ((rec.key || '') + ' ' + (rec.summary || '') + ' ' + (rec.description || '') + ' ' + (rec.enText || '')).toLowerCase() });
+                tf: tf, len: kt.len, hay: ((rec.key || '') + ' ' + (rec.summary || '') + ' ' + (rec.description || '') + ' ' + (rec.enText || '')).toLowerCase() });
         }
         return { N: docs.length, avgdl: docs.length ? (totalLen / docs.length) : 0, df: df, docs: docs };
     }
@@ -5315,7 +5342,7 @@ function jitaShared() {
         buildIndex: buildIndex, traceMates: traceMates, pointAt: pointAt, matchText: matchText, defects: defects, holding: holding,
         sigsOf: sigsOf, siblings: siblings, related: related, clusters: clusters,
         isClosedStatus: isClosedStatus, isLeftOut: isLeftOut, cleanForCompare: cleanForCompare, effectiveText: effectiveText,
-        K1: K1, B: B, STOP: STOP, tokenize: tokenize, matchTerms: matchTerms, keywordIndex: keywordIndex, passesGate: passesGate, bm25Score: bm25Score,
+        K1: K1, B: B, STOP: STOP, tokenize: tokenize, keywordTokens: keywordTokens, matchTerms: matchTerms, keywordIndex: keywordIndex, passesGate: passesGate, bm25Score: bm25Score,
         normMsg: normMsg, dbSchema: dbSchema, handles: handles, nameWords: nameWords, leadWords: leadWords
     };
 }
@@ -8010,9 +8037,20 @@ JiTA.rank = {
         });
     },
 
+    // The keyword query of a ranking: the text, and for a report ranked by its translation also its own wording, so a
+    // Russian report finds the Russian ones by the words they share (the index keeps them too: JITA_SH.keywordTokens).
+    // The embedding is asked the translation alone: its model reads English. `_wording` is the last report whose
+    // translation JiTA.ui.getIssueText handed out, { key, en, own }; the query takes it only for that report and that text.
+    _wording: null,
+    _kwQuery: function (text, key) {
+        var w = JiTA.rank._wording;
+        return (w && key && w.key === key && w.en === text && w.own) ? text + '\n' + w.own : text;
+    },
+
     // Keyword (BM25) defect candidates. Routes to the shared worker's index (so tabs don't build one), gating
     // tab-side; on worker failure, falls back to a locally-built BM25 index (the ONLY time _index is built here).
     suggest: function (text, excludeKey, limit, filterTerms) {
+        text = JiTA.rank._kwQuery(text, excludeKey);
         if (JiTA.worker && JiTA.worker.usable()) {
             return JiTA.rank._workerKeyword(text, 'defects', excludeKey, filterTerms, limit)
                 .then(function (cands) { return JiTA.rank._gateScored(cands, 'defects').slice(0, limit || JiTA.TOP_N); })
@@ -8051,6 +8089,7 @@ JiTA.rank = {
             for (var p = 0; p < scored.length; p++) { scored[p].pct = top > 0 ? Math.round(scored[p].score / top * 100) : 0; }
             return scored;
         }
+        text = JiTA.rank._kwQuery(text, excludeKey);
         if (JiTA.worker && JiTA.worker.usable()) {
             return JiTA.rank._workerKeyword(text, 'ebr', excludeKey, filterTerms, limit)
                 .then(function (cands) { return withPct(JiTA.rank._gateScored(cands, 'ebr').slice(0, limit || JiTA.TOP_N)); })
@@ -10632,9 +10671,11 @@ JiTA.ui = {
         // On a foreign EBR, rank using the stored English translation (already cleaned) instead of the live foreign
         // DOM text; fall back to live text until the translate pass has filled enText. Defects (English) untouched.
         if (/^EBR-/.test(key)) {
+            // A translation handed out leaves the report's own wording for the keyword query (JiTA.rank._kwQuery).
+            var said = function (en, own) { JiTA.rank._wording = { key: key, en: en, own: own }; return en; };
             return JiTA.db.getDefect(key).then(function (rec) {
-                if (rec && rec.enText) { return rec.enText; }                                  // stored translation (open + translated)
-                if (JiTA.ui._qtx && JiTA.ui._qtx.key === key) { return JiTA.ui._qtx.text; }     // cached on-demand translation
+                if (rec && rec.enText) { return said(rec.enText, JiTA.util.cleanForCompare(rec.summary, rec.description)); }   // stored translation (open + translated)
+                if (JiTA.ui._qtx && JiTA.ui._qtx.key === key) { return said(JiTA.ui._qtx.text, JiTA.ui._qtx.own); }               // cached on-demand translation
                 return live().then(function (t) {
                     // No stored translation: a CLOSED report is not in the DB at all, and an OPEN one may not be
                     // translated yet. If the live text is foreign, translate the QUERY on-demand so gte-small ranks
@@ -10644,7 +10685,7 @@ JiTA.ui = {
                     return jitaTranslateRR(t.slice(0, 3000)).then(function (out) {
                         // Only a translation is kept: a failed one (Google rate-limiting) cached the foreign text, and the
                         // report ranked against the English-only index on it for the rest of the session.
-                        if (out && out.en) { JiTA.ui._qtx = { key: key, text: out.en }; return out.en; }
+                        if (out && out.en) { JiTA.ui._qtx = { key: key, text: out.en, own: t }; return said(out.en, t); }
                         return t;
                     });
                 });
