@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name        Jira Triage Assistant
-// @version     3.59.0
+// @version     3.60.0
 // @author      ISD BH Schogol, ISD Tulwar
 // @description Adds a Translate, Assign to GM, Convert to Defect and Close button to Jira, parses Log Files submitted from the EVE client, suggests similar existing defects on bug reports, and (on a defect) lists the open bug reports that best match it, brings back Jira's detail view (the issue list beside the open issue), and reads + translates text you select in screenshot attachments (in-browser OCR)
 // @updateURL   https://github.com/Schogol/Jira-Triage-Assistant/raw/main/JiTA.user.js
@@ -11,8 +11,8 @@
 // @match       https://fenriscreations.atlassian.net/wiki*
 // @match       https://*.cdn.prod.atlassian-dev.net/*
 // @require     https://ajax.googleapis.com/ajax/libs/jquery/3.7.1/jquery.min.js#sha256=/JqT3SQfawRcv/BIHPThkBvs0OEvtFFmqPF/lYI/Cxo=
-// @resource    changelog https://raw.githubusercontent.com/Schogol/Jira-Triage-Assistant/main/CHANGELOG.md?v=3.59.0
-// @resource    settingswindow https://raw.githubusercontent.com/Schogol/Jira-Triage-Assistant/main/settings-window.json?v=3.59.0
+// @resource    changelog https://raw.githubusercontent.com/Schogol/Jira-Triage-Assistant/main/CHANGELOG.md?v=3.60.0
+// @resource    settingswindow https://raw.githubusercontent.com/Schogol/Jira-Triage-Assistant/main/settings-window.json?v=3.60.0
 // @grant       GM_getResourceText
 // @grant       GM_addStyle
 // @grant       GM_getValue
@@ -7426,6 +7426,33 @@ JiTA.db = {
 
     setMeta: function (k, v) { return JiTA.db._req('meta', 'readwrite', function (s) { return s.put({ k: k, v: v }); }); },
 
+    // Every meta value whose key starts with `prefix` (JiTA.votes keeps a row per attached report so).
+    metaPrefix: function (prefix) {
+        var KR = JiTA.db._keyRange();
+        return JiTA.db._req('meta', 'readonly', function (s) { return s.getAll(KR.bound(prefix, prefix + String.fromCharCode(0xFFFF))); },
+            function (v) { return (v || []).map(function (r) { return r.v; }); });
+    },
+    // Write `puts` ({ key: value }) and delete `dels` (keys) in the meta store, in one transaction. Resolves { put, deleted }:
+    // how many were written, and how many of `dels` were there to delete.
+    metaBatch: function (puts, dels) {
+        var keys = Object.keys(puts || {}), deleted = 0;
+        dels = dels || [];
+        return JiTA.db.open().then(function (db) {
+            return new Promise(function (resolve, reject) {
+                if (!keys.length && !dels.length) { resolve({ put: 0, deleted: 0 }); return; }
+                var tx = db.transaction('meta', 'readwrite'), store = tx.objectStore('meta');
+                keys.forEach(function (k) { store.put({ k: k, v: puts[k] }); });
+                dels.forEach(function (k) {
+                    var req = store.getKey(k);
+                    req.onsuccess = function () { if (req.result !== undefined) { deleted++; store.delete(k); } };
+                });
+                tx.oncomplete = function () { resolve({ put: keys.length, deleted: deleted }); };
+                tx.onerror = function (e) { reject(e.target.error); };
+                tx.onabort = function () { reject(tx.error || new Error('IndexedDB transaction aborted')); };
+            });
+        });
+    },
+
     // Delete the meta rows whose key starts with `prefix` and whose value `drop(value)` says to. A transaction reads
     // SWEEP_N rows at most and the next one goes on after the last key it saw, so no other tab's write waits long.
     // Resolves how many rows went.
@@ -7731,6 +7758,7 @@ JiTA.sync = {
         if (defects || ebr) { JiTA.embed.prepare(true); }   // embed the new / changed text in the background
         if (ebr) { JiTA.translate.prepare(); }              // translate any new foreign reports to English
         if (ebr) { JiTA.logread.prepare(); }                // read the logs of new or changed reports, for the exception boost
+        if (ebr) { JiTA.votes.prepare(); }                  // the reports attached since, which vote on Similar defects
         if (defects) { JiTA.repexc.reset(); }               // which defects hold an exception may have changed
         var k = JiTA.ui.currentKey;
         if (!k) { return; }
@@ -8321,8 +8349,10 @@ JiTA.rank.RRF_K = 60;    // Reciprocal-Rank-Fusion constant (standard default)
 // Fusion. RRF decides WHICH results make the cut (so strong keyword hits aren't lost even when their cosine
 // is middling); the kept rows are then presented sorted by the displayed cosine % so the panel reads high to
 // low. `demote` (optional, defect side only) is applied to each fused row before the cut, age-demoting stale
-// closed matches (it lowers both rrf and pct, so they fall in the cut AND read lower). Returns the TOP_N array.
-JiTA.rank._fuse = function (sem, bm, demote) {
+// closed matches (it lowers both rrf and pct, so they fall in the cut AND read lower). `votes` (optional, the defect
+// list only): the attached reports' votes (JiTA.votes.forReport), which, when any touch the list, order it instead.
+// Returns the TOP_N array.
+JiTA.rank._fuse = function (sem, bm, demote, votes) {
     var K = JiTA.rank.RRF_K;
     var rrf = {}, meta = {}, cosByKey = {};
     var semTop = sem.slice(0, JiTA.rank.CAND);
@@ -8340,6 +8370,12 @@ JiTA.rank._fuse = function (sem, bm, demote) {
     });
     if (demote) { for (var s = 0; s < out.length; s++) { demote(out[s]); } }
     out.sort(function (a, c2) { return c2.rrf - a.rrf; });
+    // The attached reports' votes (JiTA.votes), when any touch the list, give its order: each row keeps its own cosine %, and
+    // a defect only they name has the cosine the embedding found for it, if any.
+    var byVotes = votes ? JiTA.votes.rerank(out, votes, function (k) {
+        return (cosByKey[k] !== undefined && isFinite(cosByKey[k])) ? Math.round(Math.max(0, Math.min(1, cosByKey[k])) * 100) : null;
+    }) : null;
+    if (byVotes) { return byVotes.slice(0, JiTA.TOP_N); }
     var topN = out.slice(0, JiTA.TOP_N);
     topN.sort(function (a, c2) { return c2.pct - a.pct; });
     return topN;
@@ -8408,14 +8444,15 @@ JiTA.rank._withBoost = function (demote, map) {
 // exception `boost`, both before the cut). If the worker is unavailable / errors / yields nothing usable, fall back to
 // keyword-only, saying why (`why`, for the mode badge's hover: JiTA.ui._showMode). A failed worker is logged too, for
 // Copy diagnostics: it used to fall back without a word, and a stuck model went unseen until someone noticed the badge.
-JiTA.rank._hybridResults = function (text, key, filterTerms, scope, bmFn, keywordOnly, demote, boost) {
+// `voted` (optional, the defect list only) gives the attached reports' votes (JiTA.votes.forReport), which re-order the fused list.
+JiTA.rank._hybridResults = function (text, key, filterTerms, scope, bmFn, keywordOnly, demote, boost, voted) {
     function fallback(why) { return keywordOnly().then(function (r) { r.why = why; return r; }); }
     return JiTA.rank._workerSemantic(text, scope, key, filterTerms).then(function (cands) {
         var sem = JiTA.rank._gateScored(cands, scope);
         if (!sem.length) { return fallback('nothing was found by meaning: no ' + (scope === 'ebr' ? 'open report' : 'defect') + ' with an embedding passes the filters'); }
         return bmFn(text, key, JiTA.rank.CAND, filterTerms).then(function (bm) {
-            return JiTA.rank._boostMap(boost, sem.slice(0, JiTA.rank.CAND).concat(bm)).then(function (map) {
-                return { mode: 'Hybrid', results: JiTA.rank._fuse(sem, bm, JiTA.rank._withBoost(demote, map)) };
+            return Promise.all([JiTA.rank._boostMap(boost, sem.slice(0, JiTA.rank.CAND).concat(bm)), voted ? voted() : null]).then(function (got) {
+                return { mode: 'Hybrid', results: JiTA.rank._fuse(sem, bm, JiTA.rank._withBoost(demote, got[0]), got[1]) };
             });
         });
     }).catch(function (e) {
@@ -8486,24 +8523,28 @@ JiTA.rank.suggestBest = function (text, key, brCreated, forceMode, filterTerms, 
         // Note: the meta line already shows the status ("Closed"), so don't repeat it here - just the gap.
         r.staleNote = 'fixed ' + JiTA.util.humanizeAge(sf.ageDays) + ' before report';
     }
+    // The attached reports like this one, asked once for both modes: each votes for the defect it is attached to (JiTA.votes).
+    var votes = null;
+    function voted() { return votes || (votes = JiTA.votes.forReport(text, key, brCreated, filterTerms)); }
     function keywordOnly() {
         // Pull a wider candidate set so the demotion can re-order before we cut to TOP_N (a stale match
         // shouldn't keep a slot a fresher one deserves).
         return JiTA.rank.suggest(text, key, JiTA.rank.CAND, filterTerms).then(function (list) {
-            return JiTA.rank._boostMap(boost, list).then(function (map) {
-                var adj = JiTA.rank._withBoost(demote, map);
+            return Promise.all([JiTA.rank._boostMap(boost, list), voted()]).then(function (got) {
+                var adj = JiTA.rank._withBoost(demote, got[0]);
                 for (var d = 0; d < list.length; d++) { adj(list[d]); }
                 list.sort(function (a, c) { return c.score - a.score; });
-                list = list.slice(0, JiTA.TOP_N);
+                // The % is each row's keyword score against the best one's, before the votes re-order the list.
                 var top = (list[0] && list[0].score) || 0;
                 for (var i = 0; i < list.length; i++) { list[i].pct = top > 0 ? Math.round(list[i].score / top * 100) : 0; }
+                list = (JiTA.votes.rerank(list, got[1]) || list).slice(0, JiTA.TOP_N);
                 return { mode: 'Keyword', results: list };
             });
         });
     }
     // HYBRID (semantic + keyword, RRF-fused) over the DEFECT indexes, with stale-match demotion.
     function hybrid() {
-        return JiTA.rank._hybridResults(text, key, filterTerms, 'defects', JiTA.rank.suggest, keywordOnly, demote, boost);
+        return JiTA.rank._hybridResults(text, key, filterTerms, 'defects', JiTA.rank.suggest, keywordOnly, demote, boost, voted);
     }
     return JiTA.rank._pickMode(forceMode, keywordOnly, hybrid, onUpgrade);
 };
@@ -8800,6 +8841,7 @@ JiTA.ui = {
 .jita-mark.exact, .jita-mark-down { color: #7fdca4; }\
 .jita-mark.site, .jita-mark-stale, .jita-mark-steady { color: #9aa6b2; }\
 .jita-mark-up, .jita-mark-new, .jita-mark-warn { color: #ffb547; }\
+.jita-mark-vote { color: #8fd3e8; }\
 .jita-foot-date { flex: 0 0 auto; margin-left: auto; white-space: nowrap; cursor: default; }\
 #jita-sd-loglink { display: none; padding: 6px 10px; border-bottom: 1px solid #2c333a; background: #20262b; }\
 #jita-sd-loglink.has-hits { display: block; }\
@@ -8930,6 +8972,7 @@ JiTA.ui = {
 #jita-side-group .jita-foot-st.todo .jita-foot-dot, #jita-side-group .jita-mark.exact, #jita-side-group .jita-mark-down { color: var(--ds-icon-success, #22a06b); }\
 #jita-side-group .jita-foot-st.done .jita-foot-dot { color: var(--ds-icon-danger, #c9372c); }\
 #jita-side-group .jita-mark-up, #jita-side-group .jita-mark-new, #jita-side-group .jita-mark-warn { color: var(--ds-icon-warning, #e56910); }\
+#jita-side-group .jita-mark-vote { color: var(--ds-icon-information, #1d7afc); }\
 #jita-side-group .jita-sd-link.jita-sd-linking { color: var(--ds-text-subtlest, #626f86); cursor: default; text-decoration: none; }\
 #jita-side-group .jita-sd-link.jita-sd-noattach { color: var(--ds-text-subtlest, #626f86) !important; }\
 #jita-side-group .jita-sd-proj { background: var(--ds-background-neutral, #091e420f); color: var(--ds-text-subtle, #44546f); }\
@@ -10544,7 +10587,7 @@ JiTA.ui = {
     // The symbols are unicode text, coloured by CSS, never emoji (U+FE0E keeps the one with an emoji form as text).
     // Each says what it means in its hover; the hover preview still gets the whole meta line (_meta). Plain HTML with
     // titles only: the sidebar snapshot restores rows without their handlers.
-    SYM: { status: '●', exact: '≡', loose: '≈', hot: '▲', stale: '◷', up: '↑', steady: '→', down: '↓', 'new': '★', warn: '⚠\uFE0E' },
+    SYM: { status: '●', exact: '≡', loose: '≈', hot: '▲', stale: '◷', up: '↑', steady: '→', down: '↓', 'new': '★', warn: '⚠\uFE0E', vote: '⊞' },
     PROGRESS_RE: /progress|review|testing|\bqa\b|verif|investigat|develop|fixing|implement/i,
     _mark: function (cls, glyph, title, count) {
         return $('<span class="jita-mark"></span>').addClass('jita-mark-' + cls).attr('title', title).text(glyph + (count != null ? count : ''));
@@ -10579,6 +10622,7 @@ JiTA.ui = {
             $('<span class="jita-foot-lbl"></span>').text(cat === 'done' && r.resolution ? r.resolution : r.status).appendTo($st);
         }
         if (r.excHit) { JiTA.repexc.badge(r.excHit, '<span class="jita-mark"></span>', r.excHits).appendTo($f); }   // why it ranks higher
+        if (r.votes && r.votes.n) { U._mark('vote', S.vote, JiTA.votes.tip(r.votes), r.votes.n).appendTo($f); }   // attached reports like this one
         if (!(opts && opts.score)) {
             var hot = T.badge(r.key);   // a defect players are hitting right now (nothing for a report key)
             if (hot) { hot.appendTo($f); }
@@ -10618,6 +10662,7 @@ JiTA.ui = {
         var $top = $('<div class="jita-sd-top"></div>').appendTo($li);
         $('<a></a>').attr('href', '/browse/' + r.key).attr('target', target).text(r.key).appendTo($top);
         if (opts && opts.score) { $('<span class="jita-sd-score"></span>').text(opts.score).appendTo($top); }
+        else if (r.pct === null) { /* a defect only attached reports' votes brought in (JiTA.votes): no % of its own; ⊞ says why */ }
         else if (!(opts && opts.noScore)) { $('<span class="jita-sd-score"></span>').text(pct + '%').appendTo($top); }   // reporter-list rows have no relevance score
         action(r.key).appendTo($top);
         $('<div class="jita-sd-sum"></div>').text(r.summary || '').appendTo($li);
@@ -11695,6 +11740,23 @@ JiTA.menu = {
             });
             $lrRow.append($lrSw);
             $ta.append($lrRow);
+
+            // The attached reports that vote on a report's Similar defects (JiTA.votes): a GM flag of its own, on by default;
+            // switched on, a fetch starts, and the open view is drawn again either way.
+            var $vtRow = $('<div class="jita-menu-row"></div>');
+            $('<span class="lbl">Attached reports vote</span>')
+                .append($('<span class="sub"></span>').text('Keeps the bug reports attached in the last year, so Similar defects ranks a defect higher when reports like this one are attached to it (⊞). The first run fetches a lot, later ones only reports updated since.'))
+                .appendTo($vtRow);
+            var $vtSw = $('<div class="jita-sw"><span class="knob"></span></div>');
+            if (JiTA.votes.on()) { $vtSw.addClass('on'); }
+            $vtSw.on('click', function () {
+                gmSet(JiTA.votes.KEY, !JiTA.votes.on());
+                if (JiTA.votes.on()) { JiTA.votes.prepare(); }
+                JiTA.ui._rerenderCurrent();
+                refreshMenu();
+            });
+            $vtRow.append($vtSw);
+            $ta.append($vtRow);
 
             // Exceptions that don't count (JiTA.excnoise): how the rules stand, and the ones the user ignores, each to count
             // again. Common ones counted anyway can be taken back as well.
@@ -18417,6 +18479,213 @@ JiTA.logread = {
     },
 
     _noop: null
+};
+
+
+/* ---- Attached reports vote: the bug reports already attached say which defect a report duplicates --------------
+ * Players describe symptoms; a defect is written by ISD or a developer in other words. Earlier reports of the same
+ * symptom are much closer to a new report than the defect is, and ISD attached them to the defect they belong to. So
+ * the bug reports attached in the last DAYS days are kept with the defects they link to, and on a report Similar defects
+ * asks the most similar of them (keywords, VOTERS) which defect it is: each votes for the defects it links to, more for a
+ * closer match (sim) and for one filed closer in time (TIME, TAU), and the list's own first VOTERS rows vote by their
+ * rank as well, in one sum per defect where each further vote counts less (DECAY, the largest KEEP). Measured on the
+ * Jira mirror with JiTA's own keyword index (1,500 reports attached from 2026-07-01, each replayed with only what
+ * existed before it): the right defect first 18.9% -> 53.7% of the time, among the first three 32.1% -> 72.5%.
+ * A list no vote touches stays as it was; a defect votes raised shows ⊞ and how many reports, named in its hover.
+ * One tab fetches them at a time (a Web Lock), after each bug report sync that changed something and once after a page
+ * load: the first fetch every attached report filed in DAYS days, later ones every report updated since, so one no
+ * longer attached (reopened, moved) leaves. Settings > Triage Assistant > Attached reports vote switches it off.
+ */
+JiTA.votes = {
+    KEY: 'jitaVotes',              // GM: the Settings switch (on by default)
+    STAMP_KEY: 'jitaVotesStamp',   // GM: when a fetch last changed the stored reports, so every tab builds its index again
+    PREFIX: 'vt:',                 // meta row per attached report: { key, summary, description, created, labels, to: [{ k, w }] }
+    AT_KEY: 'votesAt',             // meta: when the last complete fetch began, { at, days, v }
+    LOCK: 'jita-votes-fetch',
+    V: 1,                          // what a stored row holds: bump to fetch every report again
+    DAYS: 365,                     // reports filed this many days back vote (the mirror: 365 beat 180 by 2.6 points, 90 by 6)
+    START_MS: 60 * 1000,           // after a page load, before the first fetch
+    MAX_DESC: 4000,                // characters of a description kept
+    FIELDS: ['summary', 'description', 'created', 'labels', 'status', 'issuelinks'],
+    LINK_W: { duplicate: 1, cloners: 1, clone: 1, relates: 0.5 },   // by link type name: duplicates, Convert to Defect's clone, relates
+    VOTERS: 30,                    // the most similar attached reports asked, and the list's own rows that vote by rank
+    KEEP: 8,                       // votes summed per defect, the largest first...
+    DECAY: 0.7,                    // ...each counting this much of the one before, so a defect does not win on numbers alone
+    TIME: 2, TAU: 30,              // a vote counts 1 + TIME * e^(-days apart / TAU): reports cluster around patches
+    _running: null,
+    _ix: null,                     // { idx, rows }: the keyword index of the stored reports, and each by key
+    _ixStamp: null,
+    _dirty: true,
+    _building: null,
+
+    on: function () { return gmGet(JiTA.votes.KEY, true) !== false; },
+    // A vote by rank: 20 for the closest match, down to 20 * 3/32 for the 30th.
+    sim: function (rank) { return 20 * (1 - rank / 32); },
+    // The diminishing sum of a defect's votes.
+    agg: function (cs) {
+        var V = JiTA.votes;
+        return cs.slice().sort(function (a, b) { return b - a; }).slice(0, V.KEEP).reduce(function (s, c, i) { return s + c * Math.pow(V.DECAY, i); }, 0);
+    },
+
+    // The defects an issue's links reach, each with its link type's weight (the largest when linked twice): [{ k, w }].
+    // Links to other bug reports, and of other types, are left out.
+    _to: function (links) {
+        var V = JiTA.votes, w = {};
+        (links || []).forEach(function (l) {
+            var other = ((l && (l.outwardIssue || l.inwardIssue)) || {}).key, lw = V.LINK_W[String((l && l.type && l.type.name) || '').toLowerCase()];
+            if (!other || !lw || /^EBR-/.test(other)) { return; }
+            if (!(w[other] >= lw)) { w[other] = lw; }
+        });
+        return Object.keys(w).map(function (k) { return { k: k, w: w[k] }; });
+    },
+    // An issue from the search as it is stored, or null when it does not vote: not Attached, filed before `cutoff`, left out
+    // of matching (JiTA.LEFT_OUT), or linked to no defect.
+    _row: function (iss, cutoff) {
+        var V = JiTA.votes, f = (iss && iss.fields) || {}, t = Date.parse(f.created || '');
+        if (!iss || !/^attached$/i.test(String((f.status && f.status.name) || '').trim()) || !(t >= cutoff)) { return null; }
+        var row = { key: iss.key, summary: f.summary || '', description: JiTA.util.toPlainText(f.description).slice(0, V.MAX_DESC), created: f.created,
+            labels: (f.labels || []).map(String), to: V._to(f.issuelinks) };
+        return (row.to.length && !JiTA.util.isLeftOut(row)) ? row : null;
+    },
+
+    // Start a fetch unless one runs in this tab or another, or it is switched off. Never rejects.
+    prepare: function () {
+        var V = JiTA.votes;
+        if (JITA_NO_JIRA_UI || !flagOn('similarDefects') || !V.on()) { return Promise.resolve(); }
+        if (V._running) { return V._running; }
+        var run = (navigator.locks && navigator.locks.request)
+            ? navigator.locks.request(V.LOCK, { ifAvailable: true }, function (lock) { return lock ? V.fetch() : null; })
+            : V.fetch();
+        V._running = Promise.resolve(run).then(function (n) { V._running = null; return n; }, function (e) {
+            V._running = null;
+            JiTA.log('[JiTA] fetching the attached reports stopped:', e && e.message || e);
+        });
+        return V._running;
+    },
+
+    // One fetch, a page at a time: each page's reports that vote are stored, and the ones that no longer do are deleted.
+    // Then the ones filed before the window go. Resolves how many rows it changed.
+    fetch: function () {
+        var V = JiTA.votes, began = new Date().toISOString(), cutoff = Date.now() - V.DAYS * 86400000, changed = 0;
+        return JiTA.db.getMeta(V.AT_KEY).then(null, function () { return null; }).then(function (mark) {
+            var since = (mark && mark.at && mark.v === V.V && mark.days === V.DAYS) ? JiTA.util.jqlSince(mark.at) : null;
+            var jql = 'project = EBR AND created >= -' + V.DAYS + 'd AND ' + (since ? 'updated >= "' + since + '"' : 'status = Attached') + ' ORDER BY updated ASC';
+            function page(token) {
+                if (!V.on()) { return Promise.resolve(false); }
+                var body = { jql: jql, fields: V.FIELDS, maxResults: JiTA.PAGE_SIZE };
+                if (token) { body.nextPageToken = token; }
+                return JiTA.sync._apiPost('/rest/api/3/search/jql', body).then(function (r) {
+                    var d = (r && r.data) || {}, puts = {}, dels = [];
+                    (d.issues || []).forEach(function (iss) {
+                        var row = V._row(iss, cutoff);
+                        if (row) { puts[V.PREFIX + iss.key] = row; } else { dels.push(V.PREFIX + iss.key); }
+                    });
+                    return JiTA.db.metaBatch(puts, dels).then(function (n) {
+                        changed += n.put + n.deleted;
+                        if (!d.nextPageToken || d.isLast || d.nextPageToken === token) { return true; }   // a token that does not move on would loop
+                        return JiTA.util.delay(JiTA.PAGE_DELAY_MS).then(function () { return page(d.nextPageToken); });
+                    });
+                });
+            }
+            return page(null).then(function (whole) {
+                return JiTA.db.sweepMeta(V.PREFIX, function (v) { return !v || !(Date.parse(v.created) >= cutoff); }).then(function (gone) {
+                    changed += gone;
+                    return whole ? JiTA.db.setMeta(V.AT_KEY, { at: began, days: V.DAYS, v: V.V }) : null;
+                });
+            });
+        }).then(function () {
+            if (changed) {
+                V._dirty = true;
+                gmSet(V.STAMP_KEY, Date.now());   // every tab builds its index again
+                if (/^EBR-/.test(JiTA.ui.currentKey || '')) { JiTA.ui.scheduleRender(); }   // Similar defects can count them now
+            }
+            return changed;
+        });
+    },
+
+    // The keyword index of the stored reports (JITA_SH.keywordIndex), built again once a fetch here or in another tab changed them.
+    _index: function () {
+        var V = JiTA.votes, stamp = gmGet(V.STAMP_KEY, 0);
+        if (V._ix && !V._dirty && V._ixStamp === stamp) { return Promise.resolve(V._ix); }
+        if (V._building) { return V._building; }
+        V._dirty = false;
+        V._building = JiTA.db.metaPrefix(V.PREFIX).then(function (rows) {
+            var by = {}, recs = [];
+            (rows || []).forEach(function (r) {
+                if (!r || !r.key || !(r.to && r.to.length)) { return; }
+                by[r.key] = r;
+                recs.push({ key: r.key, project: 'EBR', summary: r.summary, description: r.description, status: 'Attached', created: r.created, labels: r.labels, enText: null });
+            });
+            V._ix = { idx: JITA_SH.keywordIndex(recs, function (x) { return !JiTA.util.isLeftOut(x); }), rows: by };
+            V._ixStamp = stamp;
+            V._building = null;
+            return V._ix;
+        }, function (e) { V._dirty = true; V._building = null; throw e; });
+        return V._building;
+    },
+
+    // The votes for a report's Similar defects: { defect key: { cs: [votes], by: [report keys], rec: its stored record } },
+    // asked with the keyword query the defect list asks (JiTA.rank._kwQuery: its own wording too). A defect the list's
+    // filters would leave out (hidden, Status, Created within, the filter box) or not stored here gets none. {} when
+    // switched off or nothing matched. Never rejects.
+    forReport: function (text, key, created, filterTerms) {
+        var V = JiTA.votes, terms = filterTerms || [];
+        if (!flagOn('similarDefects') || !V.on() || !text) { return Promise.resolve({}); }
+        return V._index().then(function (ix) {
+            if (!ix.idx.N) { return {}; }
+            var t = created ? Date.parse(created) : NaN, per = {};
+            if (isNaN(t)) { t = Date.now(); }
+            JITA_SH.bm25Score(ix.idx, JiTA.rank._kwQuery(text, key), key, V.VOTERS).forEach(function (h, rank) {
+                var row = ix.rows[h.key], days = Math.abs(t - Date.parse(row.created)) / 86400000;
+                var c = V.sim(rank) * (1 + V.TIME * Math.exp(-(isNaN(days) ? Infinity : days) / V.TAU));
+                row.to.forEach(function (x) {
+                    var p = per[x.k] || (per[x.k] = { cs: [], by: [] });
+                    p.cs.push(c * x.w);
+                    if (p.by.indexOf(h.key) < 0) { p.by.push(h.key); }
+                });
+            });
+            return Promise.all(Object.keys(per).map(function (k) {
+                return JiTA.db.getDefect(k).then(function (rec) {
+                    var hay = rec && ((rec.key || '') + ' ' + (rec.summary || '') + ' ' + (rec.description || '')).toLowerCase();
+                    if (!rec || JiTA.hidden.isHidden(k) || !JiTA.ui.passesFilter(rec) || (terms.length && !JITA_SH.matchTerms(hay, terms))) { delete per[k]; } else { per[k].rec = rec; }
+                }, function () { delete per[k]; });
+            })).then(function () { return per; });
+        }).catch(function (e) { JiTA.log('[JiTA] the attached reports could not vote:', e && e.message || e); return {}; });
+    },
+
+    // The defect list in the order the votes give it: the list's first VOTERS rows each vote by their rank (sim), the votes
+    // add theirs, and each defect's sum (agg) orders the list, a tie in the order it had. A defect only the votes name is
+    // added from its record, its % what `pctOf(key)` knows (the cosine of one the embedding found) or none (null). Every
+    // row with votes carries votes: { n, by } (⊞). null when no vote touches the list: it stays as it was.
+    rerank: function (rows, votes, pctOf) {
+        var V = JiTA.votes, keys = Object.keys(votes || {}), all = {}, byKey = {}, at = {};
+        if (!keys.length) { return null; }
+        var out = (rows || []).slice();
+        out.forEach(function (r, i) { byKey[r.key] = r; if (i < V.VOTERS) { (all[r.key] = all[r.key] || []).push(V.sim(i)); } });
+        keys.forEach(function (k) {
+            var v = votes[k], rec = v.rec || {};
+            all[k] = (all[k] || []).concat(v.cs);
+            if (!byKey[k]) {
+                var p = pctOf ? pctOf(k) : null;
+                byKey[k] = { key: k, project: rec.project, summary: rec.summary, status: rec.status, resolution: rec.resolution, resolutiondate: rec.resolutiondate,
+                    created: rec.created, pct: typeof p === 'number' ? p : null };
+                out.push(byKey[k]);
+            }
+            byKey[k].votes = { n: v.by.length, by: v.by.slice() };
+        });
+        var sum = {};
+        Object.keys(all).forEach(function (k) { sum[k] = V.agg(all[k]); });
+        out.forEach(function (r, i) { at[r.key] = i; });
+        out.sort(function (a, b) { return ((sum[b.key] || 0) - (sum[a.key] || 0)) || (at[a.key] - at[b.key]); });
+        return out;
+    },
+
+    // A ⊞ mark's hover: how many attached reports voted for the defect, the first few named.
+    tip: function (votes) {
+        var n = votes.n, by = votes.by || [], shown = by.slice(0, 5);
+        return n + (n === 1 ? ' bug report like this one is' : ' bug reports like this one are') + ' attached to it: ' + shown.join(', ') +
+            (by.length > shown.length ? ' and ' + (by.length - shown.length) + ' more' : '') + '. It ranks higher for them.';
+    }
 };
 
 
@@ -27760,6 +28029,7 @@ if (JITA_IS_WIKI && !JITA_IS_SUBFRAME) {
     setTimeout(function () { try { JiTA.migrate.run(); } catch (e) { JiTA.caught('migrate.run', e); } }, 4000);
     setTimeout(function () { try { JiTA.translate.prepare(); } catch (e) { JiTA.caught('translate.prepare', e); } }, 6000);   // background-translate the foreign-report backlog
     setTimeout(function () { try { JiTA.logread.prepare(); } catch (e) { JiTA.caught('logread.prepare', e); } }, JiTA.logread.START_MS);   // read the open reports' logs, for the exception boost
+    setTimeout(function () { try { JiTA.votes.prepare(); } catch (e) { JiTA.caught('votes.prepare', e); } }, JiTA.votes.START_MS);   // the attached reports that vote on Similar defects
     setTimeout(function () { try { JiTA.profile.sweepOld(); } catch (e) { JiTA.caught('profile.sweepOld', e); } }, JiTA.profile.SWEEP_DELAY_MS);   // stored readings of an older reader version
     // Keep the hidden set in sync across tabs: another tab hiding/unhiding an issue invalidates our cached map
     // and re-renders the open view so a just-hidden suggestion drops out (and an unhidden one comes back).

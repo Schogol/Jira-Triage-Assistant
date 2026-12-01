@@ -49,6 +49,7 @@ let renders = 0;
 global.JiTA = {
     TOP_N: 3, HOST: 'https://jira', EBR_SCOPE: 'project = EBR AND statusCategory != Done', PAGE_SIZE: 100, LEFT_OUT: { labels: ['Vanguard', 'Launcher'], components: ['Launcher'] },
     worker: { _started: true, usable: () => true }, sched: { tabId: 'tabA' },
+    votes: { forReport: () => Promise.resolve({}), rerank: () => null },   // votes-check.js covers the attached reports' votes
     embed: { WARM_WAIT_MS: 5000 },
     rank: { CAND: 50, RRF_K: 60 },
     util: {}, logsig: {}, db: {}, sync: {}, profile: { CACHE_PREFIX: 'rp:', V: 3 },
