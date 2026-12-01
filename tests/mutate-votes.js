@@ -57,7 +57,20 @@ const muts = [
     [H, 'the switch does not redraw', '                if (JiTA.votes.on()) { JiTA.votes.prepare(); }\n                JiTA.ui._rerenderCurrent();\n', '                if (JiTA.votes.on()) { JiTA.votes.prepare(); }\n'],
     [H, 'no fetch after a page load', "    setTimeout(function () { try { JiTA.votes.prepare(); } catch (e) { JiTA.caught('votes.prepare', e); } }, JiTA.votes.START_MS);   // the attached reports that vote on Similar defects\n", ''],
     [T, 'no fetch after a bug report sync', '        if (ebr) { JiTA.votes.prepare(); }                  // the reports attached since, which vote on Similar defects\n', ''],
-    [H, 'the hover names every report', 'shown = by.slice(0, 5);', 'shown = by;']
+    [H, 'the hover names every report', 'shown = by.slice(0, 5);', 'shown = by;'],
+    // ---- the fetch seen (v3.60.1) ----
+    [H, 'the first fetch shows nothing in the toast', "                    if (first) { JiTA.ui.work('votes', ", "                    if (false) { JiTA.ui.work('votes', "],
+    [H, 'every fetch shows in the toast', "                    if (first) { JiTA.ui.work('votes', ", "                    if (true) { JiTA.ui.work('votes', "],
+    [H, 'the first fetch does not say how many it kept', "whole ? 'Fetched the attached reports: ' + kept + ' kept for Similar defects.' : null", 'null'],
+    [H, 'a first fetch that did not go through says it fetched them', "whole ? 'Fetched the attached reports: ' + kept + ' kept for Similar defects.' : null", "'Fetched the attached reports: ' + kept + ' kept for Similar defects.'"],
+    [H, 'a fetch that changed something says nothing in the log', "                if (changed) { JiTA.log('[JiTA] attached reports: ' + changed + ' changed, ' + kept + ' kept for Similar defects'); }\n", ''],
+    [H, 'every fetch logs', "                if (changed) { JiTA.log('[JiTA] attached reports: '", "                if (true) { JiTA.log('[JiTA] attached reports: '"],
+    [H, 'the mark keeps no count', '{ at: began, days: V.DAYS, v: V.V, n: kept }', '{ at: began, days: V.DAYS, v: V.V }'],
+    [H, 'a first fetch that failed stays in the toast', "            if (first) { JiTA.ui.workDone('votes'); }   // its progress leaves the toast; prepare() logs why it stopped\n", ''],
+    [H, 'one report kept reads 1 reports', "(m.n === 1 ? ' report' : ' reports')", "' reports'"],
+    [H, 'the switch shows no time of day', " + ' ' + p2(d.getHours()) + ':' + p2(d.getMinutes()) + '.';", " + '.';"],
+    [H, 'the count takes every meta row', 'return s.count(KR.bound(prefix, prefix + String.fromCharCode(0xFFFF)));', 'return s.count();'],
+    [H, 'the switch shows no count', '            JiTA.votes.state().then(function (t) { $vtState.text(t); });\n', '']
 ];
 let allRed = true;
 muts.forEach(([h, name, a, b]) => {

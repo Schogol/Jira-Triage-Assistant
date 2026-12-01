@@ -14,6 +14,12 @@ with JiTA.changelog.parse; tests/changelog-check.js fails the build on any line 
 node tests/release.js patch --fix "..." (or minor --feature "...") does the first three: see tests/README.md.
 -->
 
+## 3.60.1 (2026-12-01)
+
+### Fixed issues
+
+- Attached reports vote: the first fetch shows its progress in the toast and how many reports it kept, and Settings, Triage Assistant shows under the switch how many this browser keeps and when it last fetched them.
+
 ## 3.60.0 (2026-12-01)
 
 ### New features
