@@ -13,7 +13,7 @@ if (s0 < 0 || e0 < 0) { throw new Error('could not slice JiTA.translate'); }
 let fail = 0;
 const ok = (n, c, x) => { console.log((c ? '  PASS  ' : '  FAIL  ') + n + (c ? '' : '  -> ' + (x || ''))); if (!c) fail++; };
 
-let recs = [], stored = [], refuse = {}, waits = [], renders = 0, statuses = [], dones = [], ep = null, logs = [];
+let applied = {}, recs = [], stored = [], refuse = {}, waits = [], renders = 0, statuses = [], dones = [], ep = null, logs = [];
 const log0 = console.log;
 global.navigator = {};
 global.JiTA = {
@@ -21,7 +21,7 @@ global.JiTA = {
         allDefects: () => Promise.resolve(recs.slice()),
         mergeEach: () => Promise.resolve(),
         setMeta: () => Promise.resolve(),
-        updateRecord: (key, apply) => { if (refuse[key]) { return Promise.reject(new Error('QuotaExceededError')); } const c = {}; apply(c); stored.push(key + ':' + c.lang); return Promise.resolve(true); }
+        updateRecord: (key, apply) => { if (refuse[key]) { return Promise.reject(new Error('QuotaExceededError')); } const c = {}; apply(c); applied[key] = c; stored.push(key + ':' + c.lang); return Promise.resolve(true); }
     },
     util: {
         isClosedStatus: () => false, isLeftOut: () => false,
@@ -35,6 +35,18 @@ global.JiTA = {
 require('./logstub')(JiTA);
 eval(src.slice(s0 + 1, e0) + '\n};');
 const T = JiTA.translate;
+// The translators themselves (jitaTranslateRR, jitaTranslateFree) with their check of an answer left mostly untranslated
+// (v3.58.5), made apart from the stand-in jitaTranslateRR the pass runs with: each endpoint answers what `answer` says
+// (null: it fails), and `asked` lists the endpoints asked, in order.
+const S = require('./source');
+let answer = {}, asked = [];
+const TX = new Function('jitaTranslateViaLang', 'jitaTranslateVia', 'gmGet', 'gmSet', 'JITA_TX_ENDPOINTS',
+    /^var JITA_TX_LEFT = [^\n]+$/m.exec(src)[0] + '\n' + S.fn(src, 'jitaTxLeft') + '\n' + S.fn(src, 'jitaTxMostlyLeft') + '\nvar JITA_TX_RR = 0;\n' + S.fn(src, 'jitaTranslateRR') + '\n' +
+    S.fn(src, 'jitaTranslateFree') + '\nreturn { left: jitaTxLeft, mostly: jitaTxMostlyLeft, rr: jitaTranslateRR, free: jitaTranslateFree, LEFT: JITA_TX_LEFT };')(
+    (e, t) => { asked.push(e.name); const a = answer[e.name]; return Promise.resolve(a === null ? { text: null, lang: '', status: 429 } : { text: a, lang: 'ja', status: 200 }); },
+    (e, t) => { asked.push(e.name); const a = answer[e.name]; return Promise.resolve(a === null ? null : a); },
+    () => 0, () => {}, [{ name: 'gtx' }, { name: 'dict' }]);
+global.jitaTxMostlyLeft = TX.mostly;   // the pass asks it of a stored translation
 const reports = (n) => Array.from({ length: n }, (_, i) => ({ key: 'EBR-' + (i + 1), project: 'EBR', status: 'Open', summary: 'texto ' + i, description: '' }));
 const run = async () => {
     stored = []; waits = []; renders = 0; statuses = []; dones = []; logs = [];
@@ -96,6 +108,59 @@ const run = async () => {
     await T.prepare();
     console.log = log0;
     ok('...one that failed too', dones.indexOf('translate') >= 0 && T._running === null, JSON.stringify(dones));
+
+    // ================= the translators: an answer left mostly untranslated (v3.58.5) =================
+    const JA = '変なアイコンが出てる';
+    ok('the share left counts the letters in a script English does not use, not accented Latin, digits or signs', TX.left('A strange icon appears') === 0 && TX.left(JA) === 1 &&
+        TX.left('Größe ändern') === 0 && TX.left('Привет world') === 6 / 11 && TX.left('') === 0 && TX.left('123 !?') === 0 && TX.left(null) === 0, TX.left('Привет world'));
+    ok('...and more than JITA_TX_LEFT of them is mostly untranslated', TX.LEFT === 0.15 && !TX.mostly('abcdefghijklmnopq世界人') && TX.mostly('abcdefghijklmnop世界人'));
+    answer = { gtx: JA + ' appears', dict: 'A strange icon appears' }; asked = [];
+    let o = await TX.rr('x', 0);
+    ok('an answer left mostly untranslated is asked of the other endpoint, and the one with less left kept', o.en === 'A strange icon appears' && o.src === 'ja' && asked.join() === 'gtx,dict',
+        JSON.stringify(o) + ' ' + asked.join());
+    answer = { gtx: 'A strange icon appears', dict: 'x' }; asked = [];
+    o = await TX.rr('x', 0);
+    ok('...one translated is taken as it is, the other endpoint not asked', o.en === 'A strange icon appears' && asked.join() === 'gtx', asked.join());
+    answer = { gtx: JA + ' a', dict: JA }; asked = [];
+    o = await TX.rr('x', 0);
+    ok('...the first kept when the other leaves more', o.en === JA + ' a' && asked.join() === 'gtx,dict', JSON.stringify(o));
+    answer = { gtx: JA + ' a', dict: null }; asked = [];
+    o = await TX.rr('x', 0);
+    ok('...or does not answer', o.en === JA + ' a' && !o.fail, JSON.stringify(o));
+    answer = { gtx: null, dict: JA }; asked = [];
+    o = await TX.rr('x', 0);
+    ok('...while a failover that lands on one left untranslated asks no third time', o.en === JA && asked.join() === 'gtx,dict', asked.join());
+    answer = { gtx: JA, dict: 'A strange icon appears' }; asked = [];
+    let fr = await TX.free('x');
+    ok('the on-demand translator does the same', fr === 'A strange icon appears' && asked.join() === 'gtx,dict', fr + ' ' + asked.join());
+    answer = { gtx: JA + ' a', dict: JA }; asked = [];
+    fr = await TX.free('x');
+    ok('...keeping its first answer when the other leaves more', fr === JA + ' a', fr);
+    answer = { gtx: 'fine', dict: 'x' }; asked = [];
+    fr = await TX.free('x');
+    ok('...and asking once for one translated', fr === 'fine' && asked.join() === 'gtx', asked.join());
+
+    // ================= a stored translation left mostly untranslated (v3.58.5) =================
+    JiTA.db.allDefects = () => Promise.resolve(recs.slice());
+    recs = [
+        { key: 'EBR-61', project: 'EBR', status: 'Open', summary: 'a', description: '', lang: 'ja', enText: JA + ' icon' },             // mostly left, from before the check
+        { key: 'EBR-62', project: 'EBR', status: 'Open', summary: 'b', description: '', lang: 'ja', enText: 'A strange icon appears' },  // translated
+        { key: 'EBR-63', project: 'EBR', status: 'Open', summary: 'c', description: '', lang: 'ja', enText: JA, txv: 2 },               // asked of both already
+        { key: 'EBR-64', project: 'EBR', status: 'Open', summary: 'd', description: '', lang: 'en', enText: null }                      // English
+    ];
+    const sent = [];
+    global.jitaTranslateRR = (text) => { sent.push(text); return Promise.resolve({ en: 'A strange icon appears', src: 'ja' }); };
+    applied = {};
+    outcome = await run();
+    ok('a stored translation still mostly untranslated, from before the check, is translated once more', outcome === 'done' && sent.join() === 'a' && stored.join() === 'EBR-61:ja' &&
+        !!applied['EBR-61'] && applied['EBR-61'].enText === 'A strange icon appears', outcome + ' / ' + stored.join() + ' / ' + sent.join('|'));
+    ok('...marked as from the checking translator, so it is not asked again', T.V === 2 && !!applied['EBR-61'] && applied['EBR-61'].txv === 2 && !T._again(Object.assign({}, recs[0], { txv: 2 })) && T._again(recs[0]));
+    ok('...without being classified again: it is foreign already', !statuses.some((m) => /Checking reports/.test(m)), statuses.join(' | '));
+    recs = reports(1);
+    global.jitaTranslateRR = (text) => Promise.resolve({ en: 'ok', src: 'de' });
+    applied = {};
+    await run();
+    ok('...and a first translation is marked so too', applied['EBR-1'] && applied['EBR-1'].txv === 2, JSON.stringify(applied));
 
     console.log('\n' + (fail ? fail + ' FAILURE(S)' : 'translate checks passed.'));
     process.exit(fail ? 1 : 0);

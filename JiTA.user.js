@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name        Jira Triage Assistant
-// @version     3.58.4
+// @version     3.58.5
 // @author      ISD BH Schogol, ISD Tulwar
 // @description Adds a Translate, Assign to GM, Convert to Defect and Close button to Jira, parses Log Files submitted from the EVE client, suggests similar existing defects on bug reports, and (on a defect) lists the open bug reports that best match it, brings back Jira's detail view (the issue list beside the open issue), and reads + translates text you select in screenshot attachments (in-browser OCR)
 // @updateURL   https://github.com/Schogol/Jira-Triage-Assistant/raw/main/JiTA.user.js
@@ -11,8 +11,8 @@
 // @match       https://fenriscreations.atlassian.net/wiki*
 // @match       https://*.cdn.prod.atlassian-dev.net/*
 // @require     https://ajax.googleapis.com/ajax/libs/jquery/3.7.1/jquery.min.js#sha256=/JqT3SQfawRcv/BIHPThkBvs0OEvtFFmqPF/lYI/Cxo=
-// @resource    changelog https://raw.githubusercontent.com/Schogol/Jira-Triage-Assistant/main/CHANGELOG.md?v=3.58.4
-// @resource    settingswindow https://raw.githubusercontent.com/Schogol/Jira-Triage-Assistant/main/settings-window.json?v=3.58.4
+// @resource    changelog https://raw.githubusercontent.com/Schogol/Jira-Triage-Assistant/main/CHANGELOG.md?v=3.58.5
+// @resource    settingswindow https://raw.githubusercontent.com/Schogol/Jira-Triage-Assistant/main/settings-window.json?v=3.58.5
 // @grant       GM_getResourceText
 // @grant       GM_addStyle
 // @grant       GM_getValue
@@ -650,13 +650,30 @@ function jitaTranslateVia(ep, text) {
     });
 }
 
+// The share of a translation's letters still in a script English does not use: Cyrillic, Chinese, Japanese kana and Korean.
+// An endpoint now and then answers with part of the text as it was (EBR-73718, Japanese: gtx sent the summary line back
+// untranslated, dict-chrome-ex translated all of it), and the keyword index drops what it cannot read. So an answer with
+// more than JITA_TX_LEFT of its letters left is asked of the other endpoint too, and the one with less left is kept.
+// (Accented Latin left untranslated cannot be told from English this way.)
+var JITA_TX_LEFT = 0.15;
+function jitaTxLeft(s) {
+    var t = String(s || ''), letters = t.match(/\p{L}/gu);
+    var left = t.match(/[\p{Script=Cyrillic}\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/gu);
+    return (letters && left) ? left.length / letters.length : 0;
+}
+function jitaTxMostlyLeft(s) { return jitaTxLeft(s) > JITA_TX_LEFT; }
+
 // Sticky-failover translation across the two endpoints. Resolves the translated string, '' for empty input,
 // or null only when BOTH endpoints fail on this call (the caller shows the "rate-limiting" error then).
+// An answer left mostly untranslated (jitaTxLeft) is asked of the other endpoint as well; the preference stays.
 function jitaTranslateFree(text) {
     var t = (text || '').trim();
     if (!t) { return Promise.resolve(''); }
     var a = gmGet('sdTxPref', 0) === 1 ? 1 : 0;                 // sticky preferred endpoint index
     return jitaTranslateVia(JITA_TX_ENDPOINTS[a], t).then(function (out) {
+        if (out !== null && jitaTxMostlyLeft(out)) {
+            return jitaTranslateVia(JITA_TX_ENDPOINTS[1 - a], t).then(function (o2) { return (o2 !== null && jitaTxLeft(o2) < jitaTxLeft(out)) ? o2 : out; });
+        }
         if (out !== null) { return out; }                      // preferred worked -> keep the preference
         gmSet('sdTxPref', 1 - a);                              // it failed -> switch preference to the other
         return jitaTranslateVia(JITA_TX_ENDPOINTS[1 - a], t).then(function (out2) {
@@ -695,12 +712,19 @@ function jitaTxHardFail(s) { return s === -1 || (s >= 400 && s < 500 && s !== 42
 
 // Round-robin translate for the bulk pass: ALTERNATE the two endpoints per request (not sticky), fail over to the
 // other on this request. Resolves { en, src } on success, or { fail:true, hard:bool } when both endpoints fail.
+// An answer left mostly untranslated (jitaTxLeft) is asked of the other endpoint as well, and the one with less left kept.
 var JITA_TX_RR = 0;
 function jitaTranslateRR(text, ep) {
     var t = (text || '').trim();
     if (!t) { return Promise.resolve({ en: '', src: '' }); }
     var a = (ep === 0 || ep === 1) ? ep : (JITA_TX_RR++ % 2);   // pinned endpoint (concurrent lanes) or round-robin
     return jitaTranslateViaLang(JITA_TX_ENDPOINTS[a], t).then(function (r) {
+        if (r && r.text !== null && jitaTxMostlyLeft(r.text)) {
+            return jitaTranslateViaLang(JITA_TX_ENDPOINTS[1 - a], t).then(function (r2) {
+                var other = !!(r2 && r2.text !== null && jitaTxLeft(r2.text) < jitaTxLeft(r.text));
+                return other ? { en: r2.text, src: r2.lang || r.lang } : { en: r.text, src: r.lang };
+            });
+        }
         if (r && r.text !== null) { return { en: r.text, src: r.lang }; }
         return jitaTranslateViaLang(JITA_TX_ENDPOINTS[1 - a], t).then(function (r2) {
             if (r2 && r2.text !== null) { return { en: r2.text, src: r2.lang }; }
@@ -4827,8 +4851,12 @@ function jitaShared() {
     // The numbers in an exception's message that differ from report to report, turned into # (see fingerprint for why
     // these and not a bare number of 1 to 3 digits). Case is kept: the signature lowercases after. JiTA.excfind turns an
     // edited message the same way, so what a Lead types matches the signatures.
+    // A message that prints a request has its uuids masked first: "Claim Reward: achievement_source { achievement { uuid:
+    // "\203\334..." } ... }" (EO-27203) carries the achievement's, milestone's and rewards' uuids as escaped bytes, so every
+    // achievement made the same bug another signature. The value can hold an escaped quote, hence the escape-aware pattern.
     function normMsg(msg) {
         return String(msg == null ? '' : msg)
+            .replace(/uuid: "(?:[^"\\]|\\.)*"/g, 'uuid: "#"')   // a printed request's uuids (escaped bytes)
             .replace(/0x[0-9a-fA-F]+/g, '0x#')        // memory addresses (e.g. object repr ids)
             .replace(/\b\d+L\b/g, '#')                 // python long literals - always an id (item/type/char/...)
             .replace(/([(\[{,]\s*)\d+/g, '$1#')        // tuple/list/dict element (leading edge: after ( [ { or ,)
@@ -8115,6 +8143,9 @@ JiTA.translate = {
     BACKOFF0: 5000, BACKOFF_MAX: 180000,
     HARD_SKIP: 2,               // consecutive hard (per-content) failures on one record before we skip it
     MAX_CAPPED: 6,              // consecutive refusals waited out at BACKOFF_MAX before a lane gives its endpoint up
+    V: 2,                       // the translator a stored translation came from (its txv; none is 1). 2: an answer left mostly
+                                // untranslated is asked of the other endpoint (jitaTxLeft), so one stored before that, still
+                                // mostly untranslated, is translated once more (_again)
 
     prepare: function () {      // idempotent within a tab; a Web Lock makes it single-flight ACROSS tabs too, so the
         if (JiTA.translate._running) { return JiTA.translate._running; }   // foreign backlog is not translated N times (N tabs) against the same IP
@@ -8133,22 +8164,27 @@ JiTA.translate = {
         return JiTA.translate._running;
     },
 
+    // Whether a stored translation gets one more go: it came from an older translator (txv) and is still mostly untranslated.
+    _again: function (r) { return !!(r && r.enText) && (r.txv || 1) < JiTA.translate.V && jitaTxMostlyLeft(r.enText); },
+
     pass: function () {
         return JiTA.db.allDefects().then(function (recs) {
-            var candidates = [];
+            var candidates = [], again = [];
             for (var k = 0; k < recs.length; k++) {
                 var r = recs[k];
                 if (r.project !== 'EBR') { continue; }                                              // never translate defects
                 if (JiTA.util.isClosedStatus(r.status) || JiTA.util.isLeftOut(r)) { continue; }  // not ranked -> skip
-                if (r.lang) { continue; }                                                            // already language-tagged
+                if (r.lang) { if (JiTA.translate._again(r)) { again.push(r); } continue; }         // already language-tagged
                 candidates.push(r);
             }
-            if (!candidates.length) { return; }
+            if (!candidates.length && !again.length) { return; }
 
             // ---- PHASE 1: classify LOCALLY (no API), in chunks so the UI stays responsive. English -> tagged in
             // bulk; foreign/unknown -> collected (with the cleaned text cached) so PHASE 2 shows a TRUE foreign
             // count instead of the whole-corpus scan count. ----
-            var foreign = [], enKeys = [], c = 0;
+            // A translation translated once more is foreign already: no need to classify it.
+            var foreign = again.map(function (rec) { return { key: rec.key, text: JiTA.util.cleanForCompare(rec.summary, rec.description).slice(0, 3000) }; });
+            var enKeys = [], c = 0;
             function classify() {
                 var end = Math.min(c + 100, candidates.length);
                 for (; c < end; c++) {
@@ -8204,7 +8240,7 @@ JiTA.translate = {
                             backoff = JiTA.translate.BACKOFF0; capped = 0;
                             var apply;
                             if (confirmedEnglish) { apply = function (cc) { cc.lang = 'en'; cc.enText = null; }; }
-                            else { translated++; var en = out.en, lang = src || 'xx'; apply = function (cc) { cc.lang = lang; cc.enText = en; cc.embedding = null; cc.embeddingModelVersion = null; }; }
+                            else { translated++; var en = out.en, lang = src || 'xx'; apply = function (cc) { cc.lang = lang; cc.enText = en; cc.txv = JiTA.translate.V; cc.embedding = null; cc.embeddingModelVersion = null; }; }
                             // A rejected write used to end this lane while the other went on: the pass let go of its lock and the
                             // next prepare() started a second one beside it, translating some reports twice. Log it and go on;
                             // the report keeps lang == null, so the next pass tries it again.
@@ -8230,7 +8266,7 @@ JiTA.translate = {
                 return Promise.all([lane(0), lane(1)]).then(finish);   // both endpoints concurrently
             }
 
-            return Promise.resolve(classify())
+            return Promise.resolve(candidates.length ? classify() : null)
                 .then(function () { return JiTA.db.mergeEach(enKeys, function (cc) { cc.lang = 'en'; cc.enText = null; }); })   // bulk-tag English (merge-safe)
                 .then(function () { return foreign.length ? translateForeign() : undefined; });
         });
@@ -14739,8 +14775,9 @@ JiTA.trend = {
  */
 JiTA.profile = {
     V: 3,                          // shape of a cached report reading: bump to read every report's files again
-    LOG_V: 2,                      // how a reading's logs were read (its lv; none is 1): bump to read every report's logs again, not its
-                                   // zip unless its log is in there. 2: stacktraces as well as exceptions
+    LOG_V: 3,                      // how a reading's logs were read (its lv; none is 1): bump to read every report's logs again, not its
+                                   // zip unless its log is in there. 2: stacktraces as well as exceptions. 3: uuids in a message
+                                   // masked (normMsg), which only a reading holding one needs read again (_logsCurrent)
     CACHE_PREFIX: 'rp:',           // meta store key per report
     ZIP_KEY: 'jitaProfileZip',     // Settings: read each report's igbr.zip (on by default)
     PAGE_SIZE: 100,                // reports per search page (every attached report is read)
@@ -15114,8 +15151,13 @@ JiTA.profile = {
     // Whether a reading's log is the logs.txt inside igbr.zip: it read one, and the report has no log of its own.
     _zipLog: function (rec, att) { return !!(rec && rec.hasLog) && !JiTA.profile._logFiles(att).length; },
     // Whether a reading's logs were read as the reader reads them now (LOG_V). Where the zip is not read (`zip` false), one
-    // whose log came out of the zip counts as current: reading it again there would only lose that log.
-    _logsCurrent: function (rec, att, zip) { return !!rec && (rec.lv === JiTA.profile.LOG_V || (!zip && JiTA.profile._zipLog(rec, att))); },
+    // whose log came out of the zip counts as current: reading it again there would only lose that log. One read at 2 differs
+    // from 3 only where a message holds a uuid, so only such a reading is read again, not every report's logs.
+    _logsCurrent: function (rec, att, zip) {
+        var P = JiTA.profile;
+        return !!rec && (rec.lv === P.LOG_V || (rec.lv === 2 && !P._uuidSig(rec)) || (!zip && P._zipLog(rec, att)));
+    },
+    _uuidSig: function (rec) { return (rec.exc || []).some(function (e) { return e && /uuid: "/.test(e.sig || ''); }); },
     // Take a reading's log part out, so _readFiles reads the logs again. What it has from the zip stays.
     _dropLogs: function (r) {
         r.logs = false; r.hasLog = false; r.exc = []; r.build = null; r.version = null; r.skippedLogs = false;
@@ -18218,7 +18260,8 @@ JiTA.repexc = {
  * profile read and write (JiTA.excfind._read), so a report read by any of them is not downloaded again. The first pass
  * reads them all; once a pass has listed and read everything, the next lists only the reports updated since it began,
  * so a new report, or one whose logs changed, is read and the rest are left alone. A reader that reads logs another way
- * (JiTA.profile.LOG_V, as when stacktraces joined exceptions) lists and reads them all again. One tab at a time (a Web Lock), after
+ * (JiTA.profile.LOG_V, as when stacktraces joined exceptions) lists them all again, and reads again the ones the change touches
+ * (JiTA.profile._logsCurrent: every one for stacktraces, only those holding a uuid for 3). One tab at a time (a Web Lock), after
  * each bug report sync that changed something and once after a page load. Settings > Triage Assistant > Read open
  * reports' logs switches it off, and a pass under way then stops before its next download.
  */
