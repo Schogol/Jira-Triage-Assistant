@@ -14,6 +14,16 @@ with JiTA.changelog.parse; tests/changelog-check.js fails the build on any line 
 node tests/release.js patch --fix "..." (or minor --feature "...") does the first three: see tests/README.md.
 -->
 
+## 3.59.0 (2026-12-01)
+
+### New features
+
+- Similar open reports also finds the reports written in a foreign report's own language, by the words they share, not only through its English translation.
+
+### Fixed issues
+
+- Keyword matching reads every language: Cyrillic, accented letters, Chinese, Japanese and Korean count. Before, only a to z and digits did, so a report not translated yet had no words to match by.
+
 ## 3.58.5 (2026-12-01)
 
 ### Fixed issues

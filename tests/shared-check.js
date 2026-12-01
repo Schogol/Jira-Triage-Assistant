@@ -19,7 +19,7 @@ ok('the shared copy is plain code: nothing of the page, which the worker does no
 const SH = S.shared(src);
 const PIECES = ['MIN_FRAMES', 'CRASH_FRAMES', 'TRACE', 'OPEN_CUT', 'isTrace', 'isCut', 'traceKey', 'isUserError', 'splitBlocks', 'fingerprint', 'logBlocks', 'crashOf',
     'buildIndex', 'traceMates', 'pointAt', 'matchText', 'defects', 'holding', 'sigsOf', 'siblings', 'related', 'clusters',
-    'isClosedStatus', 'isLeftOut', 'cleanForCompare', 'effectiveText', 'K1', 'B', 'STOP', 'tokenize', 'matchTerms', 'keywordIndex', 'passesGate', 'bm25Score',
+    'isClosedStatus', 'isLeftOut', 'cleanForCompare', 'effectiveText', 'K1', 'B', 'STOP', 'tokenize', 'keywordTokens', 'matchTerms', 'keywordIndex', 'passesGate', 'bm25Score',
     'normMsg', 'dbSchema', 'handles', 'nameWords', 'leadWords'];
 ok('...and it runs on its own, handing out every piece', PIECES.every((p) => p in SH) && typeof SH.fingerprint === 'function', PIECES.filter((p) => !(p in SH)).join());
 // A worker asked before its index is built has none: every lookup answers nothing rather than throwing.

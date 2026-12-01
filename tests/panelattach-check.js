@@ -48,7 +48,7 @@ global.gmGet = (k, dflt) => (k in store ? store[k] : dflt);
 global.gmSet = (k, v) => { store[k] = v; };
 global.confirm = () => true;
 global.SELECTORS = { SUMMARY_HEADING: 'h1', DESC_CONTAINER: 'desc' };
-global.JiTA = { HOST: 'https://jira', MAX_RETRIES: 2, link: {}, ui: {}, db: {}, sync: {}, util: {} };
+global.JiTA = { HOST: 'https://jira', MAX_RETRIES: 2, link: {}, ui: {}, db: {}, sync: {}, util: {}, rank: {} };
 require('./logstub')(JiTA);
 const log0 = console.log;
 
@@ -242,6 +242,23 @@ const log0 = console.log;
     global.jitaTranslateRR = () => Promise.resolve({ en: 'Crash on undock' });
     txt = await JiTA.ui.getIssueText('EBR-5');
     ok('...so the next look translates it (control)', txt === 'Crash on undock' && JiTA.ui._qtx && JiTA.ui._qtx.text === 'Crash on undock', txt);
+    // The report's own wording goes with a translation handed out, for the keyword query (JiTA.rank._kwQuery, v3.59.0).
+    const W = () => JSON.stringify(JiTA.rank._wording);
+    ok('a translation handed out leaves the report\'s own wording for the keyword query', W() === JSON.stringify({ key: 'EBR-5', en: 'Crash on undock', own: 'Absturz beim Abdocken' }), W());
+    JiTA.rank._wording = null;
+    txt = await JiTA.ui.getIssueText('EBR-5');
+    ok('...as does the cached one', txt === 'Crash on undock' && W() === JSON.stringify({ key: 'EBR-5', en: 'Crash on undock', own: 'Absturz beim Abdocken' }), W());
+    JiTA.db.getDefect = () => Promise.resolve({ key: 'EBR-6', summary: 'Absturz', description: 'beim Docken', enText: 'Crash. Crash. docking' });
+    const clean0 = JiTA.util.cleanForCompare;
+    JiTA.util.cleanForCompare = (t, d) => 'cleaned ' + t + ' ' + d;
+    txt = await JiTA.ui.getIssueText('EBR-6');
+    JiTA.util.cleanForCompare = clean0;
+    ok('...and a stored one, its wording cleaned as the index cleans it', txt === 'Crash. Crash. docking' && W() === JSON.stringify({ key: 'EBR-6', en: 'Crash. Crash. docking', own: 'cleaned Absturz beim Docken' }), W());
+    JiTA.db.getDefect = () => Promise.resolve({ key: 'EBR-7', summary: 'Crash', description: 'on undock' });
+    JiTA.util.detectLang = () => 'english';
+    JiTA.rank._wording = null;
+    txt = await JiTA.ui.getIssueText('EBR-7');
+    ok('...while an English report leaves none: its text is its wording', JiTA.rank._wording === null, W());
 
     // ================= attachments and the log scan =================
     Object.assign(JiTA.ui, ui(['_fetchText', '_logScanCache', '_logExc', 'scanIssueLog', '_scanIssueLog']));
