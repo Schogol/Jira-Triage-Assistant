@@ -306,7 +306,7 @@ const iss = (key, o) => ({ key: key, fields: Object.assign({ summary: 'Ship expl
     ok('...and ⊞ is blue in both themes', /\.jita-mark-vote \{ color: #8fd3e8; \}/.test(src) && /#jita-side-group \.jita-mark-vote \{ color: var\(--ds-icon-information, #1d7afc\); \}/.test(src));
     ok('Settings > Triage Assistant has the switch, on by default, starting a fetch and redrawing', /<span class="lbl">Attached reports vote<\/span>/.test(src) &&
         /gmSet\(JiTA\.votes\.KEY, !JiTA\.votes\.on\(\)\);\n\s+if \(JiTA\.votes\.on\(\)\) \{ JiTA\.votes\.prepare\(\); \}\n\s+JiTA\.ui\._rerenderCurrent\(\);/.test(src) && V.on() === true);
-    ok('...and shows under it how many this browser keeps and when it last fetched them (v3.60.1)', /var \$vtState = \$\('<span class="sub jita-vt-state"><\/span>'\)\.appendTo\(\$vtRow\.children\('\.lbl'\)\);\n\s+JiTA\.votes\.state\(\)\.then\(function \(t\) \{ \$vtState\.text\(t\); \}\);/.test(src));
+    ok('...and shows under it how many this browser keeps and when it last fetched them (v3.60.1)', /var \$vtState = \$\('<span class="sub jita-vt-state"><\/span>'\)\.appendTo\(\$vtLbl\);\n\s+JiTA\.votes\.state\(\)\.then\(function \(t\) \{ \$vtState\.text\(t\); \}\);/.test(src));
     ok('a fetch starts after a page load and after a bug report sync', /setTimeout\(function \(\) \{ try \{ JiTA\.votes\.prepare\(\); \} catch \(e\) \{ JiTA\.caught\('votes\.prepare', e\); \} \}, JiTA\.votes\.START_MS\);/.test(src) &&
         /if \(ebr\) \{ JiTA\.votes\.prepare\(\); \}/.test(S.member(src, 'JiTA.sync', '_afterSync')));
 

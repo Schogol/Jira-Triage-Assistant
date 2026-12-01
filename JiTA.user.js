@@ -11749,11 +11749,11 @@ JiTA.menu = {
             // The attached reports that vote on a report's Similar defects (JiTA.votes): a GM flag of its own, on by default;
             // switched on, a fetch starts, and the open view is drawn again either way.
             var $vtRow = $('<div class="jita-menu-row"></div>');
-            $('<span class="lbl">Attached reports vote</span>')
+            var $vtLbl = $('<span class="lbl">Attached reports vote</span>')
                 .append($('<span class="sub"></span>').text('Keeps the bug reports attached in the last year, so Similar defects ranks a defect higher when reports like this one are attached to it (⊞). The first run fetches a lot, later ones only reports updated since.'))
                 .appendTo($vtRow);
             // How many this browser keeps and when it last fetched them, read from the fetch's mark.
-            var $vtState = $('<span class="sub jita-vt-state"></span>').appendTo($vtRow.children('.lbl'));
+            var $vtState = $('<span class="sub jita-vt-state"></span>').appendTo($vtLbl);
             JiTA.votes.state().then(function (t) { $vtState.text(t); });
             var $vtSw = $('<div class="jita-sw"><span class="knob"></span></div>');
             if (JiTA.votes.on()) { $vtSw.addClass('on'); }
