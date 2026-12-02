@@ -19,12 +19,17 @@ function print(r) {
     const lines = r.out.split('\n');
     const fails = lines.filter((l) => /^\s*FAIL\b/.test(l));
     const passes = lines.filter((l) => /^\s*PASS\b/.test(l)).length;
-    const good = r.code === 0 && fails.length === 0;
+    // Every harness ends by saying it passed (or why it skipped). One that exits 0 without that never reached its end: a
+    // promise it waited on never settled, node had nothing left to do and quit, and its last checks never ran
+    // (leftout-check.js stopped so at its embed pass, v3.60.3, and was counted green).
+    const lastLine = lines.filter((l) => l.trim()).pop() || '';
+    const finished = (/passed/i.test(lastLine) && !/^\s*PASS\b/.test(lastLine)) || lines.some((l) => /^\s*SKIP\b/.test(l));   // a check's own name is no end
+    const good = r.code === 0 && fails.length === 0 && finished;
     // A harness that cannot run here passes with a SKIP line saying why (layout-check.js without a browser).
     const skip = good && !passes && lines.filter((l) => /^\s*SKIP\b/.test(l))[0];
     if (!good) { bad++; }
     console.log((good ? (skip ? 'skip  ' : 'ok    ') : 'FAIL  ') + r.f.padEnd(24) + String(passes).padStart(4) + ' passed' +
-        (fails.length ? ', ' + fails.length + ' failed' : '') + (r.code !== 0 ? ', exit ' + r.code : '') +
+        (fails.length ? ', ' + fails.length + ' failed' : '') + (r.code !== 0 ? ', exit ' + r.code : '') + (r.code === 0 && !finished ? ', never finished' : '') +
         (skip ? ', ' + skip.replace(/^\s*SKIP\s*/, '').trim() : '') + '  (' + r.ms + ' ms)');
     if (!good) {
         // The whole output for a red harness: the FAIL lines alone rarely say enough in a CI log.

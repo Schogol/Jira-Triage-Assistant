@@ -130,9 +130,9 @@ const keys = (list) => list.map((r) => r.key).join(',');
 
     const embedded = [];
     const ep = new Function('loadModel', 'allRecords', 'SH', 'leftOut', 'cfg', 'embedBatch', 'putEmbeddingsMerged', 'dropIndexes', 'dropPipe', 'self', 'setTimeout', 'clearTimeout', 'console',
-        'var embedding = false, embedAgain = false, BATCH = 8;\n' + cut('    async function embedPass() {', '\n    function openDb() {') + '\nreturn embedPass;')(
+        'var embedding = false, embedAgain = false, BATCH = 8, pipe = null, backend = "none", gpuOff = false, gpuBatch = 8;\n' + cut('    function unitVec(v) {', '    // The open report\'s own vector') + cut('    async function embedPass() {', '\n    function openDb() {') + '\nreturn embedPass;')(
         () => Promise.resolve(), () => Promise.resolve(RECS.map((r) => Object.assign({}, r, { embedding: null }))), S.shared(src), workerLeftOut,
-        { MODEL_VERSION: 'm1' }, (texts) => Promise.resolve(texts.map(() => new Float32Array([0.5]))),
+        { MODEL_VERSION: 'm1' }, (texts) => Promise.resolve(texts.map((t) => { let h = 0; for (const c of String(t)) { h = (h * 31 + c.charCodeAt(0)) % 1000; } return new Float32Array([Math.cos(h), Math.sin(h)]); })),
         (slice) => { slice.forEach((r) => embedded.push(r.key)); return Promise.resolve(); }, () => {}, () => {}, { postMessage() {} },
         () => 1, () => {}, { warn() {} });
     await ep();
