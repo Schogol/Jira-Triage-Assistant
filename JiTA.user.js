@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name        Jira Triage Assistant
-// @version     3.60.0
+// @version     3.60.1
 // @author      ISD BH Schogol, ISD Tulwar
 // @description Adds a Translate, Assign to GM, Convert to Defect and Close button to Jira, parses Log Files submitted from the EVE client, suggests similar existing defects on bug reports, and (on a defect) lists the open bug reports that best match it, brings back Jira's detail view (the issue list beside the open issue), and reads + translates text you select in screenshot attachments (in-browser OCR)
 // @updateURL   https://github.com/Schogol/Jira-Triage-Assistant/raw/main/JiTA.user.js
@@ -11,8 +11,8 @@
 // @match       https://fenriscreations.atlassian.net/wiki*
 // @match       https://*.cdn.prod.atlassian-dev.net/*
 // @require     https://ajax.googleapis.com/ajax/libs/jquery/3.7.1/jquery.min.js#sha256=/JqT3SQfawRcv/BIHPThkBvs0OEvtFFmqPF/lYI/Cxo=
-// @resource    changelog https://raw.githubusercontent.com/Schogol/Jira-Triage-Assistant/main/CHANGELOG.md?v=3.60.0
-// @resource    settingswindow https://raw.githubusercontent.com/Schogol/Jira-Triage-Assistant/main/settings-window.json?v=3.60.0
+// @resource    changelog https://raw.githubusercontent.com/Schogol/Jira-Triage-Assistant/main/CHANGELOG.md?v=3.60.1
+// @resource    settingswindow https://raw.githubusercontent.com/Schogol/Jira-Triage-Assistant/main/settings-window.json?v=3.60.1
 // @grant       GM_getResourceText
 // @grant       GM_addStyle
 // @grant       GM_getValue
@@ -7432,6 +7432,11 @@ JiTA.db = {
         return JiTA.db._req('meta', 'readonly', function (s) { return s.getAll(KR.bound(prefix, prefix + String.fromCharCode(0xFFFF))); },
             function (v) { return (v || []).map(function (r) { return r.v; }); });
     },
+    // How many meta rows have a key starting with `prefix`.
+    countMeta: function (prefix) {
+        var KR = JiTA.db._keyRange();
+        return JiTA.db._req('meta', 'readonly', function (s) { return s.count(KR.bound(prefix, prefix + String.fromCharCode(0xFFFF))); }, function (v) { return v || 0; });
+    },
     // Write `puts` ({ key: value }) and delete `dels` (keys) in the meta store, in one transaction. Resolves { put, deleted }:
     // how many were written, and how many of `dels` were there to delete.
     metaBatch: function (puts, dels) {
@@ -11744,9 +11749,12 @@ JiTA.menu = {
             // The attached reports that vote on a report's Similar defects (JiTA.votes): a GM flag of its own, on by default;
             // switched on, a fetch starts, and the open view is drawn again either way.
             var $vtRow = $('<div class="jita-menu-row"></div>');
-            $('<span class="lbl">Attached reports vote</span>')
+            var $vtLbl = $('<span class="lbl">Attached reports vote</span>')
                 .append($('<span class="sub"></span>').text('Keeps the bug reports attached in the last year, so Similar defects ranks a defect higher when reports like this one are attached to it (⊞). The first run fetches a lot, later ones only reports updated since.'))
                 .appendTo($vtRow);
+            // How many this browser keeps and when it last fetched them, read from the fetch's mark.
+            var $vtState = $('<span class="sub jita-vt-state"></span>').appendTo($vtLbl);
+            JiTA.votes.state().then(function (t) { $vtState.text(t); });
             var $vtSw = $('<div class="jita-sw"><span class="knob"></span></div>');
             if (JiTA.votes.on()) { $vtSw.addClass('on'); }
             $vtSw.on('click', function () {
@@ -18564,12 +18572,16 @@ JiTA.votes = {
     },
 
     // One fetch, a page at a time: each page's reports that vote are stored, and the ones that no longer do are deleted.
-    // Then the ones filed before the window go. Resolves how many rows it changed.
+    // Then the ones filed before the window go. Resolves how many rows it changed. The first fetch (every attached report)
+    // shows how far it has got in the toast and says how many it kept; a later one is quiet. A fetch that changed something
+    // says so in the log (Copy diagnostics), and one that went through keeps how many are stored with its mark, for the
+    // Settings switch to show.
     fetch: function () {
-        var V = JiTA.votes, began = new Date().toISOString(), cutoff = Date.now() - V.DAYS * 86400000, changed = 0;
+        var V = JiTA.votes, began = new Date().toISOString(), cutoff = Date.now() - V.DAYS * 86400000, changed = 0, fetched = 0, whole = false, first = false;
         return JiTA.db.getMeta(V.AT_KEY).then(null, function () { return null; }).then(function (mark) {
             var since = (mark && mark.at && mark.v === V.V && mark.days === V.DAYS) ? JiTA.util.jqlSince(mark.at) : null;
             var jql = 'project = EBR AND created >= -' + V.DAYS + 'd AND ' + (since ? 'updated >= "' + since + '"' : 'status = Attached') + ' ORDER BY updated ASC';
+            first = !since;
             function page(token) {
                 if (!V.on()) { return Promise.resolve(false); }
                 var body = { jql: jql, fields: V.FIELDS, maxResults: JiTA.PAGE_SIZE };
@@ -18580,6 +18592,8 @@ JiTA.votes = {
                         var row = V._row(iss, cutoff);
                         if (row) { puts[V.PREFIX + iss.key] = row; } else { dels.push(V.PREFIX + iss.key); }
                     });
+                    fetched += (d.issues || []).length;
+                    if (first) { JiTA.ui.work('votes', 'Fetching attached reports… ' + fetched + ' fetched'); }
                     return JiTA.db.metaBatch(puts, dels).then(function (n) {
                         changed += n.put + n.deleted;
                         if (!d.nextPageToken || d.isLast || d.nextPageToken === token) { return true; }   // a token that does not move on would loop
@@ -18587,11 +18601,16 @@ JiTA.votes = {
                     });
                 });
             }
-            return page(null).then(function (whole) {
-                return JiTA.db.sweepMeta(V.PREFIX, function (v) { return !v || !(Date.parse(v.created) >= cutoff); }).then(function (gone) {
-                    changed += gone;
-                    return whole ? JiTA.db.setMeta(V.AT_KEY, { at: began, days: V.DAYS, v: V.V }) : null;
-                });
+            return page(null).then(function (w) {
+                whole = w;
+                return JiTA.db.sweepMeta(V.PREFIX, function (v) { return !v || !(Date.parse(v.created) >= cutoff); });
+            }).then(function (gone) {
+                changed += gone;
+                return JiTA.db.countMeta(V.PREFIX);
+            }).then(function (kept) {
+                if (changed) { JiTA.log('[JiTA] attached reports: ' + changed + ' changed, ' + kept + ' kept for Similar defects'); }
+                if (first) { JiTA.ui.workDone('votes', whole ? 'Fetched the attached reports: ' + kept + ' kept for Similar defects.' : null); }
+                return whole ? JiTA.db.setMeta(V.AT_KEY, { at: began, days: V.DAYS, v: V.V, n: kept }) : null;
             });
         }).then(function () {
             if (changed) {
@@ -18600,7 +18619,18 @@ JiTA.votes = {
                 if (/^EBR-/.test(JiTA.ui.currentKey || '')) { JiTA.ui.scheduleRender(); }   // Similar defects can count them now
             }
             return changed;
+        }, function (e) {
+            if (first) { JiTA.ui.workDone('votes'); }   // its progress leaves the toast; prepare() logs why it stopped
+            throw e;
         });
+    },
+    // The Settings switch's line: how many reports this browser keeps and when it last fetched them, or that it has not yet.
+    state: function () {
+        return JiTA.db.getMeta(JiTA.votes.AT_KEY).then(function (m) {
+            if (!m || !m.at) { return 'Not fetched in this browser yet: the first fetch starts a minute after a page load.'; }
+            var d = new Date(m.at), p2 = function (x) { return ('0' + x).slice(-2); };
+            return (typeof m.n === 'number' ? m.n + (m.n === 1 ? ' report' : ' reports') + ' kept, l' : 'L') + 'ast fetched ' + JiTA.util.fmtDate(m.at) + ' ' + p2(d.getHours()) + ':' + p2(d.getMinutes()) + '.';
+        }, function () { return ''; });
     },
 
     // The keyword index of the stored reports (JITA_SH.keywordIndex), built again once a fetch here or in another tab changed them.

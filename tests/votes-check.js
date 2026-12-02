@@ -28,17 +28,19 @@ global.JITA_NO_JIRA_UI = false;
 global.JITA_SH = S.shared(src);
 const setNav = (v) => Object.defineProperty(global, 'navigator', { value: v, writable: true, configurable: true });
 setNav({});
-let meta = {}, defects = {}, hidden = {}, pages = [], asked = [], logs = [], renders = 0, swept = 0;
+let meta = {}, defects = {}, hidden = {}, pages = [], asked = [], logs = [], renders = 0, swept = 0, works = [], dones = [];
 global.JiTA = {
     PAGE_SIZE: 100, PAGE_DELAY_MS: 0, TOP_N: 5, LEFT_OUT: { labels: ['Vanguard', 'Launcher'], components: ['Launcher'] },
     log: (...a) => { logs.push(a.join(' ')); },
     util: {
         toPlainText: (x) => String(x || ''), delay: () => Promise.resolve(),
         jqlSince: (iso) => 'since(' + iso + ')',
+        fmtDate: (iso) => 'D(' + String(iso).slice(0, 10) + ')',
         isLeftOut: (rec) => JITA_SH.isLeftOut(rec, JiTA.LEFT_OUT)
     },
     hidden: { isHidden: (k) => !!hidden[k] },
-    ui: { currentKey: 'EBR-100', scheduleRender: () => { renders++; }, passesFilter: (d) => !d.filteredOut },
+    ui: { currentKey: 'EBR-100', scheduleRender: () => { renders++; }, passesFilter: (d) => !d.filteredOut,
+        work: (id, m) => { works.push(id + ': ' + m); }, workDone: (id, m) => { dones.push(id + (m ? ': ' + m : '')); } },
     rank: { _kwQuery: (text) => text, CAND: 50, RRF_K: 60 },
     db: {
         getMeta: (k) => Promise.resolve(meta[k] === undefined ? null : meta[k]),
@@ -63,6 +65,7 @@ function fakeDb() {
                 put: (row) => req(() => { meta[row.k] = row.v; }),
                 delete: (k) => req(() => { delete meta[k]; }),
                 getKey: (k) => req(() => (Object.prototype.hasOwnProperty.call(meta, k) ? k : undefined)),
+                count: (range) => req(() => Object.keys(meta).filter((k) => k >= range.lo && k <= range.hi).length),
                 getAll: (range) => req(() => Object.keys(meta).filter((k) => k >= range.lo && k <= range.hi).sort().map((k) => ({ k: k, v: meta[k] })))
             });
             setImmediate(function run() { if (pending.length) { pending.shift()(); setImmediate(run); } else if (tx.oncomplete) { tx.oncomplete(); } });
@@ -73,7 +76,7 @@ function fakeDb() {
 JiTA.db.open = () => Promise.resolve(fakeDb());
 JiTA.db._keyRange = () => ({ bound: (lo, hi) => ({ lo: lo, hi: hi }) });
 JiTA.db._req = (store, mode, mk, map) => JiTA.db.open().then((db) => new Promise((res) => { const r = mk(db.transaction().objectStore()); r.onsuccess = () => res(map ? map(r.result) : r.result); }));
-Object.assign(JiTA.db, eval(S.members(src, 'JiTA.db', ['metaPrefix', 'metaBatch'])));
+Object.assign(JiTA.db, eval(S.members(src, 'JiTA.db', ['metaPrefix', 'countMeta', 'metaBatch'])));
 (0, eval)(cut('JiTA.votes = {'));
 const V = JiTA.votes;
 
@@ -102,7 +105,8 @@ const iss = (key, o) => ({ key: key, fields: Object.assign({ summary: 'Ship expl
     // ================= the fetch =================
     pages = [{ issues: [iss('EBR-11'), iss('EBR-12', { status: { name: 'Closed' } })], nextPageToken: 't2' }, { issues: [iss('EBR-13', { created: iso(400) })], isLast: true }];
     meta = { 'vt:EBR-50': { key: 'EBR-50', created: iso(400), to: [{ k: 'EDR-1', w: 1 }] } };   // stored before it left the window
-    asked = []; swept = 0; renders = 0;
+    asked = []; swept = 0; renders = 0; works = []; dones = []; logs = [];
+    ok('a browser that has not fetched yet says so under the switch', await V.state() === 'Not fetched in this browser yet: the first fetch starts a minute after a page load.');
     let n = await V.fetch();
     ok('the first fetch asks for every attached report filed in the window, a page at a time', asked.length === 2 && asked[0].jql === 'project = EBR AND created >= -365d AND status = Attached ORDER BY updated ASC' &&
         asked[1].nextPageToken === 't2' && J(asked[0].fields) === J(V.FIELDS), J(asked.map((a) => a.jql + ' ' + (a.nextPageToken || ''))));
@@ -110,17 +114,26 @@ const iss = (key, o) => ({ key: key, fields: Object.assign({ summary: 'Ship expl
     ok('...sweeps out the ones filed before the window', !meta['vt:EBR-50'] && swept === 1);
     ok('...and, having gone through, leaves its mark, tells every tab and redraws a report', meta.votesAt && meta.votesAt.days === 365 && meta.votesAt.v === V.V && gm.jitaVotesStamp > 0 && renders === 1 && n === 2,
         J(meta.votesAt) + ' / ' + n + ' / ' + renders);
+    ok('the first fetch shows how far it has got in the toast, and says how many it kept (v3.60.1)', J(works) === J(['votes: Fetching attached reports… 2 fetched', 'votes: Fetching attached reports… 3 fetched']) &&
+        J(dones) === J(['votes: Fetched the attached reports: 1 kept for Similar defects.']), J(works) + ' ' + J(dones));
+    ok('...says what it changed in the log, for Copy diagnostics', logs.some((l) => l === '[JiTA] attached reports: 2 changed, 1 kept for Similar defects'), J(logs));
+    ok('...and keeps the count with its mark, which the switch shows with the time', meta.votesAt.n === 1 &&
+        new RegExp('^1 report kept, last fetched D\\(' + meta.votesAt.at.slice(0, 10) + '\\) \\d\\d:\\d\\d\\.$').test(await V.state()), await V.state());
+    meta.votesAt.n = 7214;
+    ok('...many in the plural', /^7214 reports kept, last fetched /.test(await V.state()), await V.state());
+    meta.votesAt.n = 1;
     const mark = meta.votesAt.at;
     pages = [{ issues: [iss('EBR-11', { status: { name: 'Open' } }), iss('EBR-14'), iss('EBR-15', { status: { name: 'Open' } })], isLast: true }];
-    asked = []; gm.jitaVotesStamp = 0; renders = 0;
+    asked = []; gm.jitaVotesStamp = 0; renders = 0; works = []; dones = []; logs = [];
     n = await V.fetch();
+    ok('a later fetch is quiet: nothing in the toast, a line in the log', works.length === 0 && dones.length === 0 && logs.some((l) => /^\[JiTA\] attached reports: 2 changed, \d+ kept/.test(l)), J(works) + ' ' + J(logs));
     ok('a later fetch asks for every report updated since the last one began, whatever its status', asked.length === 1 &&
         asked[0].jql === 'project = EBR AND created >= -365d AND updated >= "since(' + mark + ')" ORDER BY updated ASC', asked[0].jql);
     ok('...a report that no longer votes leaves, a new one comes, and one never stored counts for nothing', !meta['vt:EBR-11'] && !!meta['vt:EBR-14'] && n === 2 && gm.jitaVotesStamp > 0, n + ' ' + J(Object.keys(meta)));
     pages = [{ issues: [iss('EBR-16', { status: { name: 'Open' } })], isLast: true }];
-    gm.jitaVotesStamp = 0; renders = 0;
+    gm.jitaVotesStamp = 0; renders = 0; logs = [];
     n = await V.fetch();
-    ok('a fetch that changed nothing tells no tab and redraws nothing', n === 0 && gm.jitaVotesStamp === 0 && renders === 0, n + ' / ' + gm.jitaVotesStamp);
+    ok('a fetch that changed nothing tells no tab, redraws nothing and logs nothing', n === 0 && gm.jitaVotesStamp === 0 && renders === 0 && !logs.length, n + ' / ' + gm.jitaVotesStamp + ' / ' + J(logs));
     meta.votesAt = { at: mark, days: 180, v: V.V };
     pages = [{ issues: [], isLast: true }]; asked = [];
     await V.fetch();
@@ -130,6 +143,19 @@ const iss = (key, o) => ({ key: key, fields: Object.assign({ summary: 'Ship expl
     let threw = null;
     try { await V.fetch(); } catch (e) { threw = e; }
     ok('a fetch that fails on the way keeps what it stored, and leaves the mark where it was', !!threw && !!meta['vt:EBR-17'] && meta.votesAt.at === mark);
+    delete meta.votesAt;
+    pages = [{ issues: [iss('EBR-19')], nextPageToken: 't2' }, { fail: true }]; works = []; dones = [];
+    threw = null;
+    try { await V.fetch(); } catch (e) { threw = e; }
+    ok('...and a first one that fails takes its progress out of the toast, saying nothing it did not do', !!threw && works.length === 1 && J(dones) === J(['votes']) && !meta.votesAt, J(works) + ' ' + J(dones));
+    meta.votesAt = { at: mark, days: 365, v: V.V };
+    pages = [{ issues: [iss('EBR-20')], nextPageToken: 't2' }]; works = []; dones = [];
+    gm.jitaVotes = false;
+    delete meta.votesAt;
+    await V.fetch();
+    ok('...as does a first one switched off on the way', J(dones) === J(['votes']) && !meta.votesAt, J(dones));
+    gm.jitaVotes = true;
+    meta.votesAt = { at: mark, days: 365, v: V.V };
     gm.jitaVotes = false;
     meta.votesAt = { at: '2026-01-01T00:00:00.000Z', days: 365, v: V.V };
     pages = [{ issues: [iss('EBR-18')], nextPageToken: 't2' }]; asked = [];
@@ -280,6 +306,7 @@ const iss = (key, o) => ({ key: key, fields: Object.assign({ summary: 'Ship expl
     ok('...and ⊞ is blue in both themes', /\.jita-mark-vote \{ color: #8fd3e8; \}/.test(src) && /#jita-side-group \.jita-mark-vote \{ color: var\(--ds-icon-information, #1d7afc\); \}/.test(src));
     ok('Settings > Triage Assistant has the switch, on by default, starting a fetch and redrawing', /<span class="lbl">Attached reports vote<\/span>/.test(src) &&
         /gmSet\(JiTA\.votes\.KEY, !JiTA\.votes\.on\(\)\);\n\s+if \(JiTA\.votes\.on\(\)\) \{ JiTA\.votes\.prepare\(\); \}\n\s+JiTA\.ui\._rerenderCurrent\(\);/.test(src) && V.on() === true);
+    ok('...and shows under it how many this browser keeps and when it last fetched them (v3.60.1)', /var \$vtState = \$\('<span class="sub jita-vt-state"><\/span>'\)\.appendTo\(\$vtLbl\);\n\s+JiTA\.votes\.state\(\)\.then\(function \(t\) \{ \$vtState\.text\(t\); \}\);/.test(src));
     ok('a fetch starts after a page load and after a bug report sync', /setTimeout\(function \(\) \{ try \{ JiTA\.votes\.prepare\(\); \} catch \(e\) \{ JiTA\.caught\('votes\.prepare', e\); \} \}, JiTA\.votes\.START_MS\);/.test(src) &&
         /if \(ebr\) \{ JiTA\.votes\.prepare\(\); \}/.test(S.member(src, 'JiTA.sync', '_afterSync')));
 
