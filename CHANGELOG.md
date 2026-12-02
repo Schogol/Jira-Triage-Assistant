@@ -14,6 +14,13 @@ with JiTA.changelog.parse; tests/changelog-check.js fails the build on any line 
 node tests/release.js patch --fix "..." (or minor --feature "...") does the first three: see tests/README.md.
 -->
 
+## 3.60.3 (2026-12-02)
+
+### Fixed issues
+
+- Embedding works on a PC whose graphics card the browser cannot use: it runs on the processor instead of stopping with "no available backend found".
+- Embedding on a small graphics card that runs out of memory: each failed batch makes the next one smaller, after two failures in a row the processor takes over, and a vector the card got wrong is no longer stored.
+
 ## 3.60.2 (2026-12-01)
 
 ### Fixed issues
