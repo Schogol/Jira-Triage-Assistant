@@ -18,6 +18,8 @@ const cut = (from, to) => {
 
 let fail = 0;
 const ok = (n, c, x) => { console.log((c ? '  PASS  ' : '  FAIL  ') + n + (c ? '' : '  -> ' + (x || ''))); if (!c) fail++; };
+// A unit vector of its own for each text (the pass now refuses a vector of another length, and one repeating the batch before).
+const uv = (t) => { let h = 0; for (const c of String(t)) { h = (h * 31 + c.charCodeAt(0)) % 1000; } return new Float32Array([Math.cos(h), Math.sin(h)]); };
 const realSetTimeout = setTimeout;
 // A promise that has not settled after 300 ms of real time reads 'STUCK': a check that would hang fails instead.
 const within = (p) => Promise.race([p.then((v) => ({ v: v }), (e) => ({ e: e })), new Promise((r) => realSetTimeout(() => r('STUCK'), 300))]);
@@ -42,17 +44,17 @@ const quiet = { log() {}, warn() {} };
     };
     const lib = { env: { backends: { onnx: { wasm: {} } } }, pipeline: (task, model, opt) => { loads.push(opt.device); return Promise.resolve(mkPipe(opt.device)); } };
     const body = cut('    function loadModel() {', '    // ---- embed pass');
-    const libbed = body.replace('await import(cfg.LIB)', 'await importLib(cfg.LIB)');
-    if (libbed === body) { throw new Error('loadModelOnce no longer imports cfg.LIB'); }
+    const libbed = body.replace('await import(libUrl)', 'await importLib(libUrl)');
+    if (libbed === body) { throw new Error('loadModelOnce no longer imports libUrl'); }
     // The watchdog fires once whatever is pending has had its turn: an answer that comes wins, one that never comes loses.
     const mkWorker = () => {
         let tid = 0;
         const off = new Set();
         const st = (fn, ms) => { const id = ++tid; waits.push(ms); setImmediate(() => { if (!off.has(id)) { fn(); } }); return id; };
-        return new Function('cfg', 'importLib', 'setTimeout', 'clearTimeout', 'console',
-            'var pipe = null, backend = "none", pipeP = null, gpuOff = false, BATCH = 8;\n' + libbed +
+        return new Function('cfg', 'importLib', 'setTimeout', 'clearTimeout', 'console', 'self',
+            'var pipe = null, backend = "none", pipeP = null, gpuOff = false, gpuBatch = 8, BATCH = 8;\n' + libbed +
             '\nreturn { qEmbed: qEmbed, dropPipe: dropPipe, loadModel: loadModel, state: function () { return { pipe: pipe, backend: backend, gpuOff: gpuOff }; } };')(
-            { QUERY_MS: 7000, tryGpu: true, LIB: 'lib', MODEL: 'm' }, () => Promise.resolve(lib), st, (id) => { off.add(id); }, quiet);
+            { QUERY_MS: 7000, tryGpu: true, LIB: 'lib', MODEL: 'm' }, () => Promise.resolve(lib), st, (id) => { off.add(id); }, quiet, { navigator: { gpu: { requestAdapter: () => Promise.resolve({}) } } });   // a graphics adapter, as the card offers one
     };
     const fresh = () => { plan = []; loads = []; calls = 0; disposed = 0; waits = []; return mkWorker(); };
     const vec = (r) => (r && r.v ? Array.from(r.v).map((x) => Math.round(x * 10) / 10).join() : (r && r.e ? 'error: ' + r.e.message : String(r)));
@@ -113,10 +115,10 @@ const quiet = { log() {}, warn() {} };
     const P7 = { id: 'P7' }, gotPipes = [], dropArgs = [];
     let tries = 0, storedKeys = [];
     const pass = new Function('loadModel', 'allRecords', 'SH', 'leftOut', 'cfg', 'embedBatch', 'putEmbeddingsMerged', 'dropIndexes', 'dropPipe', 'self', 'setTimeout', 'clearTimeout', 'console',
-        'var embedding = false, embedAgain = false, BATCH = 1;\n' + cut('    async function embedPass() {', '\n    function openDb() {') + '\nreturn embedPass;')(
+        'var embedding = false, embedAgain = false, BATCH = 1, pipe = null, backend = "none", gpuOff = false, gpuBatch = 8;\n' + cut('    function unitVec(v) {', '    // The open report\'s own vector') + cut('    async function embedPass() {', '\n    function openDb() {') + '\nreturn embedPass;')(
         () => Promise.resolve(P7), () => Promise.resolve([{ key: 'EDR-1', text: 'one', project: 'EDR' }]),
         { isClosedStatus: () => false, effectiveText: (x) => x.text }, () => false, { MODEL_VERSION: 'm2' },
-        (texts, p) => { gotPipes.push(p); return ++tries === 1 ? Promise.reject(new Error('device lost')) : Promise.resolve([new Float32Array([0.5])]); },
+        (texts, p) => { gotPipes.push(p); return ++tries === 1 ? Promise.reject(new Error('device lost')) : Promise.resolve([uv(texts[0])]); },
         (slice) => { storedKeys.push(slice[0].key); return Promise.resolve(); }, () => {}, (p) => { dropArgs.push(p); }, { postMessage() {} },
         (fn, ms) => { if (ms !== 45000) { setImmediate(fn); } return 1; }, () => {}, quiet);
     await within(pass());

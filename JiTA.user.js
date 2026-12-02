@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name        Jira Triage Assistant
-// @version     3.60.2
+// @version     3.60.3
 // @author      ISD BH Schogol, ISD Tulwar
 // @description Adds a Translate, Assign to GM, Convert to Defect and Close button to Jira, parses Log Files submitted from the EVE client, suggests similar existing defects on bug reports, and (on a defect) lists the open bug reports that best match it, brings back Jira's detail view (the issue list beside the open issue), and reads + translates text you select in screenshot attachments (in-browser OCR)
 // @updateURL   https://github.com/Schogol/Jira-Triage-Assistant/raw/main/JiTA.user.js
@@ -11,8 +11,8 @@
 // @match       https://fenriscreations.atlassian.net/wiki*
 // @match       https://*.cdn.prod.atlassian-dev.net/*
 // @require     https://ajax.googleapis.com/ajax/libs/jquery/3.7.1/jquery.min.js#sha256=/JqT3SQfawRcv/BIHPThkBvs0OEvtFFmqPF/lYI/Cxo=
-// @resource    changelog https://raw.githubusercontent.com/Schogol/Jira-Triage-Assistant/main/CHANGELOG.md?v=3.60.2
-// @resource    settingswindow https://raw.githubusercontent.com/Schogol/Jira-Triage-Assistant/main/settings-window.json?v=3.60.2
+// @resource    changelog https://raw.githubusercontent.com/Schogol/Jira-Triage-Assistant/main/CHANGELOG.md?v=3.60.3
+// @resource    settingswindow https://raw.githubusercontent.com/Schogol/Jira-Triage-Assistant/main/settings-window.json?v=3.60.3
 // @grant       GM_getResourceText
 // @grant       GM_addStyle
 // @grant       GM_getValue
@@ -13101,7 +13101,8 @@ JiTA.credits = {
 function jitaWorkerBody(cfg, SH) {   // SH: jitaShared(), run in the worker (JiTA.worker._src)
     var pipe = null, backend = 'none', db = null, vecCache = null, kwCache = null, logsigCache = null, BATCH = 8, embedding = false;
     var pipeP = null, dbP = null, embedAgain = false;   // the model / DB being opened, and a pass asked for while one ran
-    var gpuOff = false;   // the graphics card failed the model twice running (qEmbed): it runs on the processor from then on
+    var gpuOff = false;   // the graphics card failed the model twice running (qEmbed, embedOnce), or never loaded it: the processor from then on
+    var gpuBatch = 8;     // texts per batch on the graphics card, halved after a batch it failed (embedOnce): a 1 GB card runs out on 8
     // The text the ranking compares (SH.effectiveText), its tokenizer and the BM25 scoring (SH.bm25Score), the filter-box
     // test (SH.matchTerms) and the session filters (SH.passesGate) are written once in jitaShared, as the tab runs them.
 
@@ -13140,28 +13141,56 @@ function jitaWorkerBody(cfg, SH) {   // SH: jitaShared(), run in the worker (JiT
             try { var d = p.dispose(); if (d && typeof d.then === 'function') { d.then(null, function () { /* ignore */ }); } } catch (e) { /* ignore */ }
         }
     }
+    // Where the library is imported from. transformers.js keeps the promise of the first model session it makes for as long
+    // as the module lives, and waits for it before every later one (createInferenceSession, src/backends/onnx.js): when that
+    // first session failed, every later one, the processor's too, fails with its error. So after a failed attempt the next
+    // imports the library afresh, under a URL of its own, whose module has no such promise. That downloads it again and
+    // runs a second copy in the worker, but only after a failure. (Firefox on a PC whose graphics driver it will not use:
+    // embedding stopped with "[webgpu] Failed to get GPU adapter" and never fell back to the processor.)
+    var libUrl = cfg.LIB, libGen = 0;
+    // Whether the browser hands out a graphics adapter for WebGPU: Firefox can offer navigator.gpu and still answer null.
+    // Asking first keeps a WebGPU attempt that cannot work from failing at all.
+    async function gpuAdapterOk() {
+        try { return !!(self.navigator && self.navigator.gpu && await self.navigator.gpu.requestAdapter()); } catch (e) { return false; }
+    }
     async function loadModelOnce() {
-        var mod = await import(cfg.LIB);
-        mod.env.allowLocalModels = false;
-        mod.env.useBrowserCache = true;                                   // cache weights in CacheStorage after first download
-        try { mod.env.backends.onnx.wasm.proxy = true; } catch (e) { /* older builds */ }
-        var attempts = (cfg.tryGpu && !gpuOff) ? [{ device: 'webgpu', dtype: 'fp32' }, { device: 'wasm', dtype: 'q8' }] : [{ device: 'wasm', dtype: 'q8' }];
+        var attempts = [{ device: 'wasm', dtype: 'q8' }];
+        if (cfg.tryGpu && !gpuOff) {
+            if (await gpuAdapterOk()) { attempts.unshift({ device: 'webgpu', dtype: 'fp32' }); } else {
+                gpuOff = true;   // no adapter now is none later in this worker
+                try { console.warn('[JiTA worker] no WebGPU adapter: embedding on the processor'); } catch (_e) { /* ignore */ }
+            }
+        }
         var lastErr;
         for (var i = 0; i < attempts.length; i++) {
             try {
+                var mod = await import(libUrl);
+                mod.env.allowLocalModels = false;
+                mod.env.useBrowserCache = true;                                   // cache weights in CacheStorage after first download
+                try { mod.env.backends.onnx.wasm.proxy = true; } catch (e) { /* older builds */ }
                 pipe = await mod.pipeline('feature-extraction', cfg.MODEL, attempts[i]);
                 backend = attempts[i].device + '/' + attempts[i].dtype;
-                BATCH = attempts[i].device === 'webgpu' ? 8 : 1;          // fp32 GPU batches; WASM one-at-a-time (batched hangs)
+                BATCH = attempts[i].device === 'webgpu' ? gpuBatch : 1;   // fp32 GPU batches; WASM one-at-a-time (batched hangs)
                 try { console.log('[JiTA worker] embedding backend: ' + backend); } catch (_e) { /* ignore */ }
                 return pipe;
             } catch (e) {
                 lastErr = e;
+                libUrl = cfg.LIB + (cfg.LIB.indexOf('?') < 0 ? '?' : '&') + 'fresh=' + (++libGen);   // the next attempt's own copy (above)
+                if (attempts[i].device === 'webgpu') { gpuOff = true; }   // a card that failed to load the model is not asked again
                 // Surface WHY a backend was rejected - especially why WebGPU fell back to CPU. Otherwise the error
                 // is swallowed the moment WASM succeeds, leaving no signal that the GPU path ever failed.
                 try { console.warn('[JiTA worker] backend ' + attempts[i].device + '/' + attempts[i].dtype + ' unavailable: ' + ((e && e.stack) || (e && e.message) || e)); } catch (_e) { /* ignore */ }
             }
         }
         throw lastErr || new Error('no backend loaded');
+    }
+    // Whether a vector is one the model can give: it normalizes, so a usable one has length 1. An empty one, NaN, or the
+    // zeros a graphics card leaves when it ran out of memory (its errors do not reject the call) are not.
+    function unitVec(v) {
+        if (!v || !v.length) { return false; }
+        var s = 0;
+        for (var i = 0; i < v.length; i++) { s += v[i] * v[i]; }
+        return isFinite(s) && Math.abs(Math.sqrt(s) - 1) < 0.05;
     }
     // The open report's own vector, for rankSemantic (normalized Float32Array(384)). The last one is kept, so filter-box
     // re-queries don't embed the same text again.
@@ -13183,7 +13212,7 @@ function jitaWorkerBody(cfg, SH) {   // SH: jitaShared(), run in the worker (JiT
                 ]);
                 clearTimeout(wd);
                 var v = out && out.data;
-                if (!v || !v.length || !isFinite(v[0])) { throw new Error('the model answered with no usable vector'); }
+                if (!unitVec(v)) { throw new Error('the model answered with no usable vector'); }
                 qVec = v; qText = text;
                 return v;
             } catch (e) {
@@ -13273,7 +13302,7 @@ function jitaWorkerBody(cfg, SH) {   // SH: jitaShared(), run in the worker (JiT
             todo.push(r);
         }
         if (!todo.length) { return 0; }
-        var idx = 0, retries = 0, lastPost = 0, skipped = 0, skipRun = 0;
+        var idx = 0, retries = 0, lastPost = 0, skipped = 0, skipRun = 0, gpuFails = 0, last = null;
         // Post re-embed progress to the tab(s) so a long pass (minutes on CPU) is visible. Throttled to
         // ~every 50 records; the tab shows it in the panel status (see _applyEvent 'embedPassProgress').
         function postProgress() { try { self.postMessage({ event: 'embedPassProgress', done: idx, total: todo.length }); } catch (e) { /* only meaningful in a worker */ } }
@@ -13290,15 +13319,29 @@ function jitaWorkerBody(cfg, SH) {   // SH: jitaShared(), run in the worker (JiT
                 ]);
                 clearTimeout(wd);
                 var bad = false;
-                for (var g = 0; g < vecs.length; g++) { if (!vecs[g] || !vecs[g].length || !isFinite(vecs[g][0])) { bad = true; break; } }
-                if (bad) { throw new Error('NaN/empty embedding (likely GPU device loss)'); }
+                for (var g = 0; g < vecs.length; g++) { if (!unitVec(vecs[g])) { bad = true; break; } }
+                if (bad) { throw new Error('no usable vector (likely the graphics card out of memory, or lost)'); }
+                // A batch answering exactly what the one before did, for another text: a buffer the graphics card did not
+                // write, read back as it was. Not for the same text cut at MAX_CHARS (two duplicates in a row).
+                var head = (texts[0] || ' ').slice(0, cfg.MAX_CHARS);
+                if (last && last.head !== head && sameVec(last.vec, vecs[0])) { throw new Error('the same vector as the batch before, for another text (a stale buffer)'); }
+                last = { head: head, vec: vecs[0] };
                 await putEmbeddingsMerged(slice, vecs);   // MERGE (not clobber): preserves a concurrent translate-write's enText/lang
-                idx += slice.length; retries = 0; skipRun = 0;
+                idx += slice.length; retries = 0; skipRun = 0; gpuFails = 0;
                 if (idx - lastPost >= 50 || idx >= todo.length) { lastPost = idx; postProgress(); }
             } catch (e) {
                 clearTimeout(wd);
+                var onGpu = !!bp && bp === pipe && backend.indexOf('webgpu') === 0;
                 dropPipe(bp);                                 // drop the (possibly dead) pipeline and rebuild
-                try { console.warn('[JiTA worker] embed batch failed (try ' + (retries + 1) + '): ' + ((e && e.message) || e)); } catch (_e) { /* ignore */ }
+                // A batch the graphics card failed was often too big for its memory: the next is half as big. After two in a
+                // row the card is left alone (gpuOff), as a lookup leaves it (qEmbed), and the pass goes on on the processor:
+                // before, it reloaded the card's model batch after batch until three slices in a row had failed, and stopped.
+                if (onGpu) {
+                    gpuBatch = Math.max(1, Math.floor(gpuBatch / 2));
+                    if (++gpuFails >= 2) { gpuOff = true; }
+                    BATCH = gpuOff ? 1 : gpuBatch;
+                }
+                try { console.warn('[JiTA worker] embed batch failed (try ' + (retries + 1) + (onGpu ? ', on the graphics card' + (gpuOff ? ', now on the processor' : ', now ' + gpuBatch + ' a batch') : '') + '): ' + ((e && e.message) || e)); } catch (_e) { /* ignore */ }
                 if (++retries > 3) {
                     // The work is listed in the same order every time, so a slice that always fails used to stop every
                     // pass at the same place. Leave it for a later pass and go on - unless slice after slice fails,
@@ -13311,6 +13354,12 @@ function jitaWorkerBody(cfg, SH) {   // SH: jitaShared(), run in the worker (JiT
             }
         }
         return todo.length - skipped;
+    }
+    // Whether two vectors hold the same numbers.
+    function sameVec(a, b) {
+        if (!a || !b || a.length !== b.length) { return false; }
+        for (var i = 0; i < a.length; i++) { if (a[i] !== b[i]) { return false; } }
+        return true;
     }
     function openDb() {
         if (db) { return Promise.resolve(db); }

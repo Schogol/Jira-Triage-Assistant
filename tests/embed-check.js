@@ -18,6 +18,8 @@ const cut = (from, to) => {
 
 let fail = 0;
 const ok = (n, c, x) => { console.log((c ? '  PASS  ' : '  FAIL  ') + n + (c ? '' : '  -> ' + (x || ''))); if (!c) fail++; };
+// A unit vector of its own for each text (the pass now refuses a vector of another length, and one repeating the batch before).
+const uv = (t) => { let h = 0; for (const c of String(t)) { h = (h * 31 + c.charCodeAt(0)) % 1000; } return new Float32Array([Math.cos(h), Math.sin(h)]); };
 const flush = async () => { for (let i = 0; i < 10; i++) { await new Promise((r) => setImmediate(r)); } };
 const deferred = () => { const d = {}; d.promise = new Promise((a, b) => { d.resolve = a; d.reject = b; }); return d; };
 const quiet = { log() {}, warn() {} };
@@ -26,7 +28,7 @@ const quiet = { log() {}, warn() {} };
     // ================= the model =================
     const loads = [];
     const M = new Function('loadModelOnce', 'console',
-        'var pipe = null, backend = "webgpu/fp32", pipeP = null;\n' + cut('    function loadModel() {', '    async function loadModelOnce() {') +
+        'var pipe = null, backend = "webgpu/fp32", pipeP = null;\n' + cut('    function loadModel() {', '    // Where the library is imported from.') +
         '\nreturn { loadModel: loadModel, dropPipe: dropPipe, set: function (p) { pipe = p; backend = "webgpu/fp32"; }, backend: function () { return backend; } };')(
         () => { const d = deferred(); loads.push(d); return d.promise; }, quiet);
     const a = M.loadModel(), b = M.loadModel();
@@ -63,15 +65,15 @@ const quiet = { log() {}, warn() {} };
     let recsList = [], batches = [], stored = [], dropped = 0, pipeDrops = 0, failText = null, reads = 0, gate = null;
     const later = [];
     const mkPass = () => new Function('loadModel', 'allRecords', 'SH', 'leftOut', 'cfg', 'embedBatch', 'putEmbeddingsMerged', 'dropIndexes', 'dropPipe', 'self', 'setTimeout', 'clearTimeout', 'console',
-        'var embedding = false, embedAgain = false, BATCH = 1;\n' + cut('    async function embedPass() {', '\n    function openDb() {') +
+        'var embedding = false, embedAgain = false, BATCH = 1, pipe = null, backend = "none", gpuOff = false, gpuBatch = 8;\n' + cut('    function unitVec(v) {', '    // The open report\'s own vector') + cut('    async function embedPass() {', '\n    function openDb() {') +
         '\nreturn { embedPass: embedPass, again: function () { return embedAgain; } };')(
         () => Promise.resolve(), () => { reads++; return Promise.resolve(recsList.slice()); },
         { isClosedStatus: () => false, effectiveText: (r) => r.text },   // jitaShared's, stubbed: each record's text as given
         () => false, { MODEL_VERSION: 'm2' },
         (texts) => {
             batches.push(texts[0]);
-            if (gate && texts[0] === gate.text) { return gate.d.promise.then(() => [new Float32Array([0.5])]); }
-            return texts[0] === failText ? Promise.reject(new Error('device lost')) : Promise.resolve([new Float32Array([0.5])]);
+            if (gate && texts[0] === gate.text) { return gate.d.promise.then(() => [uv(texts[0])]); }
+            return texts[0] === failText ? Promise.reject(new Error('device lost')) : Promise.resolve([uv(texts[0])]);
         },
         (slice) => { stored.push(slice[0].key); return Promise.resolve(); },
         () => { dropped++; }, () => { pipeDrops++; }, { postMessage() {} },
