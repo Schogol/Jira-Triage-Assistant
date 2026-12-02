@@ -414,7 +414,9 @@ const PDM = '{DATA}\n\t{OS}\n\t\tTYPE: Windows\n\t\tBUILD_NUMBER: 19045\n\t}\n\t
     // reading is read again, not every report's logs.
     const lvTwo = { v: P.V, key: 'EBR-53', logs: true, hasLog: true, exc: [{ sig: 'keyerror: 2|a.py:f>b.py:g', msg: 'KeyError: 2' }], lv: 2, logSig: 'logs.txt:1000', zip: true, wer: true };
     const lvUuid = Object.assign({}, lvTwo, { exc: lvTwo.exc.concat([{ sig: 'genericerror: claim reward: achievement { uuid: "y3x" } error|a.py:f>b.py:g', msg: 'GenericError' }]) });
-    ok('a reading of 2 stays current unless one of its signatures holds a uuid', P.LOG_V === 3 && P._current(lvTwo, att51, false) && !P._needs(lvTwo, false, att51) &&
+    ok('a reading of 3 is kept as it is: an exception ending at another facility is not worth reading every log again (v3.60.2)', P.LOG_V === 4 && P._current(Object.assign({}, lvUuid, { lv: 3 }), att51, false) &&
+        P._current(Object.assign({}, lvTwo, { lv: 3 }), att51, false));
+    ok('a reading of 2 stays current unless one of its signatures holds a uuid', P._current(lvTwo, att51, false) && !P._needs(lvTwo, false, att51) &&
         !P._current(lvUuid, att51, false) && P._needs(lvUuid, false, att51));
     ok('...while one of 1, from before stacktraces, is read again however it reads', !P._current(Object.assign({}, lvTwo, { lv: 1 }), att51, false) && !P._current(Object.assign({}, lvTwo, { lv: undefined }), att51, false));
     textAnswer = () => Promise.resolve(LOG_A);

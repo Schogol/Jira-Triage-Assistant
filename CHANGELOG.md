@@ -14,6 +14,12 @@ with JiTA.changelog.parse; tests/changelog-check.js fails the build on any line 
 node tests/release.js patch --fix "..." (or minor --feature "...") does the first three: see tests/README.md.
 -->
 
+## 3.60.2 (2026-12-01)
+
+### Fixed issues
+
+- Exceptions in logs: one with no EXCEPTION END line (often an error the server sent back) no longer takes the lines other parts of the client logged after it as part of it, so it matches the defect that quotes it more often.
+
 ## 3.60.1 (2026-12-01)
 
 ### Fixed issues

@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name        Jira Triage Assistant
-// @version     3.60.1
+// @version     3.60.2
 // @author      ISD BH Schogol, ISD Tulwar
 // @description Adds a Translate, Assign to GM, Convert to Defect and Close button to Jira, parses Log Files submitted from the EVE client, suggests similar existing defects on bug reports, and (on a defect) lists the open bug reports that best match it, brings back Jira's detail view (the issue list beside the open issue), and reads + translates text you select in screenshot attachments (in-browser OCR)
 // @updateURL   https://github.com/Schogol/Jira-Triage-Assistant/raw/main/JiTA.user.js
@@ -11,8 +11,8 @@
 // @match       https://fenriscreations.atlassian.net/wiki*
 // @match       https://*.cdn.prod.atlassian-dev.net/*
 // @require     https://ajax.googleapis.com/ajax/libs/jquery/3.7.1/jquery.min.js#sha256=/JqT3SQfawRcv/BIHPThkBvs0OEvtFFmqPF/lYI/Cxo=
-// @resource    changelog https://raw.githubusercontent.com/Schogol/Jira-Triage-Assistant/main/CHANGELOG.md?v=3.60.1
-// @resource    settingswindow https://raw.githubusercontent.com/Schogol/Jira-Triage-Assistant/main/settings-window.json?v=3.60.1
+// @resource    changelog https://raw.githubusercontent.com/Schogol/Jira-Triage-Assistant/main/CHANGELOG.md?v=3.60.2
+// @resource    settingswindow https://raw.githubusercontent.com/Schogol/Jira-Triage-Assistant/main/settings-window.json?v=3.60.2
 // @grant       GM_getResourceText
 // @grant       GM_addStyle
 // @grant       GM_getValue
@@ -4929,22 +4929,29 @@ function jitaShared() {
     // rendered row), grouped from EXCEPTION # (or STACKTRACE #) to EXCEPTION END (or STACKTRACE END) inclusive, or the
     // next block of either kind. A stacktrace is one log message, every line of it under the same time, facility and type,
     // and the client cuts it at 6400 characters, END line and all: so one also ends at the first line logged under another.
-    // A line of fewer than four columns keeps the time it has, as the log parser shows it, and one with none goes with the
-    // line before. Shared by the matching below and the defect profile.
+    // An exception is logged line by line, every line under its facility and type, and one the server sent back
+    // (ExceptionMappingGPCS) often has no END line in the client's log: it ran on to the next block, taking whatever other
+    // facilities logged meanwhile (the server's traceback, memory notices) as more of its frames, so the same exception
+    // made a signature per report and matched its defect in few (EDR-7599). So an exception also ends at the first line
+    // logged under another facility or type than its first line. Measured on 2,059 reports' logs of the Jira mirror: no
+    // block that has its END line is cut short. A line of fewer than four columns keeps the time it has, as the log parser
+    // shows it, and one with none goes with the line before; neither ends an exception. Shared by the matching below and
+    // the defect profile.
     function logBlocks(text) {
-        var lines = String(text || '').replace(/\r/g, '').split('\n'), messages = [], pres = [], blocks = [];
+        var lines = String(text || '').replace(/\r/g, '').split('\n'), messages = [], pres = [], fts = [], blocks = [];
         for (var li = 0; li < lines.length; li++) {
             var parts = lines[li].split('\t');
             messages.push(parts.length >= 4 ? parts.slice(3).join('\t') : lines[li]);
             pres.push((parts.length > 1 && parts[0]) ? (parts.length >= 4 ? parts.slice(0, 3).join('\t') : parts[0] + '\t\t') : '');
+            fts.push((parts.length >= 4 && (parts[1] || parts[2])) ? parts[1] + '\t' + parts[2] : '');   // facility and type
         }
         var i = 0;
         while (i < messages.length) {
             var trace = messages[i].indexOf('STACKTRACE #') !== -1;
             if (!trace && messages[i].indexOf('EXCEPTION #') === -1) { i++; continue; }
-            var blockText = messages[i], j = i + 1, pre = trace ? pres[i] : '', endLine = trace ? 'STACKTRACE END' : 'EXCEPTION END';
+            var blockText = messages[i], j = i + 1, pre = trace ? pres[i] : '', ft = trace ? '' : fts[i], endLine = trace ? 'STACKTRACE END' : 'EXCEPTION END';
             for (; j < messages.length; j++) {
-                if (messages[j].indexOf('EXCEPTION #') !== -1 || messages[j].indexOf('STACKTRACE #') !== -1 || (pre && pres[j] && pres[j] !== pre)) { break; }
+                if (messages[j].indexOf('EXCEPTION #') !== -1 || messages[j].indexOf('STACKTRACE #') !== -1 || (pre && pres[j] && pres[j] !== pre) || (ft && fts[j] && fts[j] !== ft)) { break; }
                 blockText += '\n' + messages[j];
                 if (messages[j].indexOf(endLine) !== -1) { j++; break; }
             }
@@ -5503,6 +5510,12 @@ JiTA.logsig = {
                 if (!c || c.length < 4 || !c[0].textContent) { return ''; }
                 return c[0].textContent + '\t' + c[1].textContent + '\t' + c[2].textContent;
             }
+            // A row's facility and type, '' for one the parser filled out with empty ones: what ends an exception (_logBlocks).
+            function ftOf(tr) {
+                var c = tr.cells;
+                if (!c || c.length < 4 || !(c[1].textContent || c[2].textContent)) { return ''; }
+                return c[1].textContent + '\t' + c[2].textContent;
+            }
             // What the anchor says on hover: how its block matched the defect (see _pointAt). rematch takes it off by its start.
             function titleOf(sig, by) {
                 var st = JiTA.logsig.isTrace(sig);
@@ -5561,11 +5574,11 @@ JiTA.logsig = {
                 if (!trace && head.indexOf('EXCEPTION #') === -1) { tr.setAttribute('data-jita-sig', '0'); i++; continue; }
                 // Gather the whole block: rows until its END line (inclusive) or the next block. A stacktrace also ends at
                 // the first row logged under another time, facility or type: it is one log message, which the client may
-                // have cut before its END line (see _logBlocks).
-                var blockRows = [tr], blockText = head, j = i + 1, pre = trace ? preOf(tr) : '', endLine = trace ? 'STACKTRACE END' : 'EXCEPTION END';
+                // have cut before its END line; an exception at the first row under another facility or type (see _logBlocks).
+                var blockRows = [tr], blockText = head, j = i + 1, pre = trace ? preOf(tr) : '', ft = trace ? '' : ftOf(tr), endLine = trace ? 'STACKTRACE END' : 'EXCEPTION END';
                 for (; j < rows.length; j++) {
-                    var t2 = cellText(rows[j]), p2 = pre && preOf(rows[j]);
-                    if (t2.indexOf('EXCEPTION #') !== -1 || t2.indexOf('STACKTRACE #') !== -1 || (p2 && p2 !== pre)) { break; }
+                    var t2 = cellText(rows[j]), p2 = pre && preOf(rows[j]), f2 = ft && ftOf(rows[j]);
+                    if (t2.indexOf('EXCEPTION #') !== -1 || t2.indexOf('STACKTRACE #') !== -1 || (p2 && p2 !== pre) || (f2 && f2 !== ft)) { break; }
                     blockRows.push(rows[j]);
                     blockText += '\n' + t2;
                     if (t2.indexOf(endLine) !== -1) { j++; break; }
@@ -14886,9 +14899,12 @@ JiTA.trend = {
  */
 JiTA.profile = {
     V: 3,                          // shape of a cached report reading: bump to read every report's files again
-    LOG_V: 3,                      // how a reading's logs were read (its lv; none is 1): bump to read every report's logs again, not its
+    LOG_V: 4,                      // how a reading's logs were read (its lv; none is 1): bump to read every report's logs again, not its
                                    // zip unless its log is in there. 2: stacktraces as well as exceptions. 3: uuids in a message
-                                   // masked (normMsg), which only a reading holding one needs read again (_logsCurrent)
+                                   // masked (normMsg), which only a reading holding one needs read again (_logsCurrent). 4: an
+                                   // exception ends at a line under another facility or type (logBlocks); a reading of 3 is kept
+                                   // (measured: the attached defect found exactly in 974 of 2,073 report logs instead of 957,
+                                   // too little to download every report's logs again), a log read from now on is read so
     CACHE_PREFIX: 'rp:',           // meta store key per report
     ZIP_KEY: 'jitaProfileZip',     // Settings: read each report's igbr.zip (on by default)
     PAGE_SIZE: 100,                // reports per search page (every attached report is read)
@@ -15262,11 +15278,11 @@ JiTA.profile = {
     // Whether a reading's log is the logs.txt inside igbr.zip: it read one, and the report has no log of its own.
     _zipLog: function (rec, att) { return !!(rec && rec.hasLog) && !JiTA.profile._logFiles(att).length; },
     // Whether a reading's logs were read as the reader reads them now (LOG_V). Where the zip is not read (`zip` false), one
-    // whose log came out of the zip counts as current: reading it again there would only lose that log. One read at 2 differs
-    // from 3 only where a message holds a uuid, so only such a reading is read again, not every report's logs.
+    // whose log came out of the zip counts as current: reading it again there would only lose that log. One read at 3 is kept
+    // (see LOG_V), and one read at 2 differs from 3 only where a message holds a uuid, so only such a reading is read again.
     _logsCurrent: function (rec, att, zip) {
         var P = JiTA.profile;
-        return !!rec && (rec.lv === P.LOG_V || (rec.lv === 2 && !P._uuidSig(rec)) || (!zip && P._zipLog(rec, att)));
+        return !!rec && (rec.lv === P.LOG_V || rec.lv === 3 || (rec.lv === 2 && !P._uuidSig(rec)) || (!zip && P._zipLog(rec, att)));
     },
     _uuidSig: function (rec) { return (rec.exc || []).some(function (e) { return e && /uuid: "/.test(e.sig || ''); }); },
     // Take a reading's log part out, so _readFiles reads the logs again. What it has from the zip stays.
@@ -18372,7 +18388,7 @@ JiTA.repexc = {
  * reads them all; once a pass has listed and read everything, the next lists only the reports updated since it began,
  * so a new report, or one whose logs changed, is read and the rest are left alone. A reader that reads logs another way
  * (JiTA.profile.LOG_V, as when stacktraces joined exceptions) lists them all again, and reads again the ones the change touches
- * (JiTA.profile._logsCurrent: every one for stacktraces, only those holding a uuid for 3). One tab at a time (a Web Lock), after
+ * (JiTA.profile._logsCurrent: every one for stacktraces, only those holding a uuid for 3, none for 4). One tab at a time (a Web Lock), after
  * each bug report sync that changed something and once after a page load. Settings > Triage Assistant > Read open
  * reports' logs switches it off, and a pass under way then stops before its next download.
  */
