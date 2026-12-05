@@ -33,7 +33,7 @@ function El(html) {
 global.$ = (x) => El(x);
 
 global.JiTA = {
-    votes: { forReport: () => Promise.resolve({}), rerank: () => null },   // votes-check.js covers the attached reports' votes
+    votes: { forReport: () => Promise.resolve({}), mark: (rows) => rows },   // votes-check.js covers the attached reports' votes
     TOP_N: 8,
     worker: { _started: true, usable: () => true },
     embed: { WARM_WAIT_MS: 1500 },

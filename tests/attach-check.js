@@ -60,7 +60,7 @@ const realAttach = JiTA.link.attachDuplicate;
 Object.assign(JiTA.ui, eval(S.members(src, 'JiTA.ui', ['render', 'renderReports', 'renderReporterReports', 'renderSimilarReports', '_markDupButton', '_linkReport', '_attachReportButton', '_dupOf'])));
 Object.assign(JiTA.ui, {
     currentKey: null, reporterMode: false, simReportsMode: false, trendMode: false, modeOverride: null,
-    _ensurePanel() {}, _syncFilterBtn() {}, _filterTerms: () => [], renderLogLink() {}, renderExceptionCluster() {},
+    _ensurePanel() {}, _syncFilterBtn() {}, _tabs() {}, _filterTerms: () => [], renderLogLink() {}, renderExceptionCluster() {},
     _getCreated: () => Promise.resolve(null), _fitVertical() {}, _snap: (k) => { snaps.push(k); }, _hideTip() {},
     _showMode: (out) => { modeText = out.mode; },   // stuckmodel-check.js covers the real one
     setStatus: (m) => { statuses.push(m); }, setStatusAction: (m) => { statuses.push(m); }, toast: (m) => { toasts.push(m); },

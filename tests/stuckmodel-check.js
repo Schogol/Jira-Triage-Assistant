@@ -137,7 +137,7 @@ const quiet = { log() {}, warn() {} };
         log: (...a) => { logs.push(a.join(' ')); },
         worker: { usable: () => usable }, embed: { WARM_WAIT_MS: 4200 },
         ui: { scheduleRender: () => { renders++; }, _lateWhy: (w) => { late.push(w); } },
-        rank: { CAND: 50, _gateScored: (c) => c, _boostMap: () => Promise.resolve(null), _withBoost: () => null, _fuse: (sem) => sem }
+        rank: { CAND: 50, _gateScored: (c) => c, _boostMap: () => Promise.resolve(null), _withBoost: () => null, _fuse: (sem) => sem, _cosines: () => Promise.resolve({}) }
     };
     (0, eval)(S.top(src, 'JiTA.rank._pickMode'));
     (0, eval)(S.top(src, 'JiTA.rank._hybridResults'));

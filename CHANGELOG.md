@@ -14,6 +14,17 @@ with JiTA.changelog.parse; tests/changelog-check.js fails the build on any line 
 node tests/release.js patch --fix "..." (or minor --feature "...") does the first three: see tests/README.md.
 -->
 
+## 3.61.0 (2026-12-05)
+
+### New features
+
+- Similar defects on a bug report has a second tab, Attached to (n): the defects that bug reports like this one were attached to, the one most of them point to first. Hover ⊞ to see which reports.
+
+### Fixed issues
+
+- Similar defects is ordered by % again. Attached reports like this one no longer move a defect up the list: ⊞ still marks the defects they point to.
+- A defect found by its keywords alone shows its real % instead of 0% and is sorted by it. One with no score yet reads kw and comes last.
+
 ## 3.60.4 (2026-12-05)
 
 ### Fixed issues
