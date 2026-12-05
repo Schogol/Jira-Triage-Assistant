@@ -213,7 +213,7 @@ const muts = [
     [MB, 'a month out is looked for oldest first', 'for (var j = 0, out = false; j < months.length; j++) {', 'for (var j = months.length - 1, out = false; j >= 0; j--) {'],
     [MB, 'someone only in this month\'s count is not listed', '        if (lv) { Object.keys(lv.names).forEach(function (k) { accs[k] = true; names[k] = lv.names[k]; }); }\n', '', MODEL],
     // ---- recording ----
-    [MB, 'a month recorded is recorded again', 'if (!f || v.frozen[ym]) { return; }', 'if (!f) { return; }'],
+    [MB, 'a month recorded is recorded again', 'if (!f || (v.frozen[ym] && !(C.stale(v.frozen[ym].rules, ym) && !C.stale(f.rules, ym)))) { return; }', 'if (!f) { return; }'],
     [MB, 'a late month is not marked', "            if (Date.parse(f.at) - Date.parse(L._bounds(ym).end + 'T00:00:00Z') > M.LATE_DAYS * 86400000) { rec.late = true; }\n", '', APPLY],
     [MB, 'a month counted on time is marked late', '> M.LATE_DAYS * 86400000) { rec.late = true; }', '> 0) { rec.late = true; }'],
     [MB, 'a zero GM count is stored', 'if (f.gm[acc]) { (v.g[acc] = v.g[acc] || {})[ym] = f.gm[acc]; }', '(v.g[acc] = v.g[acc] || {})[ym] = f.gm[acc];'],
@@ -236,7 +236,7 @@ const muts = [
     [MB, 'a month before the switch is recorded from the cache', 'if (ym && !M.gmCut(ym) && M.isFinal(res, ym))', 'if (ym && M.isFinal(res, ym))'],
     [MB, 'an unfinished month is recorded from the cache', 'if (ym && !M.gmCut(ym) && M.isFinal(res, ym))', 'if (ym && !M.gmCut(ym) && res && res.table)'],
     [MB, 'the roster comes from the oldest count', "String(res.computedAt || '') > String(newest.computedAt || '')", "String(res.computedAt || '') < String(newest.computedAt || '')"],
-    [MB, 'the months counted are still missing', 'missing: wins.filter(function (ym) { return !frozen[ym] && M.over(ym); })', 'missing: wins.slice()'],
+    [MB, 'the months counted are still missing', 'missing: wins.filter(function (ym) { return !M._have(frozen, ym) && M.over(ym); })', 'missing: wins.slice()'],
     // ---- Count ----
     [MB, 'a non-Lead can count', '        if (!L.isLead()) { return Promise.reject(M._notLead()); }\n', '', COUNT],
     [MB, 'two Counts run twice', '        if (M._count) { return M._count; }\n', '', COUNT],
@@ -244,12 +244,12 @@ const muts = [
     [MB, 'the oldest month is counted first', 'var todo = M.window(L._ym()).filter(', 'var todo = M.window(L._ym()).reverse().filter('],
     [MB, 'a month another Lead is counting is counted too', '!(c && c.tab !== JiTA.sched.tabId && now - Date.parse(c.at) < M.CLAIM_MS)', 'true'],
     [MB, 'another Lead\'s stale claim still holds its month', 'now - Date.parse(c.at) < M.CLAIM_MS);', 'true);', COUNT],
-    [MB, 'a month is tried again in the same run', 'return !frozen[ym] && !tried[ym] && M.over(ym) && !(c', 'return !frozen[ym] && M.over(ym) && !(c'],
+    [MB, 'a month is tried again in the same run', 'return !M._have(frozen, ym) && !tried[ym] && M.over(ym) && !(c', 'return !M._have(frozen, ym) && M.over(ym) && !(c'],
     [MB, 'the progress is not heard', '        C.onProgress = say;\n', '', COUNT],
     [MB, 'the credits progress hook is not given back', 'var end = function () { C.onProgress = hook; if (M._count === p)', 'var end = function () { if (M._count === p)'],
     [MB, 'a month recorded is not told', 'if (recorded) { try { if (onMonth) { onMonth(todo[0]); } } catch (e) { /* ignore */ } }', ''],
     [MB, 'a month being counted is not claimed', '            v.crawl[ym] = { by: me, tab: tab, at: new Date().toISOString() };\n', '', ONE],
-    [MB, 'a month recorded meanwhile is counted again', 'if (w.value && w.value.frozen && w.value.frozen[ym]) { return false; }', ''],
+    [MB, 'a month recorded meanwhile is counted again', 'if (w.value && M._have(w.value.frozen, ym)) { return false; }', ''],
     [MB, 'the old-way GM handoffs are never counted', 'if (!cut) { return { res: res, gm: {} }; }', 'return { res: res, gm: {} };'],
     [MB, 'the old-way GM handoffs are asked for after the switch too', 'if (!cut) { return { res: res, gm: {} }; }', ''],
     [MB, 'the GM handoffs are not added to the count', '{ fc.counts[acc] += out.gm[acc]; gm[acc] = out.gm[acc]; }', '{ gm[acc] = out.gm[acc]; }'],
@@ -500,8 +500,8 @@ const muts = [
     // ---- a month is over only once it is over here (review 2026-11-20 members-logic-3) ----
     [MB, 'a count is final by UTC midnight', 'return !!(res && res.ym === ym && JiTA.credits.countsAll(res, p.y, p.m));', "return !!(res && res.ym === ym && String(res.computedAt || '') >= JiTA.leadduty._bounds(ym).end);"],
     [MB, 'a month is over by UTC', 'return Date.now() >= JiTA.credits._endMs(p.y, p.m); },', 'return true; },'],
-    [MB, 'Count offers a month not over here yet', 'missing: wins.filter(function (ym) { return !frozen[ym] && M.over(ym); }) };', 'missing: wins.filter(function (ym) { return !frozen[ym]; }) };'],
-    [MB, 'Count counts a month not over here yet', '!frozen[ym] && !tried[ym] && M.over(ym) && !(c &&', '!frozen[ym] && !tried[ym] && !(c &&']
+    [MB, 'Count offers a month not over here yet', 'missing: wins.filter(function (ym) { return !M._have(frozen, ym) && M.over(ym); }) };', 'missing: wins.filter(function (ym) { return !M._have(frozen, ym); }) };'],
+    [MB, 'Count counts a month not over here yet', '!M._have(frozen, ym) && !tried[ym] && M.over(ym) && !(c &&', '!M._have(frozen, ym) && !tried[ym] && !(c &&']
 ];
 function within(fn) {
     if (!fn) { return [0, src.length]; }

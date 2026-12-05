@@ -139,8 +139,8 @@ const count = async (seen) => {
             if (/assignee WAS IN \("A-X"\)/.test(jql)) { return ks(['EBR-1', 'EBR-4']); }        // the automation's, moved out, Xena's at some point
             if (/BY "AUTO".*AND assignee in \("A-X"\)$/.test(jql)) { return ks(['EBR-3']); }       // the automation's, Xena's now
             if (/BY "AUTO".*AND assignee in \("A-Y"\)$/.test(jql)) { return ks(['EBR-1']); }       // ...Yuri's now
-            if (/CHANGED TO "Attached" BY "A-X"/.test(jql)) { return ks(['EBR-2']); }
-            if (/CHANGED TO "Attached" BY "A-Y"/.test(jql)) { return ks([]); }
+            if (/CHANGED FROM "Open" TO "Attached" BY "A-X"/.test(jql)) { return ks(['EBR-2']); }
+            if (/CHANGED FROM "Open" TO "Attached" BY "A-Y"/.test(jql)) { return ks([]); }
             if (/^project = EBR AND status CHANGED FROM "Attached" DURING \([^)]*\)$/.test(jql)) { return ks(['EBR-1', 'EBR-4']); }   // moved out this month
             unscripted.push(jql);
             return {};

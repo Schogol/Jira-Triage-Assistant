@@ -14,6 +14,12 @@ with JiTA.changelog.parse; tests/changelog-check.js fails the build on any line 
 node tests/release.js patch --fix "..." (or minor --feature "...") does the first three: see tests/README.md.
 -->
 
+## 3.60.4 (2026-12-05)
+
+### Fixed issues
+
+- ISD credits: Reports Attached counts only reports moved from Open to Attached. A closed report attached to a defect later, or an attached one linked to another defect, no longer counts. November is counted again this way.
+
 ## 3.60.3 (2026-12-02)
 
 ### Fixed issues

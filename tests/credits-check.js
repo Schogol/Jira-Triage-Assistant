@@ -279,7 +279,7 @@ const flush = async () => { for (let i = 0; i < 12; i++) { await new Promise((r)
     C.getCached = (ym) => Promise.resolve(ym === '2026-09' ? { computedAt: '2026-09-29T12:00:00.000Z' } : null);
     C.sched.tick();
     await flush();
-    ok('last month, last computed before it ended, is computed once more', refreshed.join() === '2026-9' && store[C.sched.PREV_DONE_KEY] === '2026-09', refreshed.join() + ' / ' + store[C.sched.PREV_DONE_KEY]);
+    ok('last month, last computed before it ended, is computed once more', refreshed.join() === '2026-9' && store[C.sched.PREV_DONE_KEY] === '2026-09@' + C.RULES, refreshed.join() + ' / ' + store[C.sched.PREV_DONE_KEY]);
     C.sched.tick();
     await flush();
     ok('...and only once', refreshed.length === 1, refreshed.join());
@@ -306,7 +306,7 @@ const flush = async () => { for (let i = 0; i < 12; i++) { await new Promise((r)
     C.getCached = () => Promise.resolve({ computedAt: '2026-10-01T03:00:00.000Z' });
     C.sched.tick();
     await flush();
-    ok('a month already computed after its end is left alone', refreshed.length === 0 && store[C.sched.PREV_DONE_KEY] === '2026-09', refreshed.join());
+    ok('a month already computed after its end is left alone', refreshed.length === 0 && store[C.sched.PREV_DONE_KEY] === '2026-09@' + C.RULES, refreshed.join());
     // west of UTC a count made in the last evening hours of the month (already the 1st in UTC) counted none of those hours
     // (review 2026-11-20 worker-logic-1)
     process.env.TZ = 'America/New_York';
@@ -314,18 +314,47 @@ const flush = async () => { for (let i = 0; i < 12; i++) { await new Promise((r)
     C.getCached = () => Promise.resolve({ computedAt: '2026-10-01T03:00:00.000Z' });   // 30 September, 23:00 in New York
     C.sched.tick();
     await flush();
-    ok('west of UTC, last month counted in its last evening hours there is computed once more', refreshed.join() === '2026-9' && store[C.sched.PREV_DONE_KEY] === '2026-09', refreshed.join());
+    ok('west of UTC, last month counted in its last evening hours there is computed once more', refreshed.join() === '2026-9' && store[C.sched.PREV_DONE_KEY] === '2026-09@' + C.RULES, refreshed.join());
     store = {}; store[C.sched.LAST_FULL_KEY] = Date.now(); store[C.sched.LAST_SELF_KEY] = Date.now(); refreshed = [];
     C.getCached = () => Promise.resolve({ computedAt: '2026-10-01T04:10:00.000Z' });   // 1 October, 00:10 there
     C.sched.tick();
     await flush();
-    ok('...one counted after midnight there is left alone', refreshed.length === 0 && store[C.sched.PREV_DONE_KEY] === '2026-09', refreshed.join());
+    ok('...one counted after midnight there is left alone', refreshed.length === 0 && store[C.sched.PREV_DONE_KEY] === '2026-09@' + C.RULES, refreshed.join());
     ok('...and a count with no time is no final one', !C.countsAll({}, 2026, 9) && !C.countsAll(null, 2026, 9) && !C.countsAll({ computedAt: 'soon' }, 2026, 9));
     process.env.TZ = 'Europe/Berlin';
     ok('east of UTC one counted after midnight there is final, though it was still the last day in UTC', C.countsAll({ computedAt: '2026-09-30T22:30:00.000Z' }, 2026, 9) &&
         !C.countsAll({ computedAt: '2026-09-30T21:30:00.000Z' }, 2026, 9));
-    ok('...December ends at the new year', C.countsAll({ computedAt: '2026-12-31T23:30:00.000Z' }, 2026, 12) && !C.countsAll({ computedAt: '2026-12-31T22:30:00.000Z' }, 2026, 12));
+    ok('...December ends at the new year', C.countsAll({ computedAt: '2026-12-31T23:30:00.000Z', rules: C.RULES }, 2026, 12) && !C.countsAll({ computedAt: '2026-12-31T22:30:00.000Z', rules: C.RULES }, 2026, 12));
     process.env.TZ = 'UTC';
+
+    // ---- new counting rules (v3.60.4: Reports Attached only from Open): last month counted once more under them ----
+    ok('a count of a month from RULES_FROM on, made under older rules (or none named), is out of date; one of an earlier month is not', C.RULES === 2 && C.RULES_FROM === '2026-11' &&
+        C.stale(undefined, '2026-11') && C.stale(1, '2026-12') && !C.stale(2, '2026-11') && !C.stale(undefined, '2026-10') && !C.stale(1, '2026-09'));
+    ok('...so it is no final count, however late it was made', !C.countsAll({ computedAt: '2026-12-02T00:00:00.000Z' }, 2026, 11) &&
+        C.countsAll({ computedAt: '2026-12-02T00:00:00.000Z', rules: 2 }, 2026, 11) && C.countsAll({ computedAt: '2026-11-02T00:00:00.000Z' }, 2026, 10));
+    C._ymNow = () => ({ y: 2026, m: 12, ym: '2026-12' });
+    store = {}; store[C.sched.LAST_FULL_KEY] = Date.now(); store[C.sched.LAST_SELF_KEY] = Date.now(); store[C.sched.PREV_DONE_KEY] = '2026-11'; refreshed = [];
+    C.refresh = (y, m) => { refreshed.push(y + '-' + m); return Promise.resolve({ ym: '2026-11', computedAt: '2026-12-05T10:00:00.000Z', rules: 2 }); };
+    C.getCached = (ym) => Promise.resolve(ym === '2026-11' ? { ym: '2026-11', computedAt: '2026-12-01T03:00:00.000Z' } : null);
+    C.sched.tick();
+    await flush();
+    ok('November, counted after it ended but under the old rules, is counted once more, and marked done under the new ones', refreshed.join() === '2026-11' &&
+        store[C.sched.PREV_DONE_KEY] === '2026-11@2', refreshed.join() + ' / ' + store[C.sched.PREV_DONE_KEY]);
+    C.getCached = (ym) => Promise.resolve(ym === '2026-11' ? { ym: '2026-11', computedAt: '2026-12-05T10:00:00.000Z', rules: 2 } : null);
+    C.sched.tick();
+    await flush();
+    ok('...and only once', refreshed.length === 1, refreshed.join());
+    store = {}; store[C.sched.LAST_FULL_KEY] = Date.now(); store[C.sched.LAST_SELF_KEY] = Date.now(); store[C.sched.PREV_DONE_KEY] = '2026-11'; refreshed = [];
+    C.getCached = (ym) => Promise.resolve(ym === '2026-11' ? { ym: '2026-11', computedAt: '2026-12-01T03:00:00.000Z' } : null);
+    C.refresh = (y, m) => { refreshed.push(y + '-' + m); return Promise.resolve({ ym: '2026-11', computedAt: '2026-12-05T10:00:00.000Z' }); };   // an older worker
+    C.sched.tick();
+    await flush();
+    ok('...a count an older worker made under the old rules is not marked done, and waits out the backoff', refreshed.join() === '2026-11' &&
+        store[C.sched.PREV_DONE_KEY] === '2026-11' && store[C.sched.FAIL_PREV_KEY] > 0, refreshed.join() + ' / ' + store[C.sched.PREV_DONE_KEY] + ' / ' + store[C.sched.FAIL_PREV_KEY]);
+    C.refresh = refresh0;
+    const wsrc = S.fn(src, 'jitaWorkerBody');
+    ok('the worker counts under the page\'s rules, and every count says which', /RULES: C\.RULES/.test(S.member(src, 'JiTA.worker', '_src')) &&
+        /return \{ ym: ym, computedAt: new Date\(\)\.toISOString\(\), rules: crc\.RULES \|\| 1,/.test(S.fn(src, 'crComputeMonth', wsrc)));
 
     const view = cut('    openView: function (ym) {', '\n    // ---- always-on corner badge', cStart);
     ok('Refresh checks for a running crawl before it touches the quiet flag', /if \(C\.running\) \{ JiTA\.ui\.toast\([^)]*\); return; \}\s*\n\s*\$refresh\.prop\('disabled', true\)/.test(view) && view.indexOf('C._quiet = false;') > view.indexOf('if (C.running)'));

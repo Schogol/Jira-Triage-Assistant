@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name        Jira Triage Assistant
-// @version     3.60.3
+// @version     3.60.4
 // @author      ISD BH Schogol, ISD Tulwar
 // @description Adds a Translate, Assign to GM, Convert to Defect and Close button to Jira, parses Log Files submitted from the EVE client, suggests similar existing defects on bug reports, and (on a defect) lists the open bug reports that best match it, brings back Jira's detail view (the issue list beside the open issue), and reads + translates text you select in screenshot attachments (in-browser OCR)
 // @updateURL   https://github.com/Schogol/Jira-Triage-Assistant/raw/main/JiTA.user.js
@@ -11,8 +11,8 @@
 // @match       https://fenriscreations.atlassian.net/wiki*
 // @match       https://*.cdn.prod.atlassian-dev.net/*
 // @require     https://ajax.googleapis.com/ajax/libs/jquery/3.7.1/jquery.min.js#sha256=/JqT3SQfawRcv/BIHPThkBvs0OEvtFFmqPF/lYI/Cxo=
-// @resource    changelog https://raw.githubusercontent.com/Schogol/Jira-Triage-Assistant/main/CHANGELOG.md?v=3.60.3
-// @resource    settingswindow https://raw.githubusercontent.com/Schogol/Jira-Triage-Assistant/main/settings-window.json?v=3.60.3
+// @resource    changelog https://raw.githubusercontent.com/Schogol/Jira-Triage-Assistant/main/CHANGELOG.md?v=3.60.4
+// @resource    settingswindow https://raw.githubusercontent.com/Schogol/Jira-Triage-Assistant/main/settings-window.json?v=3.60.4
 // @grant       GM_getResourceText
 // @grant       GM_addStyle
 // @grant       GM_getValue
@@ -12374,7 +12374,7 @@ JiTA.sched = {
  * PARITY: keep this in lockstep with monthly_report.py. Mirrored here: the credit formula, defects in every
  * space (EBR holds none) + resolutions (Fixed/Done/Released), a defect its own reporter closed earning nothing (one filed by
  * mistake and taken back, whatever its resolution), clone dedup via the "Cloners" link (union-find),
- * reopen-aware Attached attribution, automation-account re-credit (a BR converted to a defect sets
+ * reopen-aware Attached attribution counting only a move from Open to Attached, automation-account re-credit (a BR converted to a defect sets
  * -> Attached as the automation app account; credit the assignee who triggered it), Trashed vs Reassigned
  * (a close carrying CCP's convert-to-support comment is a reassign), old-account (<handle>@ccpgames.com)
  * bridging, and the hardcoded leads bonus. Change one, change both.
@@ -12398,6 +12398,12 @@ JiTA.credits = {
     PROJECT_RANK: { EO: 0, PLAT: 1, EDR: 2 },
     LEADS: { schogol: true, solnichka: true, lookuptable: true }, // handle token in display name -> lead bonus
     LEAD_BONUS: 20,
+    // The counting rules' version, which every count carries (the worker's own, so a count an older worker made is known
+    // for one), and the first month counted under it: a count of a month from RULES_FROM on under older rules is out of
+    // date, so last month is counted again (sched) and the Members tab records it again. Earlier months keep their counts.
+    // 2 (v3.60.4): Reports Attached counts only reports moved from Open to Attached.
+    RULES: 2,
+    RULES_FROM: '2026-11',
 
     PAGE_SIZE: 100,
     CRAWL_DELAY_MS: 120,   // polite gap between per-issue changelog GETs (the crawl is the expensive part)
@@ -12491,7 +12497,13 @@ JiTA.credits = {
     // Whether a cached count of month y-m counts all of it: made once the month had ended here. Compared as instants: a
     // UTC timestamp compared as text with the date of the 1st took a count made in the last evening hours west of UTC
     // (already the 1st in UTC) for a final one, and those hours were never counted.
-    countsAll: function (res, y, m) { return Date.parse((res && res.computedAt) || '') >= JiTA.credits._endMs(y, m); },   // no time: NaN, never final
+    // A count made under older rules than this month is counted by is no final one either.
+    countsAll: function (res, y, m) {
+        return Date.parse((res && res.computedAt) || '') >= JiTA.credits._endMs(y, m) &&   // no time: NaN, never final
+            !JiTA.credits.stale(res && res.rules, y + '-' + (m < 10 ? '0' : '') + m);
+    },
+    // Whether a count of month ym made under `rules` (none: the first) is out of date: see RULES.
+    stale: function (rules, ym) { var C = JiTA.credits; return String(ym) >= C.RULES_FROM && (+rules || 1) < C.RULES; },
 
     // Compute a month + cache it. Guarded so two calls don't overlap. Resolves the result object.
     refresh: function (y, m, mentor) {
@@ -13005,7 +13017,7 @@ JiTA.credits = {
         LAST_SELF_KEY: 'creditsLastSelfTs',
         FAIL_MS: 3 * 60 * 1000,          // after a FAILED run, wait this long before retrying (stops a 30s retry loop during a worker outage; short enough to recover soon after the worker returns)
         FAIL_FULL_KEY: 'creditsFullFailTs',
-        PREV_DONE_KEY: 'creditsPrevFinal',    // the last past month recomputed once it was over
+        PREV_DONE_KEY: 'creditsPrevFinal',    // the last past month recomputed once it was over, and under which rules (_prevMark)
         FAIL_PREV_KEY: 'creditsPrevFailTs',
         FAIL_SELF_KEY: 'creditsSelfFailTs',
         FULL_LEASE_KEY: 'creditsFullLease',
@@ -13019,6 +13031,8 @@ JiTA.credits = {
             return false;
         },
         _release: function (key) { var l = gmGet(key, null); if (l && l.tabId === JiTA.sched.tabId) { gmSet(key, null); } },
+        // What PREV_DONE_KEY holds once last month is counted: the month and the rules, so new rules count it once more.
+        _prevMark: function (ym) { return ym + '@' + JiTA.credits.RULES; },
 
         tick: function () {
             var S = JiTA.credits.sched;
@@ -13053,17 +13067,21 @@ JiTA.credits = {
             // #29: once a month is over, its cached table is the last snapshot taken before its end, and it was shown as
             // final. Compute it once more now that it is complete (a month never computed stays on demand).
             var prev = JiTA.credits._ymPrev();
-            if (gmGet(S.PREV_DONE_KEY, '') !== prev.ym && S._elapsed(S.FAIL_PREV_KEY, S.FAIL_MS) && S._lease(S.FULL_LEASE_KEY, S.FULL_TTL_MS)) {
+            if (gmGet(S.PREV_DONE_KEY, '') !== S._prevMark(prev.ym) && S._elapsed(S.FAIL_PREV_KEY, S.FAIL_MS) && S._lease(S.FULL_LEASE_KEY, S.FULL_TTL_MS)) {
                 var hbp = setInterval(function () { gmSet(S.FULL_LEASE_KEY, { tabId: JiTA.sched.tabId, ts: Date.now() }); }, S.HEARTBEAT_MS);
                 var end = function () { clearInterval(hbp); S._release(S.FULL_LEASE_KEY); };
                 JiTA.credits.getCached(prev.ym).then(function (res) {
-                    if (!res || JiTA.credits.countsAll(res, prev.y, prev.m)) { return true; }   // never computed, or already after its end
+                    if (!res || JiTA.credits.countsAll(res, prev.y, prev.m)) { return true; }   // never computed, or already after its end under these rules
                     // Another count began while the cache was read (the Members tab's Count, a Refresh): refresh() would answer
                     // null without counting, and the month was marked final all the same. It is asked again next tick.
                     if (JiTA.credits.running) { return false; }
                     JiTA.credits._quiet = true;
-                    return JiTA.credits.refresh(prev.y, prev.m).then(function (r) { return r != null; });
-                }).then(function (done) { if (done) { gmSet(S.PREV_DONE_KEY, prev.ym); gmSet(S.FAIL_PREV_KEY, 0); } end(); },
+                    return JiTA.credits.refresh(prev.y, prev.m).then(function (r) {
+                        // An older worker (a tab not reloaded yet leads) counted under the old rules: asked again after the backoff.
+                        if (r && JiTA.credits.stale(r.rules, prev.ym)) { throw new Error('credits: counted under older rules'); }
+                        return r != null;
+                    });
+                }).then(function (done) { if (done) { gmSet(S.PREV_DONE_KEY, S._prevMark(prev.ym)); gmSet(S.FAIL_PREV_KEY, 0); } end(); },
                     function () { gmSet(S.FAIL_PREV_KEY, Date.now()); end(); });
                 return;   // one job per tick
             }
@@ -13803,13 +13821,17 @@ function jitaWorkerBody(cfg, SH) {   // SH: jitaShared(), run in the worker (JiT
         }
         return who;
     }
-    function crEffectiveActioner(histories, targetStatus, b) {
+    // Who to credit for a report that moved out of Attached this month: the author of its latest status change, when that
+    // moved it from `fromStatus` to `toStatus` inside the month (v3.60.4: only a report moved from Open to Attached counts,
+    // not a closed one attached later). A move to the status it already had, as linking an attached report to another
+    // defect makes, is no change. The automation's is credited to the assignee then. Anything else credits no one.
+    function crEffectiveActioner(histories, fromStatus, toStatus, b) {
         var last = null;
         for (var i = 0; i < histories.length; i++) {
             var items = histories[i].items || [];
             for (var j = 0; j < items.length; j++) {
-                if (items[j].field !== 'status') { continue; }
-                last = items[j].toString === targetStatus ? histories[i] : null;
+                if (items[j].field !== 'status' || items[j].fromString === items[j].toString) { continue; }
+                last = (items[j].fromString === fromStatus && items[j].toString === toStatus) ? histories[i] : null;
             }
         }
         if (!last) { return null; }
@@ -13819,9 +13841,12 @@ function jitaWorkerBody(cfg, SH) {   // SH: jitaShared(), run in the worker (JiT
         return crIsAutomation(author) ? crAssigneeAt(histories, created) : author.accountId;
     }
     // Reports Attached (reopen-aware), full-leaderboard scope; the self path uses crReportsActionedSelf. Trashed + reassigned -> crReportsClosed.
+    // Only a move from Open to Attached counts (v3.60.4): a closed report attached to a defect later, or an attached one
+    // linked to another, was counted as an attach too, though someone had handled it already.
     function crReportsActioned(memberAccounts, b, rows, acctToName) {
         var names = Object.keys(memberAccounts).sort();
         var win = 'DURING ("' + b.start + '", "' + b.end + '")';
+        var toAtt = 'status CHANGED FROM "' + crc.OPEN_STATUS + '" TO "' + crc.ATTACHED_STATUS + '"';
         var movedOut = {};
         return crAllKeys('project = ' + crc.EBR + ' AND status CHANGED FROM "' + crc.ATTACHED_STATUS + '" ' + win).then(function (a) {
             for (var k in a) { if (a.hasOwnProperty(k)) { movedOut[k] = true; } }
@@ -13830,10 +13855,10 @@ function jitaWorkerBody(cfg, SH) {   // SH: jitaShared(), run in the worker (JiT
             return crParallel(names, crc.CONCURRENCY, function (name) {
                 var accs = memberAccounts[name], att = {}, queries = [];
                 for (var qi = 0; qi < accs.length; qi++) {
-                    queries.push('project = ' + crc.EBR + ' AND status CHANGED TO "' + crc.ATTACHED_STATUS + '" BY "' + accs[qi] + '" ' + win);
+                    queries.push('project = ' + crc.EBR + ' AND ' + toAtt + ' BY "' + accs[qi] + '" ' + win);
                 }
                 if (crc.AUTOMATION_ID) {
-                    queries.push('project = ' + crc.EBR + ' AND status CHANGED TO "' + crc.ATTACHED_STATUS + '" BY "' + crc.AUTOMATION_ID + '" ' + win + ' AND assignee in (' + crAccList(accs) + ')');
+                    queries.push('project = ' + crc.EBR + ' AND ' + toAtt + ' BY "' + crc.AUTOMATION_ID + '" ' + win + ' AND assignee in (' + crAccList(accs) + ')');
                 }
                 return crSerial(queries, function (jql) {
                     return crAllKeys(jql).then(function (keys) { for (var kk in keys) { if (keys.hasOwnProperty(kk)) { att[kk] = true; } } });
@@ -13849,7 +13874,7 @@ function jitaWorkerBody(cfg, SH) {   // SH: jitaShared(), run in the worker (JiT
             if (movedKeys.length) { crProgress('resolving ' + movedKeys.length + ' moved-out attach(es) via changelog…'); }
             return crParallel(movedKeys, crc.CONCURRENCY, function (k) {
                 return crAllHistories(k).then(function (hist) {
-                    var an = acctToName[crEffectiveActioner(hist, crc.ATTACHED_STATUS, b)];
+                    var an = acctToName[crEffectiveActioner(hist, crc.OPEN_STATUS, crc.ATTACHED_STATUS, b)];
                     if (an) { rows[an].attached += 1; }
                     moDone++; crTick(moDone - 1, movedKeys.length, 'moved-out attaches: ' + moDone + '/' + movedKeys.length);
                 });
@@ -13936,7 +13961,8 @@ function jitaWorkerBody(cfg, SH) {   // SH: jitaShared(), run in the worker (JiT
                         });
                         table.push(['Total', tot.created, tot.resolved, tot.attached, tot.trashed, tot.reassigned,
                             tot.actioned, Math.round(tot.extra * 10) / 10, Math.round(tot.credits * 10) / 10]);
-                        return { ym: ym, computedAt: new Date().toISOString(), header: header, table: table, rows: rows, nameToAcc: nameToAcc, memberAccounts: memberAccounts };
+                        // rules: the counting rules this worker counted under (JiTA.credits.RULES), so a count an older one made is known
+                        return { ym: ym, computedAt: new Date().toISOString(), rules: crc.RULES || 1, header: header, table: table, rows: rows, nameToAcc: nameToAcc, memberAccounts: memberAccounts };
                     });
             });
         });
@@ -13973,17 +13999,18 @@ function jitaWorkerBody(cfg, SH) {   // SH: jitaShared(), run in the worker (JiT
     // the convert comment is a reassign, not a trash.
     function crReportsActionedSelf(accs, b) {
         var win = 'DURING ("' + b.start + '", "' + b.end + '")';
+        var toAtt = 'status CHANGED FROM "' + crc.OPEN_STATUS + '" TO "' + crc.ATTACHED_STATUS + '"';   // only from Open, as the full count (v3.60.4)
         var attQueries = [];
         for (var i = 0; i < accs.length; i++) {
-            attQueries.push('project = ' + crc.EBR + ' AND status CHANGED TO "' + crc.ATTACHED_STATUS + '" BY "' + accs[i] + '" ' + win);
+            attQueries.push('project = ' + crc.EBR + ' AND ' + toAtt + ' BY "' + accs[i] + '" ' + win);
         }
         if (crc.AUTOMATION_ID) {
-            attQueries.push('project = ' + crc.EBR + ' AND status CHANGED TO "' + crc.ATTACHED_STATUS + '" BY "' + crc.AUTOMATION_ID + '" ' + win + ' AND assignee in (' + crAccList(accs) + ')');
+            attQueries.push('project = ' + crc.EBR + ' AND ' + toAtt + ' BY "' + crc.AUTOMATION_ID + '" ' + win + ' AND assignee in (' + crAccList(accs) + ')');
         }
         // The automation's attaches while the member had the report, moved out of Attached since and given to someone else:
         // the full count credits each by its assignee then (crEffectiveActioner), the query above by its assignee now, so
         // they were missing here. Only moved-out ones are taken, each read by its changelog as the full count reads it.
-        var autoWas = crc.AUTOMATION_ID ? ('project = ' + crc.EBR + ' AND status CHANGED TO "' + crc.ATTACHED_STATUS + '" BY "' + crc.AUTOMATION_ID + '" ' + win +
+        var autoWas = crc.AUTOMATION_ID ? ('project = ' + crc.EBR + ' AND ' + toAtt + ' BY "' + crc.AUTOMATION_ID + '" ' + win +
             ' AND status CHANGED FROM "' + crc.ATTACHED_STATUS + '" ' + win + ' AND assignee WAS IN (' + crAccList(accs) + ') ' + win) : null;
         var movedOut = {}, attSet = {}, attached = 0, trashed = 0, reassigned = 0;
         return crSerial(accs, function (acc) {
@@ -14006,7 +14033,7 @@ function jitaWorkerBody(cfg, SH) {   // SH: jitaShared(), run in the worker (JiT
             for (var kA in attSet) { if (attSet.hasOwnProperty(kA)) { if (!movedOut[kA]) { attached++; } else { ambiguous.push(kA); } } }
             return crSerial(ambiguous, function (k) {
                 return crSleep(crc.CRAWL_DELAY_MS).then(function () { return crAllHistories(k); }).then(function (hist) {
-                    var actioner = crEffectiveActioner(hist, crc.ATTACHED_STATUS, b);
+                    var actioner = crEffectiveActioner(hist, crc.OPEN_STATUS, crc.ATTACHED_STATUS, b);
                     if (actioner && myAcc[actioner]) { attached++; }
                 });
             });
@@ -24949,8 +24976,11 @@ JiTA.leadduty.members = {
         return out;
     },
     // Whether a cached credits result counts its whole month: computed once the month had ended in this browser's time zone,
-    // the credits scheduler's own rule for its final count (JiTA.credits.countsAll).
+    // the credits scheduler's own rule for its final count (JiTA.credits.countsAll), under the rules that month is counted by.
     isFinal: function (res, ym) { var p = JiTA.leadduty._ymParts(ym); return !!(res && res.ym === ym && JiTA.credits.countsAll(res, p.y, p.m)); },
+    // Whether month ym is recorded in `frozen` under the rules it is counted by. One recorded under older rules (Reports
+    // Attached from any status, v3.60.4) is counted and recorded once more, replacing it (_apply).
+    _have: function (frozen, ym) { var f = frozen && frozen[ym]; return !!f && !JiTA.credits.stale(f.rules, ym); },
     // Whether month `ym` has ended here. The months shown are UTC months, the same for every Lead, but a Lead west of UTC
     // counts the last one in their own time zone, where it goes on for a few hours more: counted before then, the count
     // missed those hours and was kept for every Lead. So a month is offered and counted only once it is over here too.
@@ -25410,7 +25440,8 @@ JiTA.leadduty.members = {
     },
 
     // What was counted, written into the activity value v (a clone, or null): each month of `freezes` ({ ym: { at, counts,
-    // gm } }) not frozen yet - first writer wins - marked late when counted more than LATE_DAYS after its end; the roster
+    // gm, rules } }) not frozen yet - first writer wins - or frozen under rules out of date for it by one counted under the
+    // current ones, whose counts replace its own; marked late when counted more than LATE_DAYS after its end; the roster
     // ({ at, names }) when it comes from a newer count and names a different set; claims gone stale dropped; months that
     // left the window dropped with their counts. Returns null when nothing changed, so nothing is written.
     _apply: function (v, freezes, roster, me, now) {
@@ -25418,10 +25449,20 @@ JiTA.leadduty.members = {
         now = now || Date.now();
         v = v || { v: 1 };
         v.frozen = v.frozen || {}; v.a = v.a || {}; v.g = v.g || {}; v.crawl = v.crawl || {};
+        var C = JiTA.credits, drop = function (ym) {
+            [v.a, v.g].forEach(function (map) {
+                Object.keys(map).forEach(function (acc) {
+                    delete map[acc][ym];
+                    if (!Object.keys(map[acc]).length) { delete map[acc]; }
+                });
+            });
+        };
         Object.keys(freezes || {}).sort().forEach(function (ym) {
             var f = freezes[ym], rec;
-            if (!f || v.frozen[ym]) { return; }
+            if (!f || (v.frozen[ym] && !(C.stale(v.frozen[ym].rules, ym) && !C.stale(f.rules, ym)))) { return; }
+            if (v.frozen[ym]) { drop(ym); }   // counted under older rules: its counts go with it
             rec = { at: f.at, by: me || '', n: Object.keys(f.counts || {}).length };
+            if (f.rules > 1) { rec.rules = f.rules; }
             if (Date.parse(f.at) - Date.parse(L._bounds(ym).end + 'T00:00:00Z') > M.LATE_DAYS * 86400000) { rec.late = true; }
             v.frozen[ym] = rec;
             Object.keys(f.counts || {}).forEach(function (acc) { (v.a[acc] = v.a[acc] || {})[ym] = f.counts[acc]; });
@@ -25445,12 +25486,7 @@ JiTA.leadduty.members = {
             if (keep[ym]) { return; }
             delete v.frozen[ym];
             changed = true;
-            [v.a, v.g].forEach(function (map) {
-                Object.keys(map).forEach(function (acc) {
-                    delete map[acc][ym];
-                    if (!Object.keys(map[acc]).length) { delete map[acc]; }
-                });
-            });
+            drop(ym);
         });
         return changed ? v : null;
     },
@@ -25475,7 +25511,7 @@ JiTA.leadduty.members = {
             caches.forEach(function (res, i) {
                 if (res && res.table && (!newest || String(res.computedAt || '') > String(newest.computedAt || ''))) { newest = res; }
                 var ym = wins[i];
-                if (ym && !M.gmCut(ym) && M.isFinal(res, ym)) { freezes[ym] = { at: res.computedAt, counts: M.fromCredits(res).counts, gm: {} }; }
+                if (ym && !M.gmCut(ym) && M.isFinal(res, ym)) { freezes[ym] = { at: res.computedAt, counts: M.fromCredits(res).counts, gm: {}, rules: res.rules }; }
             });
             var roster = newest ? { at: newest.computedAt, names: M.fromCredits(newest).names } : null;
             return Promise.all([
@@ -25485,7 +25521,7 @@ JiTA.leadduty.members = {
                 var act = r[0].value || null, frozen = (act && act.frozen) || {};
                 return { act: act, mem: r[1].value || null, live: (live && live.ym === cur) ? live : null, cur: cur,
                     actVersion: (r[0].prop && r[0].prop.version) || 0, memVersion: (r[1].prop && r[1].prop.version) || 0,
-                    missing: wins.filter(function (ym) { return !frozen[ym] && M.over(ym); }) };
+                    missing: wins.filter(function (ym) { return !M._have(frozen, ym) && M.over(ym); }) };
             });
         });
         var clear = function () { if (M._gather === p) { M._gather = null; } };
@@ -25511,7 +25547,7 @@ JiTA.leadduty.members = {
                 var v = r.value || {}, frozen = v.frozen || {}, crawl = v.crawl || {}, now = Date.now();
                 var todo = M.window(L._ym()).filter(function (ym) {
                     var c = crawl[ym];
-                    return !frozen[ym] && !tried[ym] && M.over(ym) && !(c && c.tab !== JiTA.sched.tabId && now - Date.parse(c.at) < M.CLAIM_MS);
+                    return !M._have(frozen, ym) && !tried[ym] && M.over(ym) && !(c && c.tab !== JiTA.sched.tabId && now - Date.parse(c.at) < M.CLAIM_MS);
                 });
                 if (!todo.length) { return null; }
                 tried[todo[0]] = true;
@@ -25533,11 +25569,11 @@ JiTA.leadduty.members = {
         return L.ledger.mutate(L.ACTIVITY_KEY, function (v) {
             v = v || { v: 1 };
             v.crawl = v.crawl || {};
-            if (v.frozen && v.frozen[ym]) { return null; }
+            if (M._have(v.frozen, ym)) { return null; }
             v.crawl[ym] = { by: me, tab: tab, at: new Date().toISOString() };
             return v;
         }).then(function (w) {
-            if (w.value && w.value.frozen && w.value.frozen[ym]) { return false; }   // counted meanwhile
+            if (w.value && M._have(w.value.frozen, ym)) { return false; }   // counted meanwhile
             say('Counting ' + M._mon(ym) + '…');
             return M._crawl(p.y, p.m, say).then(function (res) {
                 if (!cut) { return { res: res, gm: {} }; }
@@ -25548,7 +25584,7 @@ JiTA.leadduty.members = {
                 Object.keys(out.gm).forEach(function (acc) {
                     if (fc.counts[acc] != null && out.gm[acc]) { fc.counts[acc] += out.gm[acc]; gm[acc] = out.gm[acc]; }
                 });
-                freezes[ym] = { at: out.res.computedAt, counts: fc.counts, gm: gm };
+                freezes[ym] = { at: out.res.computedAt, counts: fc.counts, gm: gm, rules: out.res.rules };
                 return L.ledger.mutate(L.ACTIVITY_KEY, function (v) { return M._apply(v, freezes, { at: out.res.computedAt, names: fc.names }, me); })
                     .then(M._tap).then(function () { return true; });
             }).catch(function (e) {
@@ -26458,7 +26494,7 @@ JiTA.worker = {
             credits: {
                 RESOLUTIONS: C.RESOLUTIONS, GROUP: C.GROUP, OLD_DOMAIN: C.OLD_DOMAIN,
                 EBR: C.EBR, ATTACHED_STATUS: C.ATTACHED_STATUS, CLOSED_STATUS: C.CLOSED_STATUS,
-                OPEN_STATUS: C.OPEN_STATUS, CONVERT_COMMENT: C.CONVERT_COMMENT,
+                OPEN_STATUS: C.OPEN_STATUS, CONVERT_COMMENT: C.CONVERT_COMMENT, RULES: C.RULES,
                 AUTOMATION_ID: C.AUTOMATION_ID, AUTOMATION_EMAIL: C.AUTOMATION_EMAIL,
                 DEDUP_LINK_TYPES: C.DEDUP_LINK_TYPES, PROJECT_RANK: C.PROJECT_RANK, LEADS: C.LEADS, LEAD_BONUS: C.LEAD_BONUS,
                 PAGE_SIZE: C.PAGE_SIZE, CRAWL_DELAY_MS: C.CRAWL_DELAY_MS, CONCURRENCY: C.CONCURRENCY,

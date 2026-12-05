@@ -127,7 +127,7 @@ global.JiTA = {
     }
 };
 Object.assign(JiTA.util, eval('({' + member('    hash: function (str) {') + '})'));
-Object.assign(JiTA.credits, eval(S.members(src, 'JiTA.credits', ['_endMs', 'countsAll'])));   // when a month ends here
+Object.assign(JiTA.credits, eval(S.members(src, 'JiTA.credits', ['_endMs', 'countsAll', 'stale', 'RULES', 'RULES_FROM'])));   // when a month ends here
 JiTA.worker._verCmp = eval('(' + member('    _verCmp: function (a, b) {').replace(/^\s*_verCmp: /, '').replace(/,\s*$/, '') + ')');
 eval(src.slice(cs, ce));
 eval(src.slice(ls, le + em.length));
@@ -1394,6 +1394,55 @@ const PEOPLE = (n) => [['ISD BH Schogol', 'acc-me', 12], ['ISD Distillery', 'acc
     props[L.ACTIVITY_KEY] = actWest;
     Object.keys(caches).forEach((k) => { delete caches[k]; });
     Object.assign(caches, cachesWest);
+
+    // ================= new counting rules: November recorded again (v3.60.4, Reports Attached only from Open) =================
+    // November was recorded in December under the old rules, which counted closed reports attached later. A count made under
+    // the new ones replaces it, once; October, counted by the old rules too, keeps its record (the rules count from November).
+    const actRules = props[L.ACTIVITY_KEY], cachesRules = clone(caches);
+    Date.now = () => Date.parse('2026-12-05T12:00:00Z');
+    const oldNov = { at: '2026-12-01T00:20:00.000Z', by: 'lookuptable', n: 4 };
+    props[L.ACTIVITY_KEY] = { id: L.ACTIVITY_KEY, key: L.ACTIVITY_KEY, version: 1, value: { v: 1, frozen: { '2026-11': clone(oldNov), '2026-10': { at: '2026-11-01T00:20:00.000Z', by: 'x', n: 4 } },
+        a: { 'acc-ast': { '2026-11': 343, '2026-10': 23 }, 'acc-left': { '2026-11': 5 } }, g: { 'acc-left': { '2026-11': 1 } }, crawl: {} } };
+    ok('a month recorded under older rules than it is counted by is not counted for it; an earlier month, by the old rules too, is', !M._have(props[L.ACTIVITY_KEY].value.frozen, '2026-11') &&
+        M._have(props[L.ACTIVITY_KEY].value.frozen, '2026-10') && M._have({ '2026-11': { at: 'x', rules: 2 } }, '2026-11') && !M._have({}, '2026-11'));
+    Object.keys(caches).forEach((k) => { delete caches[k]; });
+    caches['2026-11'] = result('2026-11', '2026-12-01T00:20:00.000Z', PEOPLE(343));   // this browser's own November, the old rules'
+    saves = [];
+    let gr = await M.gather();
+    ok('...gather leaves it standing from a cache counted by the old rules, and offers it to Count', props[L.ACTIVITY_KEY].value.a['acc-ast']['2026-11'] === 343 &&
+        gr.missing.indexOf('2026-11') >= 0 && gr.missing.indexOf('2026-10') < 0, J(gr.missing));
+    caches['2026-11'] = Object.assign(result('2026-11', '2026-12-05T10:00:00.000Z', PEOPLE(140)), { rules: 2 });   // counted once more, by the new rules
+    gr = await M.gather();
+    let ar = props[L.ACTIVITY_KEY].value;
+    ok('...and replaces it from one counted by the new rules: its counts and GM handoffs go, one the new count has not left behind', ar.a['acc-ast']['2026-11'] === 140 &&
+        !ar.a['acc-left'] && !ar.g['acc-left'] && ar.frozen['2026-11'].rules === 2 && ar.frozen['2026-11'].by === 'schogol' && gr.missing.indexOf('2026-11') < 0, J(ar));
+    ok('...leaving October as it was', ar.a['acc-ast']['2026-10'] === 23 && ar.frozen['2026-10'].at === '2026-11-01T00:20:00.000Z');
+    caches['2026-11'] = Object.assign(result('2026-11', '2026-12-05T11:00:00.000Z', PEOPLE(99)), { rules: 2 });
+    saves = [];
+    await M.gather();
+    ok('...once recorded by the new rules, the first count stands again', props[L.ACTIVITY_KEY].value.a['acc-ast']['2026-11'] === 140 && saves.length === 0, J(saves));
+    const vOld = { v: 1, frozen: { '2026-11': clone(oldNov), '2026-10': { at: 'x' }, '2026-09': { at: 'x' }, '2026-08': { at: 'x' }, '2026-07': { at: 'x' }, '2026-06': { at: 'x' } }, a: { 'acc-ast': { '2026-11': 343 } }, g: {}, crawl: {} };
+    ok('a count by the old rules replaces nothing, a record by the old rules or the new', M._apply(clone(vOld), { '2026-11': { at: '2026-12-05T10:00:00.000Z', counts: { 'acc-ast': 1 }, gm: {} } }, null, 'me') === null &&
+        M._apply({ v: 1, frozen: { '2026-11': { at: 'x', rules: 2 } }, a: {}, g: {}, crawl: {} }, { '2026-11': { at: 'y', counts: { 'acc-ast': 1 }, gm: {}, rules: 2 } }, null, 'me') === null);
+    props[L.ACTIVITY_KEY] = { id: L.ACTIVITY_KEY, key: L.ACTIVITY_KEY, version: 1, value: clone(vOld) };
+    delete caches['2026-11'];
+    caches['crawl:2026-11'] = Object.assign(result('2026-11', '2026-12-05T10:30:00.000Z', PEOPLE(140)), { rules: 2 });
+    refreshed = []; gmAsked = [];
+    let novClaim = null;
+    onRefresh = (ym) => { if (ym === '2026-11') { novClaim = ((props[L.ACTIVITY_KEY].value.crawl || {})[ym] || {}).tab || 'none'; } };
+    await M.count();
+    onRefresh = null;
+    ok('Count counts November once more, claimed by this tab meanwhile, and records it by the new rules', refreshed.indexOf('2026-11') === 0 && novClaim === 'tab-me' &&
+        props[L.ACTIVITY_KEY].value.a['acc-ast']['2026-11'] === 140 && props[L.ACTIVITY_KEY].value.frozen['2026-11'].rules === 2, J(refreshed) + ' ' + novClaim);
+    props[L.ACTIVITY_KEY] = { id: L.ACTIVITY_KEY, key: L.ACTIVITY_KEY, version: 1, value: clone(vOld) };
+    caches['crawl:2026-11'] = result('2026-11', '2026-12-05T10:30:00.000Z', PEOPLE(77));   // an older worker counted it, by the old rules
+    refreshed = [];
+    await M.count();
+    ok('...one an older worker counts by the old rules leaves it as it was, counted once in the run', refreshed.filter((x) => x === '2026-11').length === 1 &&
+        props[L.ACTIVITY_KEY].value.a['acc-ast']['2026-11'] === 343, J(refreshed));
+    props[L.ACTIVITY_KEY] = actRules;
+    Object.keys(caches).forEach((k) => { delete caches[k]; });
+    Object.assign(caches, cachesRules);
 
     Date.now = realNow;
     console.log('\n' + (fail ? fail + ' FAILURE(S)' : 'members checks passed.'));
