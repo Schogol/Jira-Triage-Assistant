@@ -453,7 +453,8 @@ const crash = (s) => JiTA.logsig._crashOf(s);
     console.log = () => {};
     let atts = [{ filename: 'logs.txt', content: 'u1' }, { filename: 'old_logs.txt', content: 'u2' }, { filename: 'pic.png', content: 'u3' }];
     global.$.ajax = () => { const d = { done: (fn) => { setImmediate(() => fn({ fields: { attachment: atts } })); return d; }, fail: () => d }; return d; };
-    JiTA.ui = { _logExc: {}, _fetchText: (u) => Promise.resolve(u === 'u1' ? 'one' : 'two') };
+    JiTA.ui = { _logExc: {}, _fetchLogText: (u) => Promise.resolve(u === 'u1' ? 'one' : 'two') };   // panelattach-check covers the real one
+    JiTA.ocr = { _langFromLabels: () => null };
     JiTA.logsig.matchText = () => Promise.resolve({});
     JiTA.profile.logExceptions = (t) => (t === 'one' ? [{ sig: A, msg: 'a' }, { sig: B, msg: 'b' }] : [{ sig: B, msg: 'b' }, { sig: C, msg: 'c' }]);
     await scanFn('EBR-31');

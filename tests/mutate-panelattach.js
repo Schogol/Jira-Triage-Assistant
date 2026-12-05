@@ -41,6 +41,16 @@ const muts = [
     [H, 'an incomplete scan is kept for the session', 'p.then(function (m) { if (m && m._partial) { drop(); } }, drop);', 'p.then(null, drop);'],
     [H, 'two renders scan the logs twice', '        if (cache[key]) { return cache[key]; }\n', ''],
     [H, 'a failed scan is kept', 'p.then(function (m) { if (m && m._partial) { drop(); } }, drop);', 'p.then(function (m) { if (m && m._partial) { drop(); } });'],
+    // ---- a log read as bytes, in Windows' code page where a line is not UTF-8 (v3.61.1) ----
+    [H, 'the scan reads its logs as UTF-8 text again', 'JiTA.ui._fetchLogText(att.content, hint).then(function (txt) {', 'JiTA.ui._fetchText(att.content).then(function (txt) {'],
+    [H, 'the scan does not ask for the labels', "'?fields=attachment,labels'", "'?fields=attachment'"],
+    [H, 'the labels not read for the client language', 'JiTA.ocr._langFromLabels((d && d.fields && d.fields.labels) || [])', 'JiTA.ocr._langFromLabels([])'],
+    [H, 'the client language not handed to the read', 'JiTA.ui._fetchLogText(att.content, hint)', 'JiTA.ui._fetchLogText(att.content)'],
+    [H, 'the client language not handed to the decoder', "return JiTA.profile._fetchLog(url, hint).then(function (t) { return String(t || ''); }", "return JiTA.profile._fetchLog(url).then(function (t) { return String(t || ''); }"],
+    [H, 'a log read as UTF-8 text again', "return JiTA.profile._fetchLog(url, hint).then(function (t) { return String(t || ''); }, function () { return null; });", 'return JiTA.ui._fetchText(url);'],
+    [H, 'a log that could not be read rejects', "return String(t || ''); }, function () { return null; });", "return String(t || ''); });"],
+    [H, 'a log that could not be read passes for an empty one', "return String(t || ''); }, function () { return null; });", "return String(t || ''); }, function () { return ''; });"],
+    [H, 'without GM_xmlhttpRequest no log is read', "        if (typeof GM_xmlhttpRequest !== 'function') { return JiTA.ui._fetchText(url); }\n        return JiTA.profile._fetchLog(", '        return JiTA.profile._fetchLog('],
     // ---- the report side: linked whatever its status, never twice to the same defect ----
     [H, "the report-side Attach refuses an Attached or Closed report again", "if (now === '' || JiTA.ui._dupOf(st, defectKey)) {", "if (now === '' || JiTA.ui._dupOf(st, defectKey) || /attached|closed/i.test(now || '')) {"],
     [H, "the report-side Attach links a defect it duplicates already", "if (now === '' || JiTA.ui._dupOf(st, defectKey)) {", "if (now === '') {"],

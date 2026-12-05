@@ -7,6 +7,7 @@
 //  - a failed on-demand translation is not cached; one log scan per report, a failed one tried again; an attachment
 //    fetch that 403s, hangs or fails is no text; an unreadable Original Reporter ID is an error, not "none"; the
 //    closed-report rule matches
+//  - the log scan reads a log as bytes, a line in Windows' own code page as such, in the report's client language (v3.61.1)
 const S = require('./source');
 const src = S.load();
 const ui = (names) => eval(S.members(src, 'JiTA.ui', names));
@@ -261,7 +262,10 @@ const log0 = console.log;
     ok('...while an English report leaves none: its text is its wording', JiTA.rank._wording === null, W());
 
     // ================= attachments and the log scan =================
-    Object.assign(JiTA.ui, ui(['_fetchText', '_logScanCache', '_logExc', 'scanIssueLog', '_scanIssueLog']));
+    Object.assign(JiTA.ui, ui(['_fetchText', '_fetchLogText', '_logScanCache', '_logExc', 'scanIssueLog', '_scanIssueLog']));
+    JiTA.profile = eval(S.members(src, 'JiTA.profile', ['_fetchLog', '_fetchBytes', '_decodeLog', 'CODEPAGES', '_codepage']));
+    JiTA.ocr = eval(S.members(src, 'JiTA.ocr', ['LANGS', '_langFromLabels']));
+    const bytes = (...parts) => { const b = Buffer.concat(parts.map((p) => (typeof p === 'string' ? Buffer.from(p, 'utf8') : Buffer.from(p)))); return b.buffer.slice(b.byteOffset, b.byteOffset + b.length); };
     global.GM_xmlhttpRequest = (o) => setImmediate(() => o.onload({ status: 403, responseText: '<html>Forbidden</html>' }));
     ok('an attachment fetch that 403s is no text, not the error page: null, told apart from an empty log', (await JiTA.ui._fetchText('https://media/x')) === null);
     let asked = null;
@@ -275,9 +279,45 @@ const log0 = console.log;
     ok('...while an empty log is an empty text', (await JiTA.ui._fetchText('https://media/empty')) === '');
     global.GM_xmlhttpRequest = (o) => setImmediate(() => o.onload({ status: 200, responseText: 'the log' }));
     ok('...while a good one is its text (control)', (await JiTA.ui._fetchText('https://media/x')) === 'the log');
+    // A log is read as bytes, as the background reader reads it (v3.61.1): a line the client logged in Windows' own code page
+    // reads as that code page, so "Roden’s" (its ’ the one byte 0x92) matches a defect quoting it; a UTF-8 line stays UTF-8.
+    let served = null, SERVE = null;
+    global.GM_xmlhttpRequest = (o) => { served = o; setImmediate(() => o.onload({ status: 200, response: SERVE })); };
+    SERVE = bytes('Formatted exception info: InvalidPreviewType: Roden', [0x92], 's Gallente Background (92555) does not have an associated paper doll resource\nTenzin’s café\n');
+    let lt = await JiTA.ui._fetchLogText('https://media/logs');
+    ok('a log is downloaded as bytes, and a line in Windows\' code page reads as such: Roden’s, not Roden�s', served.responseType === 'arraybuffer' &&
+        /InvalidPreviewType: Roden’s Gallente Background \(92555\)/.test(lt) && lt.indexOf('\uFFFD') < 0, JSON.stringify(lt));
+    ok('...a UTF-8 line stays as it is', /\nTenzin’s café\n$/.test(lt), JSON.stringify(lt));
+    SERVE = bytes([0x83, 0x65, 0x83, 0x58, 0x83, 0x67], '\n');
+    ok('...the report\'s client language names the code page: テスト in Japanese', (await JiTA.ui._fetchLogText('https://media/logs', 'jpn')) === 'テスト\n');
+    ok('...where without it the bytes are guessed at (control)', (await JiTA.ui._fetchLogText('https://media/logs')) !== 'テスト\n');
+    SERVE = bytes('');
+    ok('...an empty log is an empty text', (await JiTA.ui._fetchLogText('https://media/empty')) === '');
+    global.GM_xmlhttpRequest = (o) => setImmediate(() => o.onload({ status: 403, response: bytes('<html>Forbidden</html>') }));
+    ok('...one that 403s is no text, not the error page', (await JiTA.ui._fetchLogText('https://media/x')) === null);
+    global.GM_xmlhttpRequest = (o) => setImmediate(() => o.onerror());
+    ok('...nor is one that fails', (await JiTA.ui._fetchLogText('https://media/x')) === null);
+    global.GM_xmlhttpRequest = (o) => setImmediate(() => o.ontimeout());
+    ok('...or runs out of time', (await JiTA.ui._fetchLogText('https://media/x')) === null);
+    const gm0 = global.GM_xmlhttpRequest;
+    global.GM_xmlhttpRequest = undefined;
+    ajaxScript = [{ ok: true, data: 'read as text' }];
+    ok('...and with no GM_xmlhttpRequest granted it is read as text, as before', (await JiTA.ui._fetchLogText('https://media/x')) === 'read as text');
+    global.GM_xmlhttpRequest = gm0;
+    // The scan asks for the report's labels, and reads its logs in its client language's code page.
+    let scanned = null;
+    JiTA.logsig = { matchText: (t) => { scanned = t; return Promise.resolve({}); } };
+    global.GM_xmlhttpRequest = (o) => setImmediate(() => o.onload({ status: 200, response: bytes([0x83, 0x65, 0x83, 0x58, 0x83, 0x67], '\n') }));
+    ajaxCalls = [];
+    ajaxScript = [{ ok: true, data: { fields: { labels: ['Japanese'], attachment: [{ filename: 'logs.txt', content: 'https://media/logs' }] } } }];
+    console.log = () => {};
+    await JiTA.ui.scanIssueLog('EBR-10');
+    console.log = log0;
+    ok('the log scan asks for the report\'s labels, and matches its log read in its client language\'s code page', /\?fields=attachment,labels$/.test(ajaxCalls[0] || '') &&
+        scanned === 'テスト\n', ajaxCalls[0] + ' ' + JSON.stringify(scanned));
     let matched = 0;
     JiTA.logsig = { matchText: () => { matched++; return Promise.resolve({ 'EDR-7': { count: 1, msg: 'boom' } }); } };
-    global.GM_xmlhttpRequest = (o) => setImmediate(() => o.onload({ status: 200, responseText: 'log text' }));
+    global.GM_xmlhttpRequest = (o) => setImmediate(() => o.onload({ status: 200, responseText: 'log text', response: bytes('log text') }));
     ajaxCalls = [];
     console.log = () => {};
     ajaxScript = [{ ok: true, data: { fields: { attachment: [{ filename: 'logs.txt', content: 'https://media/logs' }] } } }];
@@ -298,7 +338,7 @@ const log0 = console.log;
     ajaxCalls = []; matched = 0;
     const twoLogs = { ok: true, data: { fields: { attachment: [{ filename: 'logs.txt', content: 'https://media/a' }, { filename: 'big_log.txt', content: 'https://media/b' }] } } };
     ajaxScript = [twoLogs, twoLogs];
-    global.GM_xmlhttpRequest = (o) => setImmediate(() => (/\/b$/.test(o.url) ? o.ontimeout() : o.onload({ status: 200, responseText: 'log text' })));
+    global.GM_xmlhttpRequest = (o) => setImmediate(() => (/\/b$/.test(o.url) ? o.ontimeout() : o.onload({ status: 200, responseText: 'log text', response: bytes('log text') })));
     delete JiTA.ui._logExc['EBR-9'];
     const part1 = await JiTA.ui.scanIssueLog('EBR-9');
     const kept9 = Object.prototype.hasOwnProperty.call(JiTA.ui._logExc, 'EBR-9');
@@ -306,7 +346,7 @@ const log0 = console.log;
     console.log = log0;
     ok('a scan with a log that did not download draws what it found, keeps it for nothing, and the next look scans again', !!part1['EDR-7'] && !kept9 && ajaxCalls.length === 2,
         ajaxCalls.length + ' reads, kept ' + kept9);
-    global.GM_xmlhttpRequest = (o) => setImmediate(() => o.onload({ status: 200, responseText: 'log text' }));
+    global.GM_xmlhttpRequest = (o) => setImmediate(() => o.onload({ status: 200, responseText: 'log text', response: bytes('log text') }));
     ajaxScript = [twoLogs]; delete JiTA.ui._logScanCache['EBR-9'];
     console.log = () => {};
     await JiTA.ui.scanIssueLog('EBR-9');
