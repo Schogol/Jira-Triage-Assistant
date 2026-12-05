@@ -14,6 +14,12 @@ with JiTA.changelog.parse; tests/changelog-check.js fails the build on any line 
 node tests/release.js patch --fix "..." (or minor --feature "...") does the first three: see tests/README.md.
 -->
 
+## 3.61.1 (2026-12-05)
+
+### Fixed issues
+
+- A bug report's log is read the same way everywhere: an exception line the game wrote in Windows' own characters (such as Roden’s Gallente Background) now matches a defect that quotes it, in Defects in log and in Similar defects.
+
 ## 3.61.0 (2026-12-05)
 
 ### New features

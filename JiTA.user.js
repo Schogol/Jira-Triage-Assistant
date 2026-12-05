@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name        Jira Triage Assistant
-// @version     3.61.0
+// @version     3.61.1
 // @author      ISD BH Schogol, ISD Tulwar
 // @description Adds a Translate, Assign to GM, Convert to Defect and Close button to Jira, parses Log Files submitted from the EVE client, suggests similar existing defects on bug reports, and (on a defect) lists the open bug reports that best match it, brings back Jira's detail view (the issue list beside the open issue), and reads + translates text you select in screenshot attachments (in-browser OCR)
 // @updateURL   https://github.com/Schogol/Jira-Triage-Assistant/raw/main/JiTA.user.js
@@ -11,8 +11,8 @@
 // @match       https://fenriscreations.atlassian.net/wiki*
 // @match       https://*.cdn.prod.atlassian-dev.net/*
 // @require     https://ajax.googleapis.com/ajax/libs/jquery/3.7.1/jquery.min.js#sha256=/JqT3SQfawRcv/BIHPThkBvs0OEvtFFmqPF/lYI/Cxo=
-// @resource    changelog https://raw.githubusercontent.com/Schogol/Jira-Triage-Assistant/main/CHANGELOG.md?v=3.61.0
-// @resource    settingswindow https://raw.githubusercontent.com/Schogol/Jira-Triage-Assistant/main/settings-window.json?v=3.61.0
+// @resource    changelog https://raw.githubusercontent.com/Schogol/Jira-Triage-Assistant/main/CHANGELOG.md?v=3.61.1
+// @resource    settingswindow https://raw.githubusercontent.com/Schogol/Jira-Triage-Assistant/main/settings-window.json?v=3.61.1
 // @grant       GM_getResourceText
 // @grant       GM_addStyle
 // @grant       GM_getValue
@@ -10872,6 +10872,15 @@ JiTA.ui = {
                 .fail(function () { resolve(null); });
         });
     },
+    // A log's text as _fetchText resolves it ('' for an empty one, null when it could not be read), but downloaded as bytes
+    // and read as the background reader reads a log (JiTA.profile._decodeLog). The client logs some lines in Windows' own
+    // code page: "InvalidPreviewType: Roden’s Gallente Background (92555) ..." has its ’ as the one byte 0x92. Read as UTF-8
+    // that is �, so the exception matched no defect quoting it (EO-25648 none of its five attached reports). `hint` is the
+    // report's client language (JiTA.ocr._langFromLabels), for the code page.
+    _fetchLogText: function (url, hint) {
+        if (typeof GM_xmlhttpRequest !== 'function') { return JiTA.ui._fetchText(url); }
+        return JiTA.profile._fetchLog(url, hint).then(function (t) { return String(t || ''); }, function () { return null; });
+    },
 
     // key -> the scan's promise, in flight or done. Only finished scans used to be kept, so the second render of a
     // fresh page (trend.warm's) downloaded and matched multi-MB logs a second time; and a failed read of the
@@ -10888,9 +10897,10 @@ JiTA.ui = {
     },
     _scanIssueLog: function (key) {
         return new Promise(function (resolve, reject) {
-            $.ajax({ url: JiTA.HOST + '/rest/api/3/issue/' + key + '?fields=attachment', dataType: 'json' })
+            $.ajax({ url: JiTA.HOST + '/rest/api/3/issue/' + key + '?fields=attachment,labels', dataType: 'json' })
                 .done(function (d) {
                     var atts = (d && d.fields && d.fields.attachment) || [];
+                    var hint = (JiTA.ocr._langFromLabels((d && d.fields && d.fields.labels) || []) || {}).code;   // its client language
                     var logs = [];
                     for (var i = 0; i < atts.length; i++) {
                         var fn = atts[i].filename || '';
@@ -10932,7 +10942,7 @@ JiTA.ui = {
                         }
                     }
                     logs.forEach(function (att) {
-                        JiTA.ui._fetchText(att.content).then(function (txt) {
+                        JiTA.ui._fetchLogText(att.content, hint).then(function (txt) {
                             if (txt === null) { failed++; mergeFound({}); return; }   // not read: the scan is not complete
                             if (!txt) { mergeFound({}); return; }
                             keepExc(txt);

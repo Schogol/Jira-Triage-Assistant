@@ -262,7 +262,8 @@ const fO2 = fpOf(TIMEOUT([B + 'packages/other/place.py(1) Elsewhere', B + 'packa
     // The scan of several logs merges them.
     let texts = { 'https://jira/a': 'A', 'https://jira/b': 'B' }, answers = {};
     global.$ = { ajax: () => { const d = { done(f) { setImmediate(() => f({ fields: { attachment: [{ filename: 'logs.txt', content: 'https://jira/a' }, { filename: 'other_log.txt', content: 'https://jira/b' }] } })); return d; }, fail() { return d; } }; return d; } };
-    JiTA.ui._fetchText = (u) => Promise.resolve(texts[u]);
+    JiTA.ui._fetchLogText = (u) => Promise.resolve(texts[u]);   // panelattach-check covers the real one
+    JiTA.ocr = { _langFromLabels: () => null };
     JiTA.ui._logExc = {};
     const saveMatch = L.matchText, saveLogExc = P.logExceptions;
     P.logExceptions = () => [];
