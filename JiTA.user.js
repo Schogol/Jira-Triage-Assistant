@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name        Jira Triage Assistant
-// @version     3.60.4
+// @version     3.61.0
 // @author      ISD BH Schogol, ISD Tulwar
 // @description Adds a Translate, Assign to GM, Convert to Defect and Close button to Jira, parses Log Files submitted from the EVE client, suggests similar existing defects on bug reports, and (on a defect) lists the open bug reports that best match it, brings back Jira's detail view (the issue list beside the open issue), and reads + translates text you select in screenshot attachments (in-browser OCR)
 // @updateURL   https://github.com/Schogol/Jira-Triage-Assistant/raw/main/JiTA.user.js
@@ -11,8 +11,8 @@
 // @match       https://fenriscreations.atlassian.net/wiki*
 // @match       https://*.cdn.prod.atlassian-dev.net/*
 // @require     https://ajax.googleapis.com/ajax/libs/jquery/3.7.1/jquery.min.js#sha256=/JqT3SQfawRcv/BIHPThkBvs0OEvtFFmqPF/lYI/Cxo=
-// @resource    changelog https://raw.githubusercontent.com/Schogol/Jira-Triage-Assistant/main/CHANGELOG.md?v=3.60.4
-// @resource    settingswindow https://raw.githubusercontent.com/Schogol/Jira-Triage-Assistant/main/settings-window.json?v=3.60.4
+// @resource    changelog https://raw.githubusercontent.com/Schogol/Jira-Triage-Assistant/main/CHANGELOG.md?v=3.61.0
+// @resource    settingswindow https://raw.githubusercontent.com/Schogol/Jira-Triage-Assistant/main/settings-window.json?v=3.61.0
 // @grant       GM_getResourceText
 // @grant       GM_addStyle
 // @grant       GM_getValue
@@ -8367,36 +8367,40 @@ JiTA.rank.RRF_K = 60;    // Reciprocal-Rank-Fusion constant (standard default)
 // Fusion. RRF decides WHICH results make the cut (so strong keyword hits aren't lost even when their cosine
 // is middling); the kept rows are then presented sorted by the displayed cosine % so the panel reads high to
 // low. `demote` (optional, defect side only) is applied to each fused row before the cut, age-demoting stale
-// closed matches (it lowers both rrf and pct, so they fall in the cut AND read lower). `votes` (optional, the defect
-// list only): the attached reports' votes (JiTA.votes.forReport), which, when any touch the list, order it instead.
+// closed matches (it lowers both rrf and pct, so they fall in the cut AND read lower). `more` (optional): the cosines of
+// rows only the keyword list found (JiTA.rank._cosines, { key: score }), which the semantic list stops short of. A row with
+// no cosine at all (no vector yet, or a worker that cannot say) has pct null and goes last.
 // Returns the TOP_N array.
-JiTA.rank._fuse = function (sem, bm, demote, votes) {
+JiTA.rank._fuse = function (sem, bm, demote, more) {
     var K = JiTA.rank.RRF_K;
     var rrf = {}, meta = {}, cosByKey = {};
     var semTop = sem.slice(0, JiTA.rank.CAND);
     for (var i = 0; i < semTop.length; i++) { rrf[semTop[i].key] = (rrf[semTop[i].key] || 0) + 1 / (K + i); meta[semTop[i].key] = semTop[i]; }
     for (var j = 0; j < bm.length; j++) { rrf[bm[j].key] = (rrf[bm[j].key] || 0) + 1 / (K + j); if (!meta[bm[j].key]) { meta[bm[j].key] = bm[j]; } }
     for (var c = 0; c < sem.length; c++) { cosByKey[sem[c].key] = sem[c].score; }   // cosine for display (all docs)
+    Object.keys(more || {}).forEach(function (k) { if (cosByKey[k] === undefined) { cosByKey[k] = more[k]; } });
     var out = Object.keys(rrf).map(function (k) {
         var m = meta[k];
         var hasCos = (cosByKey[k] !== undefined && isFinite(cosByKey[k]));
         return {
             key: k, project: m.project, summary: m.summary, status: m.status, resolution: m.resolution,
             resolutiondate: m.resolutiondate,
-            rrf: rrf[k], pct: hasCos ? Math.round(Math.max(0, Math.min(1, cosByKey[k])) * 100) : 0
+            rrf: rrf[k], pct: hasCos ? Math.round(Math.max(0, Math.min(1, cosByKey[k])) * 100) : null
         };
     });
     if (demote) { for (var s = 0; s < out.length; s++) { demote(out[s]); } }
     out.sort(function (a, c2) { return c2.rrf - a.rrf; });
-    // The attached reports' votes (JiTA.votes), when any touch the list, give its order: each row keeps its own cosine %, and
-    // a defect only they name has the cosine the embedding found for it, if any.
-    var byVotes = votes ? JiTA.votes.rerank(out, votes, function (k) {
-        return (cosByKey[k] !== undefined && isFinite(cosByKey[k])) ? Math.round(Math.max(0, Math.min(1, cosByKey[k])) * 100) : null;
-    }) : null;
-    if (byVotes) { return byVotes.slice(0, JiTA.TOP_N); }
     var topN = out.slice(0, JiTA.TOP_N);
-    topN.sort(function (a, c2) { return c2.pct - a.pct; });
+    topN.sort(function (a, c2) { return (c2.pct === null ? -1 : c2.pct) - (a.pct === null ? -1 : a.pct); });
     return topN;
+};
+
+// The cosines of `keys` against `text`, from the shared worker: { key: score } for the ones it has a vector for. Never
+// rejects: no keys, no worker, or a worker that cannot answer (an older one, not reloaded yet) gives {}.
+JiTA.rank._cosines = function (text, scope, keys) {
+    if (!keys || !keys.length || !JiTA.worker || !JiTA.worker.usable()) { return Promise.resolve({}); }
+    return Promise.resolve().then(function () { return JiTA.worker.call('cosines', { text: text, scope: scope, keys: keys }); })
+        .then(function (r) { return (r && r.results) || {}; }, function () { return {}; });
 };
 
 // Semantic candidates from the SHARED worker (embed + cosine live in the worker's one model+index, not per tab).
@@ -8462,15 +8466,23 @@ JiTA.rank._withBoost = function (demote, map) {
 // exception `boost`, both before the cut). If the worker is unavailable / errors / yields nothing usable, fall back to
 // keyword-only, saying why (`why`, for the mode badge's hover: JiTA.ui._showMode). A failed worker is logged too, for
 // Copy diagnostics: it used to fall back without a word, and a stuck model went unseen until someone noticed the badge.
-// `voted` (optional, the defect list only) gives the attached reports' votes (JiTA.votes.forReport), which re-order the fused list.
+// The rows only the keyword list found get their cosine from the worker (JiTA.rank._cosines), so they read and sort by a real %.
+// `voted` (optional, the defect list only) gives the attached reports' votes (JiTA.votes.forReport): they mark the rows they
+// are for (JiTA.votes.mark) and come back as `votes`, for the Attached to tab, but never change the order.
 JiTA.rank._hybridResults = function (text, key, filterTerms, scope, bmFn, keywordOnly, demote, boost, voted) {
     function fallback(why) { return keywordOnly().then(function (r) { r.why = why; return r; }); }
     return JiTA.rank._workerSemantic(text, scope, key, filterTerms).then(function (cands) {
         var sem = JiTA.rank._gateScored(cands, scope);
         if (!sem.length) { return fallback('nothing was found by meaning: no ' + (scope === 'ebr' ? 'open report' : 'defect') + ' with an embedding passes the filters'); }
         return bmFn(text, key, JiTA.rank.CAND, filterTerms).then(function (bm) {
-            return Promise.all([JiTA.rank._boostMap(boost, sem.slice(0, JiTA.rank.CAND).concat(bm)), voted ? voted() : null]).then(function (got) {
-                return { mode: 'Hybrid', results: JiTA.rank._fuse(sem, bm, JiTA.rank._withBoost(demote, got[0]), got[1]) };
+            var seen = {};
+            sem.forEach(function (s) { seen[s.key] = true; });
+            var kwOnly = bm.filter(function (b) { return !seen[b.key]; }).map(function (b) { return b.key; });
+            return Promise.all([JiTA.rank._boostMap(boost, sem.slice(0, JiTA.rank.CAND).concat(bm)), voted ? voted() : null,
+                JiTA.rank._cosines(text, scope, kwOnly)]).then(function (got) {
+                var results = JiTA.rank._fuse(sem, bm, JiTA.rank._withBoost(demote, got[0]), got[2]);
+                if (got[1]) { JiTA.votes.mark(results, got[1]); }
+                return { mode: 'Hybrid', results: results, votes: got[1] || null };
             });
         });
     }).catch(function (e) {
@@ -8552,11 +8564,11 @@ JiTA.rank.suggestBest = function (text, key, brCreated, forceMode, filterTerms, 
                 var adj = JiTA.rank._withBoost(demote, got[0]);
                 for (var d = 0; d < list.length; d++) { adj(list[d]); }
                 list.sort(function (a, c) { return c.score - a.score; });
-                // The % is each row's keyword score against the best one's, before the votes re-order the list.
+                // The % is each row's keyword score against the best one's. The votes only mark the rows they are for.
                 var top = (list[0] && list[0].score) || 0;
                 for (var i = 0; i < list.length; i++) { list[i].pct = top > 0 ? Math.round(list[i].score / top * 100) : 0; }
-                list = (JiTA.votes.rerank(list, got[1]) || list).slice(0, JiTA.TOP_N);
-                return { mode: 'Keyword', results: list };
+                list = JiTA.votes.mark(list.slice(0, JiTA.TOP_N), got[1]);
+                return { mode: 'Keyword', results: list, votes: got[1] || null };
             });
         });
     }
@@ -8802,6 +8814,13 @@ JiTA.ui = {
 #jita-sd-filter:focus { border-color: #4c9aff; }\
 #jita-sd-collapse { cursor: pointer; padding: 0 4px; font-weight: 700; }\
 #jita-sd-status { padding: 6px 10px; color: #aab3bd; border-bottom: 1px solid #2c333a; }\
+#jita-sd-tabs { display: flex; gap: 4px; padding: 0 10px; border-bottom: 1px solid #2c333a; }\
+#jita-sd-tabs:empty { display: none; }\
+.jita-sd-tab { padding: 6px 6px 5px; color: #9aa6b2; font-weight: 600; white-space: nowrap; cursor: pointer; user-select: none; border-bottom: 2px solid transparent; }\
+.jita-sd-tab:hover { color: #e6e6e6; }\
+.jita-sd-tab.on { color: #e6e6e6; border-bottom-color: #4c9aff; }\
+.jita-sd-tab:focus { outline: none; }\
+.jita-sd-tab:focus-visible { background: #2c333a; }\
 #jita-sd-list { list-style: none; margin: 0; padding: 0; overflow-y: auto; }\
 #jita-sd-list li { padding: 7px 10px; border-bottom: 1px solid #2c333a; min-width: 0; overflow-wrap: anywhere; word-break: break-word; display: flex; flex-direction: column; }\
 #jita-sd-list a { color: #4c9aff; font-weight: 700; text-decoration: none; overflow-wrap: anywhere; }\
@@ -8893,7 +8912,7 @@ JiTA.ui = {
 #jita-sd-profile .jp-why { color: #9aa6b2; overflow-wrap: anywhere; }\
 #jita-sd-profile .jp-hlist { display: none; }\
 #jita-sd-profile .jp-hidden.open .jp-hlist { display: block; }\
-#jita-sd-panel.collapsed #jita-sd-status, #jita-sd-panel.collapsed #jita-sd-loglink, #jita-sd-panel.collapsed #jita-sd-exccluster, #jita-sd-panel.collapsed #jita-sd-profile, #jita-sd-panel.collapsed #jita-sd-list { display: none; }\
+#jita-sd-panel.collapsed #jita-sd-tabs, #jita-sd-panel.collapsed #jita-sd-status, #jita-sd-panel.collapsed #jita-sd-loglink, #jita-sd-panel.collapsed #jita-sd-exccluster, #jita-sd-panel.collapsed #jita-sd-profile, #jita-sd-panel.collapsed #jita-sd-list { display: none; }\
 #jita-sd-panel.jita-sd-up { flex-direction: column-reverse; }\
 #jita-sd-toast { position: fixed; right: 18px; bottom: 18px; z-index: 9001; background: #333; color: #eee; padding: 8px 14px;\
   border-radius: 6px; box-shadow: 0 4px 18px rgba(0,0,0,.45); font-family: -apple-system,Arial,sans-serif; font-size: 12px; max-width: 320px; }\
@@ -8947,6 +8966,12 @@ JiTA.ui = {
 .jita-side-card .jita-side-body { padding-bottom: 8px; padding-right: 14px; }\
 .jita-side-subhead { display: flex; align-items: center; gap: 8px; margin: 2px 0 4px; }\
 .jita-side-subhead #jita-sd-title { flex: 1; font-weight: 600; font-size: 12px; color: var(--ds-text-subtle, #44546f); }\
+.jita-side-subhead #jita-sd-title:empty, #jita-sd-title:empty { display: none; }\
+#jita-side-group #jita-sd-tabs { padding: 0; margin: 0 0 6px; border-bottom: 1px solid var(--ds-border, #091e4224); }\
+#jita-side-group .jita-sd-tab { font-size: 12px; color: var(--ds-text-subtle, #44546f); }\
+#jita-side-group .jita-sd-tab:hover { color: var(--ds-text, #172b4d); }\
+#jita-side-group .jita-sd-tab.on { color: var(--ds-text-selected, #0c66e4); border-bottom-color: var(--ds-border-selected, #0c66e4); }\
+#jita-side-group .jita-sd-tab:focus-visible { background: var(--ds-background-neutral, #091e420f); }\
 #jita-side-group #jita-sd-mode { font-size: 10px; background: var(--ds-background-neutral, #091e420f); color: var(--ds-text-subtle, #44546f); padding: 1px 6px; border-radius: 8px; }\
 #jita-side-group #jita-sd-filterbtn { color: var(--ds-text-subtle, #44546f); }\
 #jita-side-group #jita-sd-filterbtn:hover { color: var(--ds-text, #172b4d); background: var(--ds-background-neutral, #091e420f); }\
@@ -9089,11 +9114,18 @@ JiTA.ui = {
     reporterMode: false,       // EBR view: when on, the panel lists the reporter's OTHER reports instead of similar defects (session-only; reset on navigation)
     simReportsMode: false,     // EBR view: when on, the panel lists OTHER open reports semantically similar to this one (report<->report) instead of similar defects (session-only; reset on navigation; mutually exclusive with reporterMode)
     trendMode: false,          // EBR view: when on, the panel lists the TRENDING defects (JiTA.trend) instead of similar defects (session-only; reset on navigation; mutually exclusive with the two report views)
+    votesMode: false,          // EBR view: the Attached to tab is open, listing the defects similar attached reports were attached to (JiTA.votes) (session-only; reset on navigation and by any funnel view)
+    _tabN: null,               // { key, n }: how many defects the Attached to tab lists for that report, once known
     _filterTimer: null,
     _wireFilter: function () {
         if (JiTA.ui._filterWired) { return; }   // one set of delegated handlers survives chrome re-mounts
         JiTA.ui._filterWired = true;
         $(document).on('click', '#jita-sd-mode', function () { JiTA.ui._cycleMode(); });
+        // The tabs of a bug report's list (_tabs), delegated: a snapshot puts them back as plain HTML (_restoreSnapshot).
+        $(document).on('click', '.jita-sd-tab', function () { JiTA.ui._pickTab(this.getAttribute('data-tab')); });
+        $(document).on('keydown', '.jita-sd-tab', function (e) {
+            if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); JiTA.ui._pickTab(this.getAttribute('data-tab')); }
+        });
         // Funnel button: toggle the filter popover (delegated so it survives the chrome re-mounting).
         $(document).on('click', '#jita-sd-filterbtn', function (e) {
             e.preventDefault(); e.stopPropagation();
@@ -9122,6 +9154,33 @@ JiTA.ui = {
         if (!k) { return; }
         if (/^EBR-/.test(k)) { JiTA.ui.render(k); }
         else if (JiTA.ui._isReportsKey(k)) { JiTA.ui.renderReports(k); }
+    },
+    // A bug report's list has two tabs, in #jita-sd-tabs in place of the title: Similar defects (by %) and Attached to (the
+    // defects similar attached reports were attached to, JiTA.votes). `active` ('similar' or 'votes') names the one shown;
+    // null takes them away, for another list. With the votes switched off in Settings there are none, and the title shows.
+    // `n` is how many defects Attached to lists, once known: kept for the report on screen, so a redraw keeps saying it.
+    _tabs: function (active, n) {
+        var U = JiTA.ui, $t = $('#jita-sd-tabs');
+        if (!active || !JiTA.votes.on()) { $t.empty(); return; }
+        if (typeof n === 'number') { U._tabN = { key: U.currentKey, n: n }; }
+        var known = (U._tabN && U._tabN.key === U.currentKey) ? U._tabN.n : null;
+        $('#jita-sd-title').text('');
+        $t.empty();
+        [['similar', 'Similar defects', 'Defects like this report, the most similar first'],
+            ['votes', 'Attached to' + (typeof known === 'number' ? ' (' + known + ')' : ''), 'The defects that bug reports like this one were attached to, the one most of them point to first']]
+            .forEach(function (tab) {
+                var on = tab[0] === active;
+                $('<span class="jita-sd-tab" role="tab" tabindex="0"></span>').toggleClass('on', on).attr('data-tab', tab[0])
+                    .attr('aria-selected', on ? 'true' : 'false').attr('title', tab[2]).text(tab[1]).appendTo($t);
+            });
+    },
+    // A tab picked: its list drawn, unless it is the one shown.
+    _pickTab: function (tab) {
+        var U = JiTA.ui, want = tab === 'votes';
+        if (!!U.votesMode === want) { return; }
+        U.votesMode = want;
+        U._closeFilterMenu();
+        U._rerenderCurrent();
     },
     // Double-tap '#' (the launcher at the bottom of the file): flip the panel between the trending defects and the list
     // it was showing - the funnel's "Trending defects" switch, on a key. The view exists on a bug report only, so
@@ -9792,6 +9851,7 @@ JiTA.ui = {
             '    <span id="jita-sd-filterbtn" title="Filter results (status / recency)">' + JiTA.ui._funnelSvg + '</span>' +
             '    <span id="jita-sd-mode" title="Click to switch ranking mode (resets to automatic on reload)">Keyword</span>' +
             '    <span id="jita-sd-collapse" title="Collapse / expand">–</span></div>' +
+            '  <div id="jita-sd-tabs" role="tablist"></div>' +
             '  <div id="jita-sd-status"></div>' +
             '  <div id="jita-sd-loglink"></div>' +
             '  <div id="jita-sd-exccluster"></div>' +
@@ -9823,7 +9883,8 @@ JiTA.ui = {
 
     // The inner body of the group (subhead + the shared chrome ids), shared by the clone and manual builders.
     _sidebarBodyHtml: function () {
-        return '<div class="jita-side-subhead"><span id="jita-sd-title">Similar defects</span>' +
+        return '<div id="jita-sd-tabs" role="tablist"></div>' +
+               '<div class="jita-side-subhead"><span id="jita-sd-title">Similar defects</span>' +
                '<input id="jita-sd-filter" type="text" placeholder="Filter…" autocomplete="off" title="Filter the whole database by this text (key / title / description) and show the best matches">' +
                '<span id="jita-sd-filterbtn" title="Filter results (status / recency)">' + JiTA.ui._funnelSvg + '</span>' +
                '<span id="jita-sd-mode" title="Click to switch ranking mode (resets to automatic on reload)">Keyword</span></div>' +
@@ -10667,7 +10728,8 @@ JiTA.ui = {
     // reporter's list (both undefined elsewhere), and data-jita-key (read by the report view's incremental
     // attach/slide-in) is harmless on the EBR view.
     // A card is its top line (key, then the % and the control at the right), the summary and the footer (_foot).
-    // opts.score replaces the relevance % with a text of its own (the trending view's report count).
+    // opts.score replaces the relevance % with a text of its own (the trending view's report count); opts.noScore leaves it
+    // out. A row with pct null (found by keywords alone and no cosine for it) reads "kw".
     _row: function (r, target, action, opts) {
         var pct = (typeof r.pct === 'number') ? r.pct : 0;
         var meta = JiTA.ui._meta(r);
@@ -10680,8 +10742,11 @@ JiTA.ui = {
         var $top = $('<div class="jita-sd-top"></div>').appendTo($li);
         $('<a></a>').attr('href', '/browse/' + r.key).attr('target', target).text(r.key).appendTo($top);
         if (opts && opts.score) { $('<span class="jita-sd-score"></span>').text(opts.score).appendTo($top); }
-        else if (r.pct === null) { /* a defect only attached reports' votes brought in (JiTA.votes): no % of its own; ⊞ says why */ }
-        else if (!(opts && opts.noScore)) { $('<span class="jita-sd-score"></span>').text(pct + '%').appendTo($top); }   // reporter-list rows have no relevance score
+        else if (opts && opts.noScore) { /* reporter-list rows have no relevance score, nor has a defect in Attached to with no % */ }
+        else if (r.pct === null) {
+            $('<span class="jita-sd-score"></span>').text('kw').attr('title', 'Found by its keywords alone: no similarity score for it yet').appendTo($top);
+        }
+        else { $('<span class="jita-sd-score"></span>').text(pct + '%').appendTo($top); }
         action(r.key).appendTo($top);
         $('<div class="jita-sd-sum"></div>').text(r.summary || '').appendTo($li);
         JiTA.ui._foot(r, opts).appendTo($li);
@@ -10709,6 +10774,12 @@ JiTA.ui = {
     _trendItem: function (r) {
         return JiTA.ui._row(r, '_self', function (k) { return JiTA.ui._markDupButton(k); },
             { score: r.count + ' in ' + JiTA.trend.WINDOW_DAYS + 'd' });
+    },
+
+    // EBR "Attached to" row: a defect similar attached reports were attached to. Its link navigates in place, its trailing
+    // control attaches the open report to it, it shows its % when one was found, and its ⊞ names the reports.
+    _voteItem: function (r) {
+        return JiTA.ui._row(r, '_self', function (k) { return JiTA.ui._markDupButton(k); }, { noScore: typeof r.pct !== 'number' });
     },
 
     // Read the open issue's text from the DOM (reusing the Translate selectors); fall back to a REST GET.
@@ -10972,6 +11043,7 @@ JiTA.ui = {
         var st = document.getElementById('jita-sd-status'),
             md = document.getElementById('jita-sd-mode'),
             ti = document.getElementById('jita-sd-title'),
+            tb = document.getElementById('jita-sd-tabs'),
             ll = document.getElementById('jita-sd-loglink'),
             ex = document.getElementById('jita-sd-exccluster');
         JiTA.ui._snapshot = {
@@ -10980,6 +11052,7 @@ JiTA.ui = {
             status: st ? st.innerHTML : '',
             mode: md ? md.textContent : '',
             title: ti ? ti.textContent : '',
+            tabs: tb ? tb.innerHTML : '',
             loglink: ll ? ll.innerHTML : '',
             loglinkHits: !!(ll && ll.className.indexOf('has-hits') !== -1),
             exccluster: ex ? ex.innerHTML : '',
@@ -10994,16 +11067,18 @@ JiTA.ui = {
         var s = JiTA.ui._snapshot;
         // Skip in the report<->report view modes: those views are computed/searched fresh (never snapshotted), so a
         // stale similar-defects snapshot would flash the wrong list before they clear it. Let them rebuild clean instead.
-        if (!s || s.key !== JiTA.ui.currentKey || JiTA.ui.reporterMode || JiTA.ui.simReportsMode || JiTA.ui.trendMode) { return; }
+        if (!s || s.key !== JiTA.ui.currentKey || JiTA.ui.reporterMode || JiTA.ui.simReportsMode || JiTA.ui.trendMode || JiTA.ui.votesMode) { return; }
         var list = document.getElementById('jita-sd-list');
         if (!list) { return; }
         list.innerHTML = s.list;
         var st = document.getElementById('jita-sd-status'),
             md = document.getElementById('jita-sd-mode'),
-            ti = document.getElementById('jita-sd-title');
+            ti = document.getElementById('jita-sd-title'),
+            tb = document.getElementById('jita-sd-tabs');
         if (st) { st.innerHTML = s.status; }
         if (md) { md.textContent = s.mode; }
         if (ti) { ti.textContent = s.title; }
+        if (tb) { tb.innerHTML = s.tabs || ''; }   // plain HTML: the tabs' clicks are delegated (_wireFilter)
         var ll = document.getElementById('jita-sd-loglink');
         if (ll) {
             ll.innerHTML = s.loglink || '';
@@ -11033,9 +11108,13 @@ JiTA.ui = {
         // View-mode switches (all three EBR-only funnel toggles): swap the similar-defects list for another list -
         // the reporter's OTHER reports, OPEN reports similar to this one, or the trending defects. Every re-render
         // path funnels through here, so the branches live here (one chokepoint) rather than at each caller.
+        // A funnel view closes the Attached to tab: "Back to similar defects" goes back to Similar defects.
+        if (JiTA.ui.reporterMode || JiTA.ui.simReportsMode || JiTA.ui.trendMode) { JiTA.ui.votesMode = false; }
         if (JiTA.ui.reporterMode) { return JiTA.ui.renderReporterReports(key); }
         if (JiTA.ui.simReportsMode) { return JiTA.ui.renderSimilarReports(key, background); }
         if (JiTA.ui.trendMode) { return JiTA.ui.renderTrending(key, background); }
+        if (JiTA.ui.votesMode && JiTA.votes.on()) { return JiTA.ui.renderVotes(key, background); }
+        JiTA.ui.votesMode = false;   // the votes switched off in Settings while the tab was open
         JiTA.ui._ensurePanel();
         // The ▲ badges come from a cached count. If it is missing or stale it is fetched now, and the list repaints
         // once when it lands so the rows pick the badges up.
@@ -11043,6 +11122,7 @@ JiTA.ui = {
         JiTA.ui._syncFilterBtn();   // reflect any active session filters on the funnel
         var terms = JiTA.ui._filterTerms();   // filter box: restrict the ranked corpus to these terms (whole DB)
         $('#jita-sd-title').text('Similar defects');   // reset title (the panel is shared with the EDR reports view)
+        JiTA.ui._tabs('similar');                       // ...which the tabs take the place of, while the votes are on
         $('#jita-sd-exccluster').removeClass('has-hits').empty();   // defect-only section; clear it on the EBR view
         JiTA.profile.clear();                                         // so is the profile of a defect's reports
         JiTA.ui.renderLogLink(key, background);   // scan the attached log for known defects (no need to open it); background = don't blank it first
@@ -11051,7 +11131,7 @@ JiTA.ui = {
         // answer lands the user may be on another issue, or have switched the funnel to another view. A late answer
         // must not paint this issue's matches under that one - each row's Attach would then link the issue on screen
         // to defects matched for this one. Every sibling view checks the same.
-        var stale = function () { return JiTA.ui.currentKey !== key || JiTA.ui.reporterMode || JiTA.ui.simReportsMode || JiTA.ui.trendMode; };
+        var stale = function () { return JiTA.ui.currentKey !== key || JiTA.ui.reporterMode || JiTA.ui.simReportsMode || JiTA.ui.trendMode || JiTA.ui.votesMode; };
         JiTA.ui.getIssueText(key).then(function (text) {
             if (stale()) { return; }
             return JiTA.db.countDefectsOnly().then(function (n) {
@@ -11070,6 +11150,8 @@ JiTA.ui = {
                     if (stale()) { return; }
                     var results = out.results || [];
                     JiTA.ui._showMode(out);   // 'Hybrid' or 'Keyword'
+                    // How many defects Attached to lists, from the same votes (JiTA.votes.list, cut as the tab cuts it).
+                    if (out.votes) { JiTA.ui._tabs('similar', Math.min(Object.keys(out.votes).length, JiTA.TOP_N)); }
                     if (!results.length) { $('#jita-sd-list').empty(); JiTA.ui.setStatus('No similar defects found (' + n + ' indexed).'); return; }   // clear a stale list if a refresh now finds nothing
                     JiTA.ui.setStatus('');   // the list says it: no count line above it (the line hides when empty)
                     // Feature C: enrich the displayed results with each defect's full description (which
@@ -11101,6 +11183,7 @@ JiTA.ui = {
         JiTA.ui._syncFilterBtn();   // reflect any active session filters on the funnel
         var terms = JiTA.ui._filterTerms();   // filter box: restrict the ranked corpus to these terms (whole DB)
         $('#jita-sd-title').text('Matching bug reports');
+        JiTA.ui._tabs(null);   // a bug report's tabs belong to its own two lists
         $('#jita-sd-loglink').removeClass('has-hits').empty();   // EBR-only section; unused on a defect
         if (!background) { $('#jita-sd-list').empty(); }   // background refresh keeps the list until new results are ready
         JiTA.ui.renderExceptionCluster(key, background);   // list other defects that reported the same exception; background = don't blank it first
@@ -11155,6 +11238,7 @@ JiTA.ui = {
         JiTA.ui._ensurePanel();
         JiTA.ui._syncFilterBtn();
         $('#jita-sd-title').text('Reports by this reporter');
+        JiTA.ui._tabs(null);   // a bug report's tabs belong to its own two lists
         $('#jita-sd-mode').text('');                                  // no ranking mode in this view
         $('#jita-sd-exccluster').removeClass('has-hits').empty();     // defect-only section
         JiTA.profile.clear();                                         // defect-only section
@@ -11212,6 +11296,7 @@ JiTA.ui = {
         JiTA.ui._syncFilterBtn();
         var terms = JiTA.ui._filterTerms();   // filter box: restrict the ranked corpus to these terms
         $('#jita-sd-title').text('Similar open reports');
+        JiTA.ui._tabs(null);   // a bug report's tabs belong to its own two lists
         $('#jita-sd-loglink').removeClass('has-hits').empty();      // similar-defects-only section, unused here
         $('#jita-sd-exccluster').removeClass('has-hits').empty();   // defect-only section, unused here
         JiTA.profile.clear();                                         // defect-only section, unused here
@@ -11267,6 +11352,7 @@ JiTA.ui = {
         JiTA.ui._syncFilterBtn();
         var terms = JiTA.ui._filterTerms();
         $('#jita-sd-title').text('Trending defects');
+        JiTA.ui._tabs(null);   // a bug report's tabs belong to its own two lists
         $('#jita-sd-mode').text('');                                  // no ranking mode in this view
         $('#jita-sd-loglink').removeClass('has-hits').empty();        // similar-defects-only section
         $('#jita-sd-exccluster').removeClass('has-hits').empty();     // defect-only section
@@ -11292,6 +11378,62 @@ JiTA.ui = {
             JiTA.ui.setStatusAction('Could not count trending defects: ' + (e && e.message || e), 'Retry', function () {
                 T.ensure(true).then(function () { JiTA.ui._rerenderCurrent(); }, function () { JiTA.ui._rerenderCurrent(); });
             });
+        });
+    },
+
+    // EBR view, the Attached to tab: the defects bug reports like this one were attached to (JiTA.votes), the one most of
+    // them point to first, cut to the list's length. They are asked as Similar defects asks them (its text, its filter box
+    // and filters), so the tab's count there matches. Each shows its % when the worker has one for it, never by % in order.
+    // The log section stays: it is about the report, whichever tab is open. Never snapshotted, as the funnel views are not.
+    renderVotes: function (key, background) {
+        var U = JiTA.ui;
+        U._ensurePanel();
+        U._syncFilterBtn();
+        var terms = U._filterTerms();
+        $('#jita-sd-title').text('Similar defects');
+        U._tabs('votes');
+        $('#jita-sd-mode').text('');                                  // the votes are no ranking mode of their own
+        $('#jita-sd-exccluster').removeClass('has-hits').empty();     // defect-only section
+        JiTA.profile.clear();                                         // defect-only section
+        U.renderLogLink(key, background);
+        if (!background) { $('#jita-sd-list').empty(); U.setStatus('Finding the defects similar reports were attached to…'); }
+        var stale = function () { return U.currentKey !== key || !U.votesMode || U.reporterMode || U.simReportsMode || U.trendMode; };
+        var text = null;
+        U.getIssueText(key).then(function (t) {
+            text = t;
+            if (stale()) { return null; }
+            if (!text) { U.setStatus('Could not read this issue’s text.'); return null; }
+            return U._getCreated(key).then(function (created) {
+                if (stale()) { return null; }
+                return JiTA.votes.forReport(text, key, created, terms);
+            });
+        }).then(function (votes) {
+            if (!votes || stale()) { return null; }
+            var rows = JiTA.votes.list(votes).slice(0, JiTA.TOP_N);
+            U._tabs('votes', rows.length);
+            return JiTA.rank._cosines(text, 'defects', rows.map(function (r) { return r.key; })).then(function (cos) {
+                if (stale()) { return; }
+                rows.forEach(function (r) {
+                    if (typeof cos[r.key] === 'number' && isFinite(cos[r.key])) { r.pct = Math.round(Math.max(0, Math.min(1, cos[r.key])) * 100); }
+                });
+                var $list = $('#jita-sd-list');
+                $list.empty();   // clear atomically right before filling (see render())
+                if (!rows.length) {
+                    // Nothing like it, nothing the filters let through, or nothing fetched in this browser yet.
+                    return JiTA.db.countMeta(JiTA.votes.PREFIX).then(null, function () { return 1; }).then(function (stored) {
+                        if (stale()) { return; }
+                        U.setStatus(!stored ? 'The attached reports have not been fetched in this browser yet: the first fetch starts a minute after a page load.'
+                            : (terms.length || U._filtersActive()) ? 'No report attached in the last year that is like this one points to a defect the filters let through.'
+                            : 'No report attached in the last year is like this one.');
+                    });
+                }
+                U.setStatus('');   // the list says it: no count line above it (the line hides when empty)
+                for (var i = 0; i < rows.length; i++) { $list.append(U._voteItem(rows[i])); }
+                U._fitVertical();
+            });
+        }).catch(function (e) {
+            if (stale()) { return; }
+            U.setStatusAction('Error: ' + (e && e.message || e), 'Retry', function () { U._rerenderCurrent(); });
         });
     },
 
@@ -11427,6 +11569,7 @@ JiTA.ui = {
             JiTA.ui.reporterMode = false;    // new issue -> leave the reporter-reports view (its reporter is per-issue)
             JiTA.ui.simReportsMode = false;  // new issue -> leave the similar-open-reports view (session-only, per-issue)
             JiTA.ui.trendMode = false;       // new issue -> back to its similar defects (the trending list is one funnel click away)
+            JiTA.ui.votesMode = false;       // ...and to the Similar defects tab
         }
         JiTA.ui.currentKey = key;
         if (isEbr) {
@@ -11759,11 +11902,11 @@ JiTA.menu = {
             $lrRow.append($lrSw);
             $ta.append($lrRow);
 
-            // The attached reports that vote on a report's Similar defects (JiTA.votes): a GM flag of its own, on by default;
-            // switched on, a fetch starts, and the open view is drawn again either way.
+            // The attached reports behind a report's Attached to tab and the ⊞ marks (JiTA.votes): a GM flag of its own, on by
+            // default; switched on, a fetch starts, and the open view is drawn again either way.
             var $vtRow = $('<div class="jita-menu-row"></div>');
             var $vtLbl = $('<span class="lbl">Attached reports vote</span>')
-                .append($('<span class="sub"></span>').text('Keeps the bug reports attached in the last year, so Similar defects ranks a defect higher when reports like this one are attached to it (⊞). The first run fetches a lot, later ones only reports updated since.'))
+                .append($('<span class="sub"></span>').text('Keeps the bug reports attached in the last year, for a bug report\'s Attached to tab: the defects reports like this one were attached to. Similar defects marks them with ⊞. The first run fetches a lot, later ones only reports updated since.'))
                 .appendTo($vtRow);
             // How many this browser keeps and when it last fetched them, read from the fetch's mark.
             var $vtState = $('<span class="sub jita-vt-state"></span>').appendTo($vtLbl);
@@ -13477,6 +13620,23 @@ function jitaWorkerBody(cfg, SH) {   // SH: jitaShared(), run in the worker (JiT
         var q = await qEmbed(payload.text || '');
         return { backend: backend, indexed: entries.length, results: cosineTopN(q, entries, payload.topN || 10, payload.excludeKey, payload.filterTerms, payload.gate) };
     }
+    // The cosine of a few given records against the text, for the rows only the keyword index found (the semantic list stops
+    // at its top N): { results: { key: score } } for the ones with a vector of the current model, the rest left out.
+    async function cosines(payload) {
+        payload = payload || {};
+        await ensureIndexes();
+        var entries = payload.scope === 'ebr' ? vecCache.ebr : vecCache.defects, want = {}, hits = [], out = {};
+        (payload.keys || []).forEach(function (k) { want[k] = true; });
+        for (var i = 0; i < entries.length; i++) { if (want[entries[i].key]) { hits.push(entries[i]); } }
+        if (!hits.length) { return { results: out }; }
+        var q = await qEmbed(payload.text || '');
+        hits.forEach(function (e) {
+            var s = 0, v = e.vec;
+            for (var j = 0; j < q.length; j++) { s += q[j] * v[j]; }
+            out[e.key] = s;
+        });
+        return { results: out };
+    }
     // Duplicate-defect finder (lead tool): pairwise cosine over the OPEN defects' stored vectors (normalized,
     // so dot == cosine). Returns every unordered pair scoring >= minCos, plus a key->meta map for rendering.
     // O(n^2/2) dot products - a few seconds for a few thousand open defects; the loop YIELDS every CHUNK rows
@@ -14171,6 +14331,7 @@ function jitaWorkerBody(cfg, SH) {   // SH: jitaShared(), run in the worker (JiT
             var result;
             if (type === 'ping') { result = { pong: true, backend: backend, version: cfg.SCRIPT_VERSION }; }
             else if (type === 'rankSemantic') { result = await rankSemantic(payload); }
+            else if (type === 'cosines') { result = await cosines(payload); }
             else if (type === 'dupDefects') { result = await dupDefects(payload); }
             else if (type === 'rankKeyword') { result = await rankKeyword(payload); }
             else if (type === 'logsig') {
@@ -18585,13 +18746,16 @@ JiTA.logread = {
 /* ---- Attached reports vote: the bug reports already attached say which defect a report duplicates --------------
  * Players describe symptoms; a defect is written by ISD or a developer in other words. Earlier reports of the same
  * symptom are much closer to a new report than the defect is, and ISD attached them to the defect they belong to. So
- * the bug reports attached in the last DAYS days are kept with the defects they link to, and on a report Similar defects
- * asks the most similar of them (keywords, VOTERS) which defect it is: each votes for the defects it links to, more for a
- * closer match (sim) and for one filed closer in time (TIME, TAU), and the list's own first VOTERS rows vote by their
- * rank as well, in one sum per defect where each further vote counts less (DECAY, the largest KEEP). Measured on the
+ * the bug reports attached in the last DAYS days are kept with the defects they link to, and on a report the most similar
+ * of them (keywords, VOTERS) are asked which defect it is: each votes for the defects it links to, more for a closer
+ * match (sim) and for one filed closer in time (TIME, TAU), in one sum per defect where each further vote counts less
+ * (DECAY, the largest KEEP). The Triage Assistant lists them in a tab of their own, Attached to, the largest sum first.
+ * Similar defects keeps its order by %, and a defect there that votes are for shows ⊞ and how many reports, named in its
+ * hover (Schogol, 2026-12-05: votes must not change that order; from v3.60.0 to v3.60.4 they did). Measured on the
  * Jira mirror with JiTA's own keyword index (1,500 reports attached from 2026-07-01, each replayed with only what
- * existed before it): the right defect first 18.9% -> 53.7% of the time, among the first three 32.1% -> 72.5%.
- * A list no vote touches stays as it was; a defect votes raised shows ⊞ and how many reports, named in its hover.
+ * existed before it), ordering a report's list by the votes (the list's own first rows voting by rank as well) put the
+ * right defect first 53.7% of the time instead of 18.9%, among the first three 72.5% instead of 32.1%. The Attached to
+ * tab lists the attached reports' votes alone.
  * One tab fetches them at a time (a Web Lock), after each bug report sync that changed something and once after a page
  * load: the first fetch every attached report filed in DAYS days, later ones every report updated since, so one no
  * longer attached (reopened, moved) leaves. Settings > Triage Assistant > Attached reports vote switches it off.
@@ -18608,7 +18772,7 @@ JiTA.votes = {
     MAX_DESC: 4000,                // characters of a description kept
     FIELDS: ['summary', 'description', 'created', 'labels', 'status', 'issuelinks'],
     LINK_W: { duplicate: 1, cloners: 1, clone: 1, relates: 0.5 },   // by link type name: duplicates, Convert to Defect's clone, relates
-    VOTERS: 30,                    // the most similar attached reports asked, and the list's own rows that vote by rank
+    VOTERS: 30,                    // the most similar attached reports asked
     KEEP: 8,                       // votes summed per defect, the largest first...
     DECAY: 0.7,                    // ...each counting this much of the one before, so a defect does not win on numbers alone
     TIME: 2, TAU: 30,              // a vote counts 1 + TIME * e^(-days apart / TAU): reports cluster around patches
@@ -18775,38 +18939,35 @@ JiTA.votes = {
         }).catch(function (e) { JiTA.log('[JiTA] the attached reports could not vote:', e && e.message || e); return {}; });
     },
 
-    // The defect list in the order the votes give it: the list's first VOTERS rows each vote by their rank (sim), the votes
-    // add theirs, and each defect's sum (agg) orders the list, a tie in the order it had. A defect only the votes name is
-    // added from its record, its % what `pctOf(key)` knows (the cosine of one the embedding found) or none (null). Every
-    // row with votes carries votes: { n, by } (⊞). null when no vote touches the list: it stays as it was.
-    rerank: function (rows, votes, pctOf) {
-        var V = JiTA.votes, keys = Object.keys(votes || {}), all = {}, byKey = {}, at = {};
-        if (!keys.length) { return null; }
-        var out = (rows || []).slice();
-        out.forEach(function (r, i) { byKey[r.key] = r; if (i < V.VOTERS) { (all[r.key] = all[r.key] || []).push(V.sim(i)); } });
-        keys.forEach(function (k) {
-            var v = votes[k], rec = v.rec || {};
-            all[k] = (all[k] || []).concat(v.cs);
-            if (!byKey[k]) {
-                var p = pctOf ? pctOf(k) : null;
-                byKey[k] = { key: k, project: rec.project, summary: rec.summary, status: rec.status, resolution: rec.resolution, resolutiondate: rec.resolutiondate,
-                    created: rec.created, pct: typeof p === 'number' ? p : null };
-                out.push(byKey[k]);
-            }
-            byKey[k].votes = { n: v.by.length, by: v.by.slice() };
+    // The Similar defects rows the votes are for, each given votes: { n, by } (its ⊞): the order stays the list's own, by
+    // its % (Schogol, 2026-12-05: votes must not change it). Returns the rows.
+    mark: function (rows, votes) {
+        (rows || []).forEach(function (r) {
+            var v = votes && Object.prototype.hasOwnProperty.call(votes, r.key) ? votes[r.key] : null;
+            if (v && v.by && v.by.length) { r.votes = { n: v.by.length, by: v.by.slice() }; }
         });
-        var sum = {};
-        Object.keys(all).forEach(function (k) { sum[k] = V.agg(all[k]); });
-        out.forEach(function (r, i) { at[r.key] = i; });
-        out.sort(function (a, b) { return ((sum[b.key] || 0) - (sum[a.key] || 0)) || (at[a.key] - at[b.key]); });
-        return out;
+        return rows;
+    },
+
+    // The Attached to tab's rows: every defect the votes are for, the largest sum (agg) first, then the one more reports are
+    // attached to, then by key. Each from its stored record, with votes: { n, by } and no % until one is found for it.
+    list: function (votes) {
+        var V = JiTA.votes, sum = {};
+        var keys = Object.keys(votes || {}).filter(function (k) { return votes[k] && votes[k].by && votes[k].by.length; });
+        keys.forEach(function (k) { sum[k] = V.agg(votes[k].cs || []); });
+        keys.sort(function (a, b) { return (sum[b] - sum[a]) || (votes[b].by.length - votes[a].by.length) || (a < b ? -1 : (a > b ? 1 : 0)); });
+        return keys.map(function (k) {
+            var v = votes[k], rec = v.rec || {};
+            return { key: k, project: rec.project, summary: rec.summary, status: rec.status, resolution: rec.resolution, resolutiondate: rec.resolutiondate,
+                created: rec.created, description: rec.description, pct: null, votes: { n: v.by.length, by: v.by.slice() } };
+        });
     },
 
     // A ⊞ mark's hover: how many attached reports voted for the defect, the first few named.
     tip: function (votes) {
         var n = votes.n, by = votes.by || [], shown = by.slice(0, 5);
         return n + (n === 1 ? ' bug report like this one is' : ' bug reports like this one are') + ' attached to it: ' + shown.join(', ') +
-            (by.length > shown.length ? ' and ' + (by.length - shown.length) + ' more' : '') + '. It ranks higher for them.';
+            (by.length > shown.length ? ' and ' + (by.length - shown.length) + ' more' : '') + '.';
     }
 };
 

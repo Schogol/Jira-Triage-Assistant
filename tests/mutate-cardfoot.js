@@ -56,7 +56,7 @@ const muts = [
     [CF, 'the meta line without the stale note', 'return [r.status, r.resolution, r.staleNote, r.note]', 'return [r.status, r.resolution, r.note]'],
     [CF, 'the meta line with the date', 'return [r.status, r.resolution, r.staleNote, r.note]', 'return [r.status, r.resolution, r.staleNote, r.note, JiTA.util.fmtDate(r.created)]'],
     [CF, 'the key off the top line', ".attr('target', target).text(r.key).appendTo($top);", ".attr('target', target).text(r.key).appendTo($li);", ROW],
-    [CF, 'a % on reporter rows', "        else if (!(opts && opts.noScore)) { $('<span class=\"jita-sd-score\"></span>')", "        else { $('<span class=\"jita-sd-score\"></span>')", ROW],
+    [CF, 'a % on reporter rows', "        else if (opts && opts.noScore) { /* reporter-list rows have no relevance score, nor has a defect in Attached to with no % */ }\n", '', ROW],
     // ---- the stylesheets ----
     [CF, 'the card no flex column', 'word-break: break-word; display: flex; flex-direction: column; }\\', 'word-break: break-word; }\\'],
     [CF, 'the footer not at the bottom', 'gap: 7px; margin-top: auto; padding-top: 4px;', 'gap: 7px; padding-top: 4px;'],

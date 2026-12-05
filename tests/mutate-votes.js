@@ -1,4 +1,4 @@
-// mutate-votes.js - breaks each part of attached reports voting on Similar defects (JiTA.votes, v3.60.0) and requires
+// mutate-votes.js - breaks each part of attached reports voting (JiTA.votes, v3.60.0; marks and the Attached to tab v3.61.0) and requires
 // votes-check (or synctail-check, for the sync's tail) to go red. A crashed harness counts as red.
 const fs = require('fs');
 const { execSync } = require('child_process');
@@ -38,22 +38,40 @@ const muts = [
     [H, 'the index never built again', 'if (V._ix && !V._dirty && V._ixStamp === stamp) { return Promise.resolve(V._ix); }', 'if (V._ix && !V._dirty) { return Promise.resolve(V._ix); }'],
     [H, 'a report left out is indexed', "V._ix = { idx: JITA_SH.keywordIndex(recs, function (x) { return !JiTA.util.isLeftOut(x); }), rows: by };", 'V._ix = { idx: JITA_SH.keywordIndex(recs, function () { return true; }), rows: by };'],
     [H, 'an index that failed is not built again', '}, function (e) { V._dirty = true; V._building = null; throw e; });', '}, function (e) { V._building = null; throw e; });'],
-    // ---- one sum ----
+    // ---- one sum, the marks, the Attached to tab ----
     [H, 'every vote counts in full', 'return s + c * Math.pow(V.DECAY, i); }, 0);', 'return s + c; }, 0);'],
     [H, 'every vote is summed, not the largest 8', '.sort(function (a, b) { return b - a; }).slice(0, V.KEEP).reduce(', '.sort(function (a, b) { return b - a; }).reduce('],
-    [H, 'the list\'s own rows never vote', 'if (i < V.VOTERS) { (all[r.key] = all[r.key] || []).push(V.sim(i)); }', ''],
-    [H, 'every row of the list votes by rank', 'if (i < V.VOTERS) { (all[r.key] = all[r.key] || []).push(V.sim(i)); }', '(all[r.key] = all[r.key] || []).push(V.sim(i));'],
-    [H, 'a defect only the votes name shows 0%', "pct: typeof p === 'number' ? p : null };", "pct: typeof p === 'number' ? p : 0 };"],
-    [H, 'a voted row does not say by whom', '            byKey[k].votes = { n: v.by.length, by: v.by.slice() };\n', ''],
+    [H, 'a voted row does not say by whom', '            if (v && v.by && v.by.length) { r.votes = { n: v.by.length, by: v.by.slice() }; }\n', ''],
+    [H, 'a defect no report is attached to is marked', 'if (v && v.by && v.by.length) { r.votes = {', 'if (v && v.by) { r.votes = {'],
+    [H, 'Attached to lists a defect no report is attached to', "var keys = Object.keys(votes || {}).filter(function (k) { return votes[k] && votes[k].by && votes[k].by.length; });", 'var keys = Object.keys(votes || {});'],
+    [H, 'Attached to ordered by key alone', 'keys.sort(function (a, b) { return (sum[b] - sum[a]) || (votes[b].by.length - votes[a].by.length) || ', 'keys.sort(function (a, b) { return '],
+    [H, 'Attached to the smallest sum first', 'keys.sort(function (a, b) { return (sum[b] - sum[a]) || ', 'keys.sort(function (a, b) { return (sum[a] - sum[b]) || '],
+    [H, 'a tie in Attached to goes by key alone', '(sum[b] - sum[a]) || (votes[b].by.length - votes[a].by.length) || ', '(sum[b] - sum[a]) || '],
+    [H, 'an Attached to row has a % before one is found', 'created: rec.created, description: rec.description, pct: null, votes:', 'created: rec.created, description: rec.description, pct: 0, votes:'],
+    [H, 'an Attached to row is not read from its record', 'return { key: k, project: rec.project, summary: rec.summary, status: rec.status, resolution: rec.resolution,', 'return { key: k, project: rec.project, summary: k, status: rec.status, resolution: rec.resolution,'],
     // ---- in the defect list ----
-    [H, 'Keyword leaves the votes out', '                list = (JiTA.votes.rerank(list, got[1]) || list).slice(0, JiTA.TOP_N);', '                list = list.slice(0, JiTA.TOP_N);'],
+    [H, 'Keyword does not mark the rows', '                list = JiTA.votes.mark(list.slice(0, JiTA.TOP_N), got[1]);', '                list = list.slice(0, JiTA.TOP_N);'],
+    [H, 'Keyword does not hand the votes on', "return { mode: 'Keyword', results: list, votes: got[1] || null };", "return { mode: 'Keyword', results: list };"],
     [H, 'Hybrid is not handed the votes', "JiTA.rank.suggest, keywordOnly, demote, boost, voted);", 'JiTA.rank.suggest, keywordOnly, demote, boost);'],
-    [H, 'the fusion leaves the votes out', '    if (byVotes) { return byVotes.slice(0, JiTA.TOP_N); }\n', ''],
-    [H, 'a defect only the votes name never takes its cosine', 'var byVotes = votes ? JiTA.votes.rerank(out, votes, function (k) {', 'var byVotes = votes ? JiTA.votes.rerank(out, votes, function () { return null; }, function (k) {'],
+    [H, 'Hybrid does not mark the rows', '                if (got[1]) { JiTA.votes.mark(results, got[1]); }\n', ''],
+    [H, 'Hybrid does not hand the votes on', "return { mode: 'Hybrid', results: results, votes: got[1] || null };", "return { mode: 'Hybrid', results: results };"],
     [H, 'the votes asked with the plain text and no filter', 'return votes || (votes = JiTA.votes.forReport(text, key, brCreated, filterTerms));', 'return votes || (votes = JiTA.votes.forReport(text, key, brCreated));'],
+    [H, 'a keyword-only row never asks its cosine', 'JiTA.rank._cosines(text, scope, kwOnly)]).then(function (got) {', 'null]).then(function (got) {'],
+    [H, 'every row asks its cosine', 'var kwOnly = bm.filter(function (b) { return !seen[b.key]; }).map(', 'var kwOnly = bm.filter(function () { return true; }).map('],
+    [H, 'the cosine asked with the report key, not its text', 'JiTA.rank._cosines(text, scope, kwOnly)]', 'JiTA.rank._cosines(key, scope, kwOnly)]'],
+    [H, 'the fusion takes no cosine handed in', '    Object.keys(more || {}).forEach(function (k) { if (cosByKey[k] === undefined) { cosByKey[k] = more[k]; } });\n', ''],
+    [H, 'a cosine handed in wins over the semantic one', 'if (cosByKey[k] === undefined) { cosByKey[k] = more[k]; }', 'cosByKey[k] = more[k];'],
+    [H, 'a row with no cosine reads 0%', 'rrf: rrf[k], pct: hasCos ? Math.round(Math.max(0, Math.min(1, cosByKey[k])) * 100) : null', 'rrf: rrf[k], pct: hasCos ? Math.round(Math.max(0, Math.min(1, cosByKey[k])) * 100) : 0'],
+    [H, 'the list not sorted by %', '    topN.sort(function (a, c2) { return (c2.pct === null ? -1 : c2.pct) - (a.pct === null ? -1 : a.pct); });\n', ''],
+    [H, 'a row with no % goes first', '(c2.pct === null ? -1 : c2.pct) - (a.pct === null ? -1 : a.pct)', '(c2.pct === null ? 101 : c2.pct) - (a.pct === null ? 101 : a.pct)'],
+    [H, 'an older worker fails the list', ".then(function (r) { return (r && r.results) || {}; }, function () { return {}; });", '.then(function (r) { return (r && r.results) || {}; });'],
+    [H, 'a call that throws fails the list', "return Promise.resolve().then(function () { return JiTA.worker.call('cosines', { text: text, scope: scope, keys: keys }); })", "return Promise.resolve(JiTA.worker.call('cosines', { text: text, scope: scope, keys: keys }))"],
+    [H, 'a cosine asked of a worker that cannot run', 'if (!keys || !keys.length || !JiTA.worker || !JiTA.worker.usable()) { return Promise.resolve({}); }', 'if (!keys || !keys.length || !JiTA.worker) { return Promise.resolve({}); }'],
+    [H, 'a cosine asked for no rows', 'if (!keys || !keys.length || !JiTA.worker', 'if (!keys || !JiTA.worker'],
     // ---- the card, the switch, when it runs ----
     [H, 'a card with votes has no ⊞', "        if (r.votes && r.votes.n) { U._mark('vote', S.vote, JiTA.votes.tip(r.votes), r.votes.n).appendTo($f); }   // attached reports like this one\n", ''],
-    [H, 'a defect only the votes brought in reads 0%', "        else if (r.pct === null) { /* a defect only attached reports' votes brought in (JiTA.votes): no % of its own; ⊞ says why */ }\n", ''],
+    [H, 'a row found by its keywords alone reads null%', "        else if (r.pct === null) {\n            $('<span class=\"jita-sd-score\"></span>').text('kw')", "        else if (false) {\n            $('<span class=\"jita-sd-score\"></span>').text('kw')"],
+    [H, 'an Attached to row with no % reads kw', "{ noScore: typeof r.pct !== 'number' });", '{});'],
     [H, 'the switch does not redraw', '                if (JiTA.votes.on()) { JiTA.votes.prepare(); }\n                JiTA.ui._rerenderCurrent();\n', '                if (JiTA.votes.on()) { JiTA.votes.prepare(); }\n'],
     [H, 'no fetch after a page load', "    setTimeout(function () { try { JiTA.votes.prepare(); } catch (e) { JiTA.caught('votes.prepare', e); } }, JiTA.votes.START_MS);   // the attached reports that vote on Similar defects\n", ''],
     [T, 'no fetch after a bug report sync', '        if (ebr) { JiTA.votes.prepare(); }                  // the reports attached since, which vote on Similar defects\n', ''],

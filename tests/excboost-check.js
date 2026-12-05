@@ -49,7 +49,7 @@ let renders = 0;
 global.JiTA = {
     TOP_N: 3, HOST: 'https://jira', EBR_SCOPE: 'project = EBR AND statusCategory != Done', PAGE_SIZE: 100, LEFT_OUT: { labels: ['Vanguard', 'Launcher'], components: ['Launcher'] },
     worker: { _started: true, usable: () => true }, sched: { tabId: 'tabA' },
-    votes: { forReport: () => Promise.resolve({}), rerank: () => null },   // votes-check.js covers the attached reports' votes
+    votes: { forReport: () => Promise.resolve({}), mark: (rows) => rows },   // votes-check.js covers the attached reports' votes
     embed: { WARM_WAIT_MS: 5000 },
     rank: { CAND: 50, RRF_K: 60 },
     util: {}, logsig: {}, db: {}, sync: {}, profile: { CACHE_PREFIX: 'rp:', V: 3 },
@@ -76,7 +76,7 @@ Object.assign(JiTA.logsig, require('./source').logsigShared(src));   // jitaShar
 Object.assign(JiTA.logsig, eval('({' + line('    _msgKey: function (sig) {') + '})'));
 Object.assign(JiTA.util, eval('({' + member('    hash: function (str) {') + '})'));
 (0, eval)(cut('JiTA.excnoise = {', '\n};\n'));
-['_boostMap', '_boostRow', '_withBoost', '_fuse', '_hybridResults', '_pickMode', 'suggestBest', 'suggestEbrBest'].forEach((n) => {
+['_boostMap', '_boostRow', '_withBoost', '_fuse', '_cosines', '_hybridResults', '_pickMode', 'suggestBest', 'suggestEbrBest'].forEach((n) => {
     (0, eval)(cut('JiTA.rank.' + n + ' = function (', '\n};\n'));
 });
 (0, eval)(cut('JiTA.repexc = {', '\n    _noop: null\n};\n'));

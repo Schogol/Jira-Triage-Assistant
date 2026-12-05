@@ -19,7 +19,7 @@ const muts = [
     [X, 'an empty map still wraps the demotion', '    if (!map || !Object.keys(map).length) { return demote; }', '    if (!map) { return demote; }'],
     [X, 'a failing boost fails the ranking', '.then(function (m) { return m || {}; }, function () { return {}; });\n};', '.then(function (m) { return m || {}; });\n};'],
     [X, 'a candidate asked about twice', "    (rows || []).forEach(function (r) { if (r && r.key && !seen[r.key]) {", "    (rows || []).forEach(function (r) { if (r && r.key) {"],
-    [X, 'Hybrid fuses without the boost', 'JiTA.rank._fuse(sem, bm, JiTA.rank._withBoost(demote, got[0]), got[1])', 'JiTA.rank._fuse(sem, bm, demote, got[1])'],
+    [X, 'Hybrid fuses without the boost', 'JiTA.rank._fuse(sem, bm, JiTA.rank._withBoost(demote, got[0]), got[2])', 'JiTA.rank._fuse(sem, bm, demote, got[2])'],
     [X, 'Hybrid asks only about the semantic candidates', 'JiTA.rank._boostMap(boost, sem.slice(0, JiTA.rank.CAND).concat(bm))', 'JiTA.rank._boostMap(boost, sem.slice(0, JiTA.rank.CAND))'],
     [X, 'Similar defects in Keyword ignore the boost', '                var adj = JiTA.rank._withBoost(demote, got[0]);', '                var adj = demote;'],
     [X, 'Similar defects in Hybrid get no boost', "'defects', JiTA.rank.suggest, keywordOnly, demote, boost, voted);", "'defects', JiTA.rank.suggest, keywordOnly, demote, undefined, voted);"],

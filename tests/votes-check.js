@@ -4,11 +4,13 @@
 //    with its link type's weight
 //  - the votes for a report: the most similar attached reports, each counting more for a closer match and a nearer
 //    date, only for defects the list's filters let through and the local copy has
-//  - one sum per defect, the list's own first rows voting by rank: the order it gives, a defect only the votes name
-//    added, each row's % kept, and a list no vote touches left as it was, in both Keyword and Hybrid
+//  - Similar defects keeps its order by % (v3.61.0: votes must not change it), in both Keyword and Hybrid: the votes only
+//    mark the rows they are for, add no defect, and come back for the Attached to tab, which lists them by their sum
+//  - a row only the keyword list found gets its cosine from the worker, so it reads and sorts by a real %; one with none
+//    reads "kw" and goes last
 //  - the fetch: every attached report the first time, then what was updated since, a report that no longer votes
 //    deleted, the old ones swept, the mark moved only by a fetch that went through, every tab told when it changed
-//  - the card: ⊞ with the count and its hover, no % for a defect only the votes brought in; the Settings switch
+//  - the card: ⊞ with the count and its hover; the Settings switch
 'use strict';
 const S = require('./source');
 const src = S.load();
@@ -236,65 +238,98 @@ const iss = (key, o) => ({ key: key, fields: Object.assign({ summary: 'Ship expl
     ok('one that fails votes nothing, says so in the log, and builds again next time', J(v) === '{}' && logs.some((l) => /could not vote/.test(l)) && V._dirty === true && b0 === null && V._building === null, logs.join(' | '));
     JiTA.db.metaPrefix = db0;
 
-    // ================= one sum: the order the votes give =================
+    // ================= the votes mark Similar defects, and make the Attached to tab =================
     const L = (keys) => keys.map((k, i) => ({ key: k, summary: k, status: 'Open', pct: 90 - i }));
-    ok('a list no vote touches stays as it was', V.rerank(L(['EDR-1', 'EDR-2']), {}) === null && V.rerank(L(['EDR-1']), null) === null);
-    let out = V.rerank(L(['EDR-1', 'EDR-2', 'EDR-3']), { 'EDR-3': { cs: [15], by: ['EBR-1'], rec: {} } });
-    ok('a vote lifts the defect it is for above the ones the list has before it', J(out.map((r) => r.key)) === J(['EDR-3', 'EDR-1', 'EDR-2']) && out[0].pct === 88, J(out.map((r) => r.key + ':' + r.pct)));
-    ok('...each row keeps its own %, and the one voted for says by whom', out[0].votes && out[0].votes.n === 1 && J(out[0].votes.by) === '["EBR-1"]' && out[1].votes === undefined && out[1].pct === 90);
-    out = V.rerank(L(['EDR-1', 'EDR-2']), { 'EDR-9': { cs: [30, 30], by: ['EBR-1', 'EBR-2'], rec: { key: 'EDR-9', project: 'EDR', summary: 'Nine', status: 'Closed', resolution: 'Fixed', resolutiondate: 'r', created: 'c' } } });
-    ok('a defect only the votes name is added from its record, with no % of its own', out[0].key === 'EDR-9' && out[0].summary === 'Nine' && out[0].project === 'EDR' && out[0].resolution === 'Fixed' &&
-        out[0].created === 'c' && out[0].pct === null && out[0].votes.n === 2, J(out[0]));
-    out = V.rerank(L(['EDR-1']), { 'EDR-9': { cs: [30], by: ['EBR-1'], rec: {} } }, (k) => (k === 'EDR-9' ? 77 : null));
-    ok('...or the % the embedding gave it', out[0].pct === 77);
-    out = V.rerank(L(['EDR-1', 'EDR-2', 'EDR-3']), { 'EDR-2': { cs: [V.sim(0) - V.sim(1)], by: ['EBR-1'], rec: {} } });
-    ok('a tie keeps the order the list had', J(out.map((r) => r.key)) === J(['EDR-1', 'EDR-2', 'EDR-3']), J(out.map((r) => r.key)));
-    const long = L(Array.from({ length: 40 }, (_, i) => 'EDR-' + (i + 1)));
-    out = V.rerank(long, { 'EDR-40': { cs: [0.01], by: ['EBR-1'], rec: {} } });
-    ok('only the list\'s first VOTERS rows vote by rank: the rest keep their order behind them, a voted one ahead', out[30].key === 'EDR-40' && out[31].key === 'EDR-31' && out.length === 40,
-        out.slice(29, 33).map((r) => r.key).join());
-    ok('the hover names the reports, the first five', V.tip({ n: 1, by: ['EBR-1'] }) === '1 bug report like this one is attached to it: EBR-1. It ranks higher for them.' &&
-        V.tip({ n: 7, by: ['A', 'B', 'C', 'D', 'E', 'F', 'G'] }) === '7 bug reports like this one are attached to it: A, B, C, D, E and 2 more. It ranks higher for them.', V.tip({ n: 7, by: ['A', 'B', 'C', 'D', 'E', 'F', 'G'] }));
+    const rows2 = L(['EDR-1', 'EDR-2', 'EDR-3']);
+    const back = V.mark(rows2, { 'EDR-3': { cs: [15], by: ['EBR-1'], rec: {} }, 'EDR-9': { cs: [30], by: ['EBR-2'], rec: {} } });
+    ok('the votes mark the rows they are for, saying by whom, and leave the order and every % as they were', back === rows2 &&
+        J(rows2.map((r) => r.key + ':' + r.pct)) === J(['EDR-1:90', 'EDR-2:89', 'EDR-3:88']) && rows2[2].votes && rows2[2].votes.n === 1 &&
+        J(rows2[2].votes.by) === '["EBR-1"]' && rows2[0].votes === undefined && rows2[1].votes === undefined, J(rows2));
+    ok('...add no defect the list does not have', rows2.length === 3 && !rows2.some((r) => r.key === 'EDR-9'));
+    ok('...and leave a list with no votes as it was', J(V.mark(L(['EDR-1']), {})) === J(L(['EDR-1'])) && J(V.mark(L(['EDR-1']), null)) === J(L(['EDR-1'])) &&
+        J(V.mark([], { 'EDR-1': { cs: [1], by: ['A'] } })) === '[]');
+    const VS = {
+        'EDR-1': { cs: [10], by: ['EBR-1'], rec: { key: 'EDR-1', project: 'EDR', summary: 'One', status: 'Open', created: 'c1', description: 'd1' } },
+        'EDR-2': { cs: [30, 30], by: ['EBR-2', 'EBR-3'], rec: { key: 'EDR-2', project: 'EDR', summary: 'Two', status: 'Closed', resolution: 'Fixed', resolutiondate: 'r2', created: 'c2' } },
+        'EO-3': { cs: [10], by: ['EBR-4'], rec: { key: 'EO-3', project: 'EO', summary: 'Three', status: 'Open' } },
+        'EDR-4': { cs: [10], by: ['EBR-5', 'EBR-6'], rec: { key: 'EDR-4', summary: 'Four' } }
+    };
+    const lst = V.list(VS);
+    ok('Attached to lists every defect voted for, the largest sum first', lst.length === 4 && lst[0].key === 'EDR-2', J(lst.map((r) => r.key)));
+    ok('...a tie going to the one more reports are attached to, then by key', J(lst.map((r) => r.key)) === J(['EDR-2', 'EDR-4', 'EDR-1', 'EO-3']), J(lst.map((r) => r.key)));
+    ok('...each from its stored record, saying by whom, with no % until one is found', lst[0].summary === 'Two' && lst[0].resolution === 'Fixed' && lst[0].resolutiondate === 'r2' &&
+        lst[0].created === 'c2' && lst[2].description === 'd1' && lst[0].pct === null && lst[0].votes.n === 2 && J(lst[0].votes.by) === '["EBR-2","EBR-3"]', J(lst[0]));
+    ok('...and nothing for no votes', J(V.list({})) === '[]' && J(V.list(null)) === '[]' && J(V.list({ 'EDR-1': { cs: [], by: [], rec: {} } })) === '[]');
+    const rows3 = L(['EDR-1']);
+    V.mark(rows3, { 'EDR-1': { cs: [], by: [], rec: {} } });
+    ok('...nor a mark for a defect no report is attached to', rows3[0].votes === undefined, J(rows3));
+    ok('the hover names the reports, the first five', V.tip({ n: 1, by: ['EBR-1'] }) === '1 bug report like this one is attached to it: EBR-1.' &&
+        V.tip({ n: 7, by: ['A', 'B', 'C', 'D', 'E', 'F', 'G'] }) === '7 bug reports like this one are attached to it: A, B, C, D, E and 2 more.', V.tip({ n: 7, by: ['A', 'B', 'C', 'D', 'E', 'F', 'G'] }));
 
     // ================= in the defect list =================
     JiTA.ui = Object.assign(JiTA.ui, { _statusCat: () => 'todo', _gateSpec: () => null });
     JiTA.util.staleFactor = () => ({ factor: 1 });
-    JiTA.worker = { usable: () => true };
+    let cosAsked = [], COS = {};
+    JiTA.worker = { usable: () => true, call: (type, p) => {
+        cosAsked.push(type + ':' + p.scope + ':' + p.keys.join() + ':' + p.text);
+        return COS === 'old' ? Promise.reject(new Error('unknown worker request: cosines')) : Promise.resolve({ results: COS });
+    } };
     JiTA.embed = { WARM_WAIT_MS: 1000 };
     JiTA.repexc = { FACTOR: {}, PCT_MAX: 99 };
-    ['_boostMap', '_withBoost', '_fuse', '_hybridResults', '_pickMode', 'suggestBest'].forEach((name) => { (0, eval)(cut('JiTA.rank.' + name + ' = function (')); });
+    ['_boostMap', '_withBoost', '_fuse', '_cosines', '_hybridResults', '_pickMode', 'suggestBest'].forEach((name) => { (0, eval)(cut('JiTA.rank.' + name + ' = function (')); });
     const R = JiTA.rank;
     let votesFor = null, nAsked = 0;
     V.forReport = (text, key, created, terms) => { nAsked++; votesFor = [text, key, created, J(terms)].join('|'); return Promise.resolve(VOTES); };
     let VOTES = {};
     const bmRows = [{ key: 'EDR-1', project: 'EDR', summary: 'One', status: 'Open', score: 10 }, { key: 'EDR-2', project: 'EDR', summary: 'Two', status: 'Open', score: 5 }];
     R.suggest = () => Promise.resolve(bmRows.map((r) => Object.assign({}, r)));
+    const kp = (res) => J(res.results.map((r) => r.key + ':' + r.pct));
     let res = await R.suggestBest('docking', 'EBR-100', 'created', 'Keyword', ['f']);
-    ok('Keyword: with no votes the list is as before', J(res.results.map((r) => r.key + ':' + r.pct)) === J(['EDR-1:100', 'EDR-2:50']) && votesFor === 'docking|EBR-100|created|["f"]', J(res.results) + ' ' + votesFor);
+    ok('Keyword: the list by its keyword %, the votes asked with its text, key, date and filter box', kp(res) === J(['EDR-1:100', 'EDR-2:50']) &&
+        votesFor === 'docking|EBR-100|created|["f"]' && J(res.votes) === '{}', kp(res) + ' ' + votesFor);
     VOTES = { 'EDR-2': { cs: [40], by: ['EBR-5'], rec: {} }, 'EDR-7': { cs: [10], by: ['EBR-6'], rec: { key: 'EDR-7', project: 'EDR', summary: 'Seven', status: 'Open' } } };
     res = await R.suggestBest('docking', 'EBR-100', 'created', 'Keyword', []);
-    ok('Keyword: the votes order the list, each row\'s % its keyword score against the best', J(res.results.map((r) => r.key + ':' + r.pct)) === J(['EDR-2:50', 'EDR-1:100', 'EDR-7:null']) &&
-        res.results[0].votes.n === 1 && res.mode === 'Keyword', J(res.results.map((r) => r.key + ':' + r.pct)));
-    JiTA.TOP_N = 2;
+    ok('Keyword: the votes change no order, the list still reads by its %', kp(res) === J(['EDR-1:100', 'EDR-2:50']) && res.results[1].votes.n === 1 && !res.results[0].votes, kp(res));
+    ok('...a defect only the votes name is not added, and the votes come back for the Attached to tab', !res.results.some((r) => r.key === 'EDR-7') && res.votes === VOTES && res.mode === 'Keyword');
+    JiTA.TOP_N = 1;
     res = await R.suggestBest('docking', 'EBR-100', 'created', 'Keyword', []);
-    ok('...cut to the list\'s length after the votes', J(res.results.map((r) => r.key)) === J(['EDR-2', 'EDR-1']));
+    ok('...cut to the list\'s length', J(res.results.map((r) => r.key)) === J(['EDR-1']));
     JiTA.TOP_N = 5;
-    R._workerSemantic = () => Promise.resolve([{ key: 'EDR-1', project: 'EDR', summary: 'One', status: 'Open', score: 0.8 }, { key: 'EDR-2', project: 'EDR', summary: 'Two', status: 'Open', score: 0.9 },
-        { key: 'EDR-7', project: 'EDR', summary: 'Seven', status: 'Open', score: 0.7 }].slice(0, 2).concat([]));
+    R._workerSemantic = () => Promise.resolve([{ key: 'EDR-1', project: 'EDR', summary: 'One', status: 'Open', score: 0.8 }, { key: 'EDR-2', project: 'EDR', summary: 'Two', status: 'Open', score: 0.9 }]);
     R._gateScored = (c) => c;
     VOTES = {};
-    nAsked = 0;
+    nAsked = 0; cosAsked = [];
     res = await R.suggestBest('docking', 'EBR-100', 'created', null, []);
-    ok('Hybrid: with no votes the list is as before, drawn by its cosine %', res.mode === 'Hybrid' && J(res.results.map((r) => r.key + ':' + r.pct)) === J(['EDR-2:90', 'EDR-1:80']) && nAsked === 1,
-        res.mode + ' ' + J(res.results.map((r) => r.key + ':' + r.pct)) + ' ' + nAsked);
+    ok('Hybrid: with no votes the list is drawn by its cosine %, no cosine asked when the semantic list has every row', res.mode === 'Hybrid' &&
+        kp(res) === J(['EDR-2:90', 'EDR-1:80']) && nAsked === 1 && cosAsked.length === 0, res.mode + ' ' + kp(res) + ' ' + nAsked + ' ' + J(cosAsked));
     VOTES = { 'EDR-1': { cs: [60], by: ['EBR-5', 'EBR-6'], rec: {} }, 'EDR-7': { cs: [5], by: ['EBR-8'], rec: { key: 'EDR-7', project: 'EDR', summary: 'Seven', status: 'Open' } } };
     res = await R.suggestBest('docking', 'EBR-100', 'created', null, []);
-    ok('Hybrid: the votes order it, each row keeping its cosine %, a defect only they name with none', J(res.results.map((r) => r.key + ':' + r.pct)) === J(['EDR-1:80', 'EDR-2:90', 'EDR-7:null']) &&
-        res.results[0].votes.n === 2, J(res.results.map((r) => r.key + ':' + r.pct)));
-    // EDR-7 the embedding found 51st: past the CAND the fusion takes, so only the votes bring it in.
+    ok('Hybrid: the votes change no order either, marking only the rows they are for', kp(res) === J(['EDR-2:90', 'EDR-1:80']) && res.results[1].votes.n === 2 &&
+        !res.results[0].votes && !res.results.some((r) => r.key === 'EDR-7') && res.votes === VOTES, kp(res));
+    R.suggest = () => Promise.resolve(bmRows.concat([{ key: 'EDR-8', project: 'EDR', summary: 'Eight', status: 'Open', score: 4 },
+        { key: 'EDR-9', project: 'EDR', summary: 'Nine', status: 'Open', score: 3 }]).map((r) => Object.assign({}, r)));
+    VOTES = {}; COS = { 'EDR-8': 0.85 }; cosAsked = [];
+    res = await R.suggestBest('docking', 'EBR-100', 'created', null, []);
+    ok('a row only the keyword list found has its cosine asked of the worker, for those rows alone, with the text the list ranks by',
+        J(cosAsked) === J(['cosines:defects:EDR-8,EDR-9:docking']), J(cosAsked));
+    ok('...reads and sorts by it, and one with none reads no % and goes last', kp(res) === J(['EDR-2:90', 'EDR-8:85', 'EDR-1:80', 'EDR-9:null']), kp(res));
+    COS = 'old';
+    res = await R.suggestBest('docking', 'EBR-100', 'created', null, []);
+    ok('a worker that cannot say (an older one) leaves them with no %, last, and the list Hybrid', res.mode === 'Hybrid' &&
+        kp(res) === J(['EDR-2:90', 'EDR-1:80', 'EDR-8:null', 'EDR-9:null']), res.mode + ' ' + kp(res));
+    COS = {};
+    cosAsked = [];
+    ok('no keys, or no usable worker: nothing is asked', J(await R._cosines('t', 'defects', [])) === '{}' && J(await R._cosines('t', 'defects', null)) === '{}' && cosAsked.length === 0);
+    JiTA.worker.usable = () => false;
+    ok('...no usable worker', J(await R._cosines('t', 'defects', ['EDR-1'])) === '{}' && cosAsked.length === 0);
+    JiTA.worker.usable = () => true;
+    JiTA.worker.call = () => { throw new Error('bug'); };
+    ok('...and a call that throws answers {}', J(await R._cosines('t', 'defects', ['EDR-1'])) === '{}');
+    // EDR-7 the embedding found 51st, past the CAND the fusion takes; EDR-6 only the keywords found.
     const sem51 = Array.from({ length: 50 }, (_, i) => ({ key: 'EO-' + (i + 1), score: 0.9 })).concat([{ key: 'EDR-7', score: 0.7 }]);
-    const fused = R._fuse(sem51, [{ key: 'EDR-1' }], null, { 'EDR-7': { cs: [60], by: ['EBR-8'], rec: { key: 'EDR-7', summary: 'Seven' } } });
-    ok('...a voted defect the embedding found but the fusion did not take keeps the cosine it found', fused[0].key === 'EDR-7' && fused[0].pct === 70 && fused[0].summary === 'Seven', J(fused[0]));
+    const fused = R._fuse(sem51, [{ key: 'EDR-7' }, { key: 'EDR-6' }], null, { 'EDR-6': 0.42, 'EDR-7': 0.1 });
+    const pf = (k) => (fused.filter((r) => r.key === k)[0] || {}).pct;
+    ok('the fusion takes a cosine handed in for a row the semantic list lacks, never over one it gave', pf('EDR-6') === 42 && pf('EDR-7') === 70, J(fused.map((r) => r.key + ':' + r.pct)));
     ok('the open reports a defect lists are not voted on', /JiTA\.rank\._hybridResults\(text, key, filterTerms, 'ebr', JiTA\.rank\.suggestEbr, keywordOnly, null, boost\);/.test(src) &&
         !/votes/i.test(cut('JiTA.rank.suggestEbrBest = function (')));
 
@@ -302,7 +337,10 @@ const iss = (key, o) => ({ key: key, fields: Object.assign({ summary: 'Ship expl
     const foot = S.member(src, 'JiTA.ui', '_foot'), rowSrc = S.member(src, 'JiTA.ui', '_row');
     ok('a card with votes ends in ⊞ and their count, its hover naming the reports', /SYM: \{[^\n]*vote: '⊞' \}/.test(src) &&
         /if \(r\.votes && r\.votes\.n\) \{ U\._mark\('vote', S\.vote, JiTA\.votes\.tip\(r\.votes\), r\.votes\.n\)\.appendTo\(\$f\); \}/.test(foot));
-    ok('...a defect only the votes brought in shows no %', /else if \(r\.pct === null\) \{/.test(rowSrc) && rowSrc.indexOf('r.pct === null') < rowSrc.indexOf("text(pct + '%')"));
+    ok('...a row found by its keywords alone reads "kw", saying why in its hover, and one in Attached to with no % reads nothing',
+        /else if \(opts && opts\.noScore\)/.test(rowSrc) && /else if \(r\.pct === null\) \{\s*\$\('<span class="jita-sd-score"><\/span>'\)\.text\('kw'\)\.attr\('title', 'Found by its keywords alone/.test(rowSrc) &&
+        rowSrc.indexOf('opts.noScore') < rowSrc.indexOf('r.pct === null') && rowSrc.indexOf('r.pct === null') < rowSrc.indexOf("text(pct + '%')") &&
+        /_voteItem: function \(r\) \{\s*return JiTA\.ui\._row\(r, '_self', [^\n]*\{ noScore: typeof r\.pct !== 'number' \}\);\s*\}/.test(src));
     ok('...and ⊞ is blue in both themes', /\.jita-mark-vote \{ color: #8fd3e8; \}/.test(src) && /#jita-side-group \.jita-mark-vote \{ color: var\(--ds-icon-information, #1d7afc\); \}/.test(src));
     ok('Settings > Triage Assistant has the switch, on by default, starting a fetch and redrawing', /<span class="lbl">Attached reports vote<\/span>/.test(src) &&
         /gmSet\(JiTA\.votes\.KEY, !JiTA\.votes\.on\(\)\);\n\s+if \(JiTA\.votes\.on\(\)\) \{ JiTA\.votes\.prepare\(\); \}\n\s+JiTA\.ui\._rerenderCurrent\(\);/.test(src) && V.on() === true);
