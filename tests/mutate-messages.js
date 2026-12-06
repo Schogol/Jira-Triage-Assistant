@@ -32,7 +32,7 @@ const muts = [
     [H, 'None, True and False are not read', "            if ((m = /^(None|True|False)\\b/.exec(s.slice(i)))) { i += m[0].length; return m[1] === 'None' ? null : m[1] === 'True'; }\n", ''],
     [H, 'a set is not read', '            if ((m = /^(?:frozen)?set\\(/.exec(s.slice(i)))) {   // set([1, 2]): a list of item types (format code 29)', '            if (false) {'],
     [H, 'a dict that does not parse breaks the list', '        try { return val(); } catch (e) { return null; }', '        return val();'],
-    [H, 'the kind\'s button keeps the old name', "['no', 'Game messages']],", "['no', 'Refused']],"]
+    [H, 'the kind\'s button keeps the old name', "['no', 'Game messages'],", "['no', 'Refused'],"]
 ];
 let allRed = true;
 try {

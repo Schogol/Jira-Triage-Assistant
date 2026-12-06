@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name        Jira Triage Assistant
-// @version     3.65.0
+// @version     3.66.0
 // @author      ISD BH Schogol, ISD Tulwar
 // @description Adds a Translate, Assign to GM, Convert to Defect and Close button to Jira, parses Log Files submitted from the EVE client, suggests similar existing defects on bug reports, and (on a defect) lists the open bug reports that best match it, brings back Jira's detail view (the issue list beside the open issue), and reads + translates text you select in screenshot attachments (in-browser OCR)
 // @updateURL   https://github.com/Schogol/Jira-Triage-Assistant/raw/main/JiTA.user.js
@@ -11,8 +11,8 @@
 // @match       https://fenriscreations.atlassian.net/wiki*
 // @match       https://*.cdn.prod.atlassian-dev.net/*
 // @require     https://ajax.googleapis.com/ajax/libs/jquery/3.7.1/jquery.min.js#sha256=/JqT3SQfawRcv/BIHPThkBvs0OEvtFFmqPF/lYI/Cxo=
-// @resource    changelog https://raw.githubusercontent.com/Schogol/Jira-Triage-Assistant/main/CHANGELOG.md?v=3.65.0
-// @resource    settingswindow https://raw.githubusercontent.com/Schogol/Jira-Triage-Assistant/main/settings-window.json?v=3.65.0
+// @resource    changelog https://raw.githubusercontent.com/Schogol/Jira-Triage-Assistant/main/CHANGELOG.md?v=3.66.0
+// @resource    settingswindow https://raw.githubusercontent.com/Schogol/Jira-Triage-Assistant/main/settings-window.json?v=3.66.0
 // @resource    eveplaces https://raw.githubusercontent.com/Schogol/Jira-Triage-Assistant/main/eve-places.json?v=2026-12-06
 // @resource    evetypes https://raw.githubusercontent.com/Schogol/Jira-Triage-Assistant/main/eve-types.json?v=2026-12-06
 // @resource    evemessages https://raw.githubusercontent.com/Schogol/Jira-Triage-Assistant/main/eve-messages.json?v=2026-12-06
@@ -4062,6 +4062,7 @@ JiTA.acts = {
     SELF_DESTRUCT: 180000,   // a ship change this long after a self-destruct started is that self-destruct (it counts down 2 min)
     DEATH_NEAR: 5000,        // the clone's system and station this close to the capsule's death scene are where the player woke up
     ZIP: /^igbr.*\.zip$/i,   // the client names its archive igbr.zip
+    FILES: ['logs.txt', 'methodcalls.txt', 'processHealth.txt', 'outstandingcalls.txt', 'lastcrashes.txt'],   // what the list reads out of it
     TIP_MS: 250,             // the hover card shows once the mouse has rested on a row this long
     TIP_LINES: 6,            // lines a hover card shows; more are counted
     TIP_CHARS: 1200,         // a line's message is cut here in a hover card
@@ -4281,12 +4282,22 @@ JiTA.acts = {
         'notificationMgr::DeleteAllNotifications': ['social', 'Deleted all notifications'],
         'DoAction': ['mission', 'Chose an option in an agent conversation'],
         'search::Query': ['ui', 'Searched'],
-        'search::QuickQuery': ['ui', 'Searched']
+        'search::QuickQuery': ['ui', 'Searched'],
+        // calls the server makes to the client ((ServiceCall\Server) rows): the agent service putting a box in front of the
+        // player, a scripted sequence (tutorials, events) started
+        'agents::MessageBox': ['mission', 'An agent showed a message'],
+        'agents::YesNo': ['mission', 'An agent asked yes or no'],   // its duration is the time the player took to answer (_fromCall)
+        'agents::SingleChoiceBox': ['mission', 'An agent offered a choice'],
+        'node_graph::StartClientNodeGraph': ['ctx', 'The game started a scripted sequence']
     },
+    SLOW: 5000,              // ms: a call that took this long or longer says how long the server took
+    // ...but not these: a target lock's call lasts as long as the lock takes, an agent conversation's runs the mission step,
+    // selecting a character loads the character
+    SLOW_SKIP: ['AddTarget', 'DoAction', 'charUnboundMgr::SelectCharacterID'],
     // The kinds of row, in the order of the buttons that show or hide them: [category, the button's text]. Errors have Hide
     // errors; the marks where a file starts always show.
     CATS: [['move', 'Moves'], ['session', 'Session'], ['act', 'Actions'], ['fit', 'Fitting'], ['inv', 'Items'], ['skill', 'Skills'], ['market', 'Market'],
-        ['industry', 'Industry'], ['fleet', 'Fleet'], ['social', 'Social'], ['mission', 'Missions'], ['ui', 'Windows'], ['no', 'Game messages']],
+        ['industry', 'Industry'], ['fleet', 'Fleet'], ['social', 'Social'], ['mission', 'Missions'], ['ui', 'Windows'], ['no', 'Game messages'], ['ctx', 'Client']],
     // Rows of one action read from both files: the log's row keeps what it says, the call's line goes into its hover (_same).
     SAME: ['Created a contract', 'Bought items with Multibuy'],
     // The client's log line of a jump to a cyno or through a fleet member's bridge, written as it asks for the jump: [the
@@ -4339,9 +4350,10 @@ JiTA.acts = {
     // line }. The client lists a service call as "(ServiceCall\Client)", sometimes twice, and again as "(RemoteServiceCall)",
     // and an object call once, as "Remote Object Call::Method (ObjectCall\Client)": the RemoteServiceCall row and the object
     // call row are kept, one a call. A row is written when its call ends, under the time it started. k counts the rows before
-    // it that read the same, every row of the file, as _logLines does.
+    // it that read the same, every row of the file, as _logLines does. A call the server made to the client is listed as
+    // "(ServiceCall\Server)", and once more with no kind: the first is kept (server).
     _calls: function (text) {
-        var out = [], OBJ = 'Remote Object Call::', same = Object.create(null);
+        var out = [], OBJ = 'Remote Object Call::', SERVER = 'ServiceCall' + String.fromCharCode(92) + 'Server', same = Object.create(null);
         String(text || '').split(/\r?\n/).forEach(function (line, i) {
             var c = line.split('\t'), m = c.length >= 3 && /^(\d{4})\.(\d\d)\.(\d\d) (\d\d):(\d\d):(\d\d)$/.exec(c[0]);
             if (!m) { return; }
@@ -4349,9 +4361,11 @@ JiTA.acts = {
             same[line] = n + 1;
             var meth = c[1], k = meth.lastIndexOf(' ('), kind = k > 0 ? meth.slice(k + 2, -1) : '', base = k > 0 ? meth.slice(0, k) : meth, name = '';
             if (kind === 'RemoteServiceCall' && base.indexOf(OBJ) !== 0) { name = base; }
+            else if (kind === SERVER && base.indexOf(OBJ) !== 0) { name = base; }   // a call the server made to the client
             else if (kind.indexOf('ObjectCall') === 0 && base.indexOf(OBJ) === 0) { name = base.slice(OBJ.length); }
             if (!name) { return; }
-            out.push({ t: Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]), Number(m[4]), Number(m[5]), Number(m[6])), ms: Number(c[2]) || 0, name: name, line: line, o: i, k: n });
+            out.push({ t: Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]), Number(m[4]), Number(m[5]), Number(m[6])), ms: Number(c[2]) || 0, name: name, line: line, o: i, k: n,
+                server: kind === SERVER });
         });
         return out.sort(function (a, b) { return a.t - b.t || a.o - b.o; });
     },
@@ -4579,6 +4593,8 @@ JiTA.acts = {
             ev.push(A._multibuy(m, t, raw));
         } else if (/^Asset Search - start search/.test(m)) {
             ev.push(A._row(t, 'ui', 'Searched assets', '', raw));
+        } else if (A._client(e, raw, ev, st)) {   // what happened to the client: freezes, waits, connections, the display
+            return;
         } else if ((r = /^Channel category changes from (\w+) to (\w+)/.exec(m))) {
             ev.push(A._row(t, 'session', 'Local chat changed', (A.LOCAL[r[1]] || r[1]) + ' to ' + (A.LOCAL[r[2]] || r[2]), raw,
                 'The client changes local chat with the kind of space: wormhole space shows no one until they speak, some space has no local chat at all.'));        } else if (/^Opening bug reporting/.test(m)) {
@@ -4599,6 +4615,190 @@ JiTA.acts = {
         } else {
             ev.push(JiTA.acts._row(b.t, 'err', 'Error logged', (b.info || b.first).slice(0, 200), b.raw));
         }
+    },
+    // ---- what happened to the client ----
+    SLICE: 5000,             // ms: the main thread held this long without handing over is a row (the engine warns from 5 s)
+    // A log line of what the client did to the player, into ev: true when the line was one. Lines the client writes several
+    // of for one event (a timeslice warning, a wait on the server, a refused session change and its function, a session
+    // replaced, a graphics device reset) are one row; st keeps the open ones.
+    _client: function (e, raw, ev, st) {
+        var A = JiTA.acts, m = e.msg, t = e.t, r, j;
+        var row = function (a, x, hint) { var o = A._row(t, 'ctx', a, x, raw, hint); ev.push(o); return o; };
+        var near = function (o, ms) { return o && t - o.t <= ms; };
+        var add = function (o) { if (o.raw.indexOf(raw) < 0) { o.raw.push(raw); } return true; };
+        if ((r = /^!! timeslice (\{.*\})\s*$/.exec(m))) {
+            try { j = JSON.parse(r[1]); } catch (x) { j = null; }
+            if (!j || !(Number(j.time) >= A.SLICE)) { return true; }
+            var ctx = [j.old, j['new']].filter(function (s) { return s && s !== 'None' && !/NO CONTEXT/.test(s); })[0] || '';
+            if (near(st.slice, 2000)) { st.slice.slice = Math.max(st.slice.slice, Number(j.time)); st.slice.ctx = st.slice.ctx || ctx; return add(st.slice); }
+            st.slice = row('Main thread held', '', '');
+            st.slice.slice = Number(j.time);
+            st.slice.ctx = ctx;
+            return true;
+        }
+        if ((r = /^Have waited (\d+):(\d\d):(\d\d) for (.+?)\s*$/.exec(m))) {
+            var call = r[4].replace(/^Remote Object Call::/, '').replace(/ \((?:RemoteServiceCall|ObjectCall[^)]*|ServiceCall[^)]*)\)$/, ''), secs = Number(r[1]) * 3600 + Number(r[2]) * 60 + Number(r[3]);
+            var w = st.wait && st.wait[call];
+            if (!near(w, 15 * 60000)) { (st.wait = st.wait || {})[call] = w = row('Waiting on the server', '', 'The client logs a call the server has not answered after a minute, and again while it waits.'); }
+            else { add(w); }
+            w.x = call + ', ' + A._dur(secs) + ' so far';
+            w.t2 = t;
+            return true;
+        }
+        if (/^Too frequent session change attempts/.test(m)) {
+            st.soon = row('Session change refused', 'Too soon after the last one', 'The client refuses a session change (a jump, a dock, an undock) asked for while the last one is still under way.');
+            return true;
+        }
+        if ((r = /^func= <(?:function (\w+) at [^>]*|[^>]*)>/.exec(m)) && near(st.soon, 1000)) {   // the next line: what was refused
+            if (r[1] && r[1] !== 'callable') { st.soon.x = 'Too soon after the last one: ' + r[1]; }
+            add(st.soon);
+            st.soon = null;
+            return true;
+        }
+        if (/^Session SID collision!/.test(m)) { st.sid = row('Session replaced', '', 'The server gave the client a new session in place of the one it had.'); return true; }
+        if (/^Local session being broken/.test(m)) { return near(st.sid, 2000) ? add(st.sid) : !!row('Session replaced', '', 'The server gave the client a new session in place of the one it had.'); }
+        if (/^(Connection to chat server lost|Socket error in receive tasklet after)/.test(m)) { return near(st.chat, 2000) ? add(st.chat) : !!(st.chat = row('Chat connection lost', '', '')); }
+        if (/^I will try to reconnect to a lost fleet/.test(m)) { row('Fleet connection lost', 'Reconnecting'); return true; }
+        if ((r = /^Ship stuck in extended warp \d+:.*\btime:([\d.]+)/.exec(m))) { row('Warp ran long', 'Still warping after ' + A._dur(Number(r[1]))); return true; }
+        if (/^The space subway effect didn't get cleaned up properly/.test(m)) { row('Jump effect did not end by itself', '', 'The client ended it after 10 seconds.'); return true; }
+        if (/^CombatMessage::ShowMsg - Discarded \d+ combat UI messages/.test(m)) {   // often many a minute: they fold (no counts in the text), the counts in the hover
+            row('Combat messages dropped', '', 'The client drops combat messages it cannot show in time.');
+            return true;
+        }
+        if ((r = /^Locks have been held for a long time \((\d+)s\)/.exec(m))) { row('Tasklets blocked on a lock', 'For ' + A._dur(Number(r[1]))); return true; }
+        if ((r = /^Synchronizing clock diff (-?[\d.]+) sec/.exec(m))) { row('Clock corrected', 'By ' + Number(r[1]) + ' s'); return true; }
+        if ((r = /^Changed main window to (full screen|fixed window|windowed) on adapter (\d+) (\d+x\d+), present interval (\w+)(?:, position \((-?\d+), (-?\d+)\), (\w+))?/.exec(m))) {
+            var vs = r[4] === 'one' ? 'VSync on' : r[4] === 'immediate' ? 'VSync off' : 'present interval ' + r[4];
+            row('Display', r[1].charAt(0).toUpperCase() + r[1].slice(1) + ', ' + r[3] + ', ' + vs + (r[2] !== '0' ? ', adapter ' + r[2] : '') + (r[7] === 'maximized' ? ', maximized' : ''),
+                'The client writes this when it starts and whenever the window or the display settings change.');
+            return true;
+        }
+        if (/^Starting Device Reset Resource Release/.test(m)) { st.reset = row('Graphics device reset', '', ''); return true; }
+        if ((r = /^Device Reset: (.*)$/.exec(m)) && near(st.reset, 60000)) {
+            add(st.reset);
+            if (/Completed Successfully/.test(r[1])) { st.reset.x = 'Took ' + A._dur((t - st.reset.t) / 1000); st.reset = null; }
+            else if (/Display Mode Changed/.test(r[1])) { st.reset.hint = 'Because the display mode changed.'; }
+            return true;
+        }
+        if (/^TriDevice: SetFullscreenState failed when activating app/.test(m)) { row('Could not go back to full screen', '', 'On switching back to the game; the client resets the graphics device next.'); return true; }
+        if ((r = /^DX1[12] device removed, reason: (.*)$/.exec(m))) { row('Graphics device removed', r[1]); return true; }
+        return false;
+    },
+    // processHealth.txt as samples, oldest first: { t, spf, tidi, line, k } (about one every 10 s, from the client's start).
+    // Its dateTime is UTC, EVE time, as the other files.
+    _health: function (text) {
+        var out = [], head = null, same = Object.create(null);
+        String(text || '').split(/\r?\n/).forEach(function (line) {
+            var c = line.split('\t');
+            if (!head) { if (c[0] === 'dateTime') { head = c; } return; }
+            var m = /^(\d{4})\.(\d\d)\.(\d\d) (\d\d):(\d\d):(\d\d)$/.exec(c[0]);
+            if (!m) { return; }
+            var k = same[line] || 0;
+            same[line] = k + 1;
+            out.push({ t: Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]), Number(m[4]), Number(m[5]), Number(m[6])), spf: Number(c[head.indexOf('spf')]),
+                tidi: Number(c[head.indexOf('tidiFactor')]), line: line, k: k });
+        });
+        return out;
+    },
+    HEALTH_GAP: 30000,       // ms between two health samples (one every 10 s) that is a row: the client did not run its timer
+    FPS_LOW: 0.2,            // s a frame (5 fps) or more after the first HEALTH_START is a row
+    HEALTH_START: 30000,
+    FPS_JOIN: 60000,         // low samples this close are one spell of low frame rate
+    TIDI: 0.95,              // time dilation below this is a row; a change of TIDI_STEP is another
+    TIDI_STEP: 0.1,
+    // The rows of processHealth.txt, into ev: gaps between samples, the frame rate falling, time dilation starting,
+    // changing and ending. A sample's line in a hover is read by its parts (say).
+    _fromHealth: function (H, ev) {
+        var A = JiTA.acts, run = null, tidi = null;
+        var src = function (s) {
+            var fps = s.spf > 0 ? 1 / s.spf : 0;
+            return { f: 'processHealth.txt', line: s.line, k: s.k, say: (s.spf > 0 ? A._fps(fps) + ' (' + s.spf + ' s a frame)' : 'no frame time') + ', time dilation ' + Math.round(s.tidi * 100) + ' %' };
+        };
+        H.forEach(function (s, i) {
+            var p = H[i - 1];
+            if (p && s.t - p.t >= A.HEALTH_GAP) {
+                ev.push(A._row(p.t, 'ctx', 'No health sample for ' + A._dur((s.t - p.t) / 1000), '', null,
+                    'processHealth.txt has a sample every 10 seconds: the client did not run its timer meanwhile. It was frozen, or the PC slept.'));
+                ev[ev.length - 1].raw = [src(p), src(s)];
+                ev[ev.length - 1].gap = [p.t, s.t];
+            }
+            var low = s.spf >= A.FPS_LOW && s.t - H[0].t >= A.HEALTH_START;
+            if (low && run && s.t - run.end2 > A.FPS_JOIN) { run = null; }   // a spell of low frame rate: one row, a few good samples in it or not
+            if (low && !run) { run = A._row(s.t, 'ctx', 'Frame rate fell', '', null, 'processHealth.txt: the frame time of its samples (one every 10 seconds).'); run.raw = []; run.worst = 0; ev.push(run); }
+            if (low) { run.worst = Math.max(run.worst, s.spf); run.end2 = s.t; if (run.raw.length < 12) { run.raw.push(src(s)); } run.x = 'To ' + A._fps(1 / run.worst) + (run.end2 > run.t ? ' for ' + A._dur((run.end2 - run.t) / 1000 + 10) : ''); }
+            if (!(s.tidi > 0)) { return; }
+            if (s.tidi < A.TIDI && (tidi === null || Math.abs(s.tidi - tidi) >= A.TIDI_STEP)) {
+                ev.push(A._row(s.t, 'ctx', tidi === null ? 'Time dilation' : 'Time dilation changed', Math.round(s.tidi * 100) + ' %', null, 'The server slows the game down in a crowded system: 100 % is full speed.'));
+                ev[ev.length - 1].raw = [src(s)];
+                tidi = s.tidi;
+            } else if (s.tidi >= A.TIDI && tidi !== null) {
+                ev.push(A._row(s.t, 'ctx', 'Time dilation ended', Math.round(s.tidi * 100) + ' %', null));
+                ev[ev.length - 1].raw = [src(s)];
+                tidi = null;
+            }
+        });
+    },
+    _fps: function (fps) { return fps >= 1 ? Math.round(fps) + ' fps' : 'under 1 fps'; },
+    // outstandingcalls.txt, into ev: each call the server had not answered when the report was made, at the time it was
+    // sent, with how long it had waited by then (until: the latest time in any file). Listed twice: the RemoteServiceCall
+    // line (or the object call's) is kept.
+    _fromOutstanding: function (text, ev, until) {
+        var A = JiTA.acts, same = Object.create(null);
+        String(text || '').split(/\r?\n/).forEach(function (line) {
+            var m = /^(\d{4})\.(\d\d)\.(\d\d) (\d\d):(\d\d):(\d\d) - (.+?) \(([^()]+)\)\s*$/.exec(line);
+            if (!m) { return; }
+            var k = same[line] || 0;
+            same[line] = k + 1;
+            if (m[8] !== 'RemoteServiceCall' && !/^ObjectCall/.test(m[8])) { return; }
+            var t = Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]), Number(m[4]), Number(m[5]), Number(m[6]));
+            ev.push(A._row(t, 'ctx', 'No answer until the report', m[7].replace(/^Remote Object Call::/, '') + (until > t ? ', ' + A._dur((until - t) / 1000) : ''), { f: 'outstandingcalls.txt', line: line, k: k, say: line },
+                'outstandingcalls.txt lists the calls the server had not answered when the report was made.'));
+        });
+    },
+    // lastcrashes.txt, into ev: a crash inside the time the list covers (from, to) is a row; the earlier ones are counted in
+    // one mark at the list's start. Its times have the minute only; a client start soon after a crash agrees with them.
+    _fromCrashes: function (text, ev, from, to, L) {
+        var A = JiTA.acts, before = [], same = Object.create(null);
+        var starts = L.filter(function (e) { return /^EVE Client version \S+ build \d+ started/.test(e.msg); }).map(function (e) { return e.t; });
+        String(text || '').split(/\r?\n/).forEach(function (line) {
+            var m = /^(\d{4})-(\d\d)-(\d\d) (\d\d):(\d\d) - (\S+)/.exec(line);
+            if (!m) { return; }
+            var k = same[line] || 0, t = Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]), Number(m[4]), Number(m[5]), 0), src = { f: 'lastcrashes.txt', line: line, k: k, say: line };
+            same[line] = k + 1;
+            if (from === null || t < from - 60000) { before.push({ t: t, src: src }); return; }
+            if (t > to) { return; }
+            var next = starts.filter(function (s) { return s >= t && s - t <= 3600000; })[0];
+            ev.push(A._row(t, 'ctx', 'Client crashed', 'Crash ' + m[6], src, next ? 'The client started again ' + A._dur((next - t) / 1000) + ' later.' : 'No client start was logged after it.'));
+        });
+        if (before.length && from !== null) {
+            before.sort(function (a, b) { return b.t - a.t; });
+            ev.push(A._row(from, 'mark', 'Earlier crashes', before.length + ', the last on ' + A._day(before[0].t) + ' ' + A._time(before[0].t).slice(0, 5), null, 'From lastcrashes.txt, newest first.'));
+            ev[ev.length - 1].raw = before.slice(0, 12).map(function (b) { return b.src; });
+            ev[ev.length - 1].first = true;
+        }
+    },
+    // The timeslice rows in words, once the rows are known: one in the client's first 2 minutes or within 45 s of a session
+    // change (logging in, a dock, an undock, a jump) is loading, and goes; one at a gap in processHealth.txt is a freeze.
+    SLICE_AFTER: /^(Logged in|At the character selection|Docked|Undocked|Jumped|Arrived|Took an acceleration gate|Lost the capsule|Entered Abyssal|Left (Abyssal|void))/,
+    _slices: function (rows) {
+        var A = JiTA.acts;
+        rows.forEach(function (r) {
+            if (!r.slice) { return; }
+            var loading = rows.some(function (q) { return (q.a === 'Started the client' && r.t >= q.t && r.t - q.t <= 120000) || (A.SLICE_AFTER.test(q.a) && Math.abs(r.t - q.t) <= 45000); });
+            if (loading) { r.gone = true; return; }
+            var gap = rows.filter(function (q) { return q.gap && !q.gone && q.gap[0] <= r.t && q.gap[1] >= r.t - r.slice; })[0];
+            r.x = r.ctx ? 'In ' + r.ctx : '';
+            if (gap) {
+                r.a = 'Client froze for ' + A._dur(Math.max(r.slice, gap.gap[1] - gap.gap[0]) / 1000);
+                r.hint = 'The main thread held ' + A._dur(r.slice / 1000) + ', and processHealth.txt has no sample for ' + A._dur((gap.gap[1] - gap.gap[0]) / 1000) + ' at the same time.';
+                r.raw = r.raw.concat(gap.raw);
+                gap.gone = true;
+            } else {
+                r.a = 'Main thread held ' + A._dur(r.slice / 1000);
+                r.hint = 'The engine logs a slice of work that kept the main thread this long without handing over. A freeze, unless the client was busy on purpose.';
+            }
+        });
+        return rows.filter(function (r) { return !r.gone; });
     },
     // ---- what the game told the player (a UserError) ----
     // How the game showed a message, by its kind.
@@ -4682,32 +4882,60 @@ JiTA.acts = {
         }
         try { return val(); } catch (e) { return null; }
     },
-    // The event of one call, into ev, when the call is one of CALLS.
+    // The event of one call, into ev: one of CALLS, or a call that took the server SLOW or longer. A slow call of CALLS says
+    // so in its row.
     _fromCall: function (c, ev) {
-        var A = JiTA.acts, def = A.CALLS[c.name], raw = { f: 'methodcalls.txt', line: c.line, k: c.k };
-        if (!def) { return; }
-        if (A.PAIRS.indexOf(def[0]) >= 0) { ev.push({ t: c.t, k: def[0], name: c.name, a: def[1] || '', hint: def[2] || '', left: def[3] || '', raw: [raw] }); return; }
-        ev.push(A._row(c.t, def[0], def[1], '', raw));
+        var A = JiTA.acts, def = Object.prototype.hasOwnProperty.call(A.CALLS, c.name) ? A.CALLS[c.name] : null, raw = { f: 'methodcalls.txt', line: c.line, k: c.k };
+        if (def && A.PAIRS.indexOf(def[0]) >= 0) { ev.push({ t: c.t, k: def[0], name: c.name, a: def[1] || '', hint: def[2] || '', left: def[3] || '', raw: [raw] }); return; }
+        var slow = c.ms >= A.SLOW && !c.server && A.SLOW_SKIP.indexOf(c.name) < 0 ? 'the server took ' + A._dur(c.ms / 1000) : '';
+        if (def) {
+            var x = c.name === 'agents::YesNo' ? 'Answered after ' + A._dur(c.ms / 1000) : '';
+            ev.push(A._row(c.t, def[0], def[1], x || (slow ? slow.charAt(0).toUpperCase() + slow.slice(1) : ''), raw));
+        } else if (slow) {   // a call listed for nothing else: its own row, or one with the slow calls started in the same second or two
+            var p = ev[ev.length - 1];
+            if (p && p.slow && c.t - p.t <= 2000) {
+                p.slow = Math.max(p.slow, c.ms);
+                p.a = 'Server took ' + A._dur(p.slow / 1000);
+                if (p.x.split(', ').indexOf(c.name) < 0) { p.x += ', ' + c.name; }
+                p.raw.push(raw);
+                return;
+            }
+            ev.push(A._row(c.t, 'ctx', 'Server took ' + A._dur(c.ms / 1000), c.name, raw, 'The calls started here and their answers came this much later.'));
+            ev[ev.length - 1].slow = c.ms;
+        }
     },
 
     // ---- the list ----
-    // Every event of both files, sorted, with commands paired with what they led to, repeats folded, and the marks where
-    // a file starts: { rows, logFrom, logTo, mcFrom, mcTo, dated, logs: has logs.txt, mc: has methodcalls.txt }.
-    build: function (logsText, mcText) {
-        var A = JiTA.acts, L = A._logLines(logsText), C = A._calls(mcText), base = A._base(L, C), ev = [], st = { blk: null, seen: {} };
+    // Every event of the files, sorted, with commands paired with what they led to, repeats folded, and the marks where a
+    // file starts: { rows, logFrom, logTo, mcFrom, mcTo, phFrom, phTo, dated, logs: has logs.txt, mc: has methodcalls.txt,
+    // ph: has processHealth.txt }. more: { ph, oc, lc }, the texts of processHealth.txt, outstandingcalls.txt and
+    // lastcrashes.txt, for what happened to the client.
+    build: function (logsText, mcText, more) {
+        more = more || {};
+        var A = JiTA.acts, L = A._logLines(logsText), C = A._calls(mcText), H = A._health(more.ph), base = A._base(L, C.length ? C : H), ev = [], st = { blk: null, seen: {} };
         L.forEach(function (e) { e.t = (base || 0) + (e.d * 86400 + e.s) * 1000; A._fromLog(e, ev, st); });
         if (st.blk) { A._endBlock(st, ev); }
         C.forEach(function (c) { A._fromCall(c, ev); });
-        var out = { logs: L.length > 0, mc: C.length > 0, dated: base !== null || (!L.length && C.length > 0),
-            logFrom: L.length ? L[0].t : null, logTo: L.length ? L[L.length - 1].t : null, mcFrom: C.length ? C[0].t : null, mcTo: C.length ? C[C.length - 1].t : null };
+        A._fromHealth(H, ev);
+        var out = { logs: L.length > 0, mc: C.length > 0, ph: H.length > 0, dated: base !== null || (!L.length && (C.length > 0 || H.length > 0)),
+            logFrom: L.length ? L[0].t : null, logTo: L.length ? L[L.length - 1].t : null, mcFrom: C.length ? C[0].t : null, mcTo: C.length ? C[C.length - 1].t : null,
+            phFrom: H.length ? H[0].t : null, phTo: H.length ? H[H.length - 1].t : null };
         if (out.mc && out.logs) {
             ev.push(A._row(out.mcFrom, 'mark', 'methodcalls.txt starts here', 'From here on the server calls are listed too: warp starts, d-scan, target locks, modules.'));
             ev[ev.length - 1].first = true;
             if (out.logFrom > out.mcFrom) { ev.push(A._row(out.logFrom, 'mark', 'logs.txt starts here', 'Before this, only the server calls are listed.')); ev[ev.length - 1].first = true; }
         }
+        var froms = [out.logFrom, out.mcFrom, out.phFrom].filter(function (x) { return x !== null; }), tos = [out.logTo, out.mcTo, out.phTo].filter(function (x) { return x !== null; });
+        var others = [out.logFrom, out.mcFrom].filter(function (x) { return x !== null; });
+        if (out.ph && others.length && out.phFrom < Math.min.apply(null, others)) {
+            ev.push(A._row(out.phFrom, 'mark', 'processHealth.txt starts here', 'Before the other files begin, only the client\'s health is listed.'));
+            ev[ev.length - 1].first = true;
+        }
+        A._fromOutstanding(more.oc, ev, tos.length ? Math.max.apply(null, tos) : 0);
+        A._fromCrashes(more.lc, ev, froms.length ? Math.min.apply(null, froms) : null, tos.length ? Math.max.apply(null, tos) : null, L);
         ev.forEach(function (e, i) { e.o = i; });
         ev.sort(function (a, b) { return a.t - b.t || (b.first ? 1 : 0) - (a.first ? 1 : 0) || a.o - b.o; });
-        out.rows = A._fold(A._same(A._pair(ev, out.mcFrom)));
+        out.rows = A._fold(A._slices(A._same(A._pair(ev, out.mcFrom))));
         out.rows.forEach(A._named);
         return out;
     },
@@ -4937,6 +5165,7 @@ JiTA.acts = {
         var A = JiTA.acts, H = JiTA.settingsview.esc, b = data, rows = '', lastDay = '', src = [];
         if (b.logs) { src.push('logs.txt ' + A._time(b.logFrom) + ' to ' + A._time(b.logTo)); }
         if (b.mc) { src.push('methodcalls.txt ' + A._time(b.mcFrom) + ' to ' + A._time(b.mcTo)); }
+        if (b.ph) { src.push('processHealth.txt ' + A._time(b.phFrom) + ' to ' + A._time(b.phTo)); }
         b.rows.forEach(function (r, i) {
             var day = b.dated ? A._day(r.t) : '';
             if (day && day !== lastDay) { rows += '<tr class="jpa-day"><td colspan="3">' + H(day) + '</td></tr>'; lastDay = day; }
@@ -4944,7 +5173,7 @@ JiTA.acts = {
             rows += '<tr class="jpa-r jpa-c-' + r.cat + (r.raw.length ? ' jpa-go' : '') + '" data-i="' + i + '" data-q="' + H(q) + '"><td class="jpa-time">' + A._time(r.t) + '</td><td class="jpa-a">' + H(r.a) +
                 (r.n > 1 ? '<span class="jpa-n">' + r.n + ' times</span>' : '') + '</td><td class="jpa-x">' + H(r.x) + '</td></tr>';
         });
-        var none = !b.logs && !b.mc ? 'This igbr.zip holds no logs.txt and no methodcalls.txt.' : !b.rows.length ? 'Nothing the player did is in these files.' : '';
+        var none = !b.logs && !b.mc && !b.ph ? 'This igbr.zip holds no logs.txt and no methodcalls.txt.' : !b.rows.length ? 'Nothing the player did is in these files.' : '';
         var count = {}, cats = '';
         b.rows.forEach(function (r) { count[r.cat] = (count[r.cat] || 0) + 1; });
         A.CATS.forEach(function (c) {   // a button for each kind of row the list has: a click hides that kind, another shows it again
@@ -4958,7 +5187,8 @@ JiTA.acts = {
     },
     // The list as text, as Copy hands it out: a line a row, dated where the files date it.
     text: function (data) {
-        var A = JiTA.acts, lastDay = '', out = ['Player actions, from ' + (data.logs ? 'logs.txt' : '') + (data.logs && data.mc ? ' and ' : '') + (data.mc ? 'methodcalls.txt' : '') + ' (EVE time)'];
+        var A = JiTA.acts, lastDay = '', files = [data.logs && 'logs.txt', data.mc && 'methodcalls.txt', data.ph && 'processHealth.txt'].filter(Boolean);
+        var out = ['Player actions, from ' + files.slice(0, -1).join(', ') + (files.length > 1 ? ' and ' : '') + files.slice(-1).join('') + ' (EVE time)'];
         data.rows.forEach(function (r) {
             var day = data.dated ? A._day(r.t) : '';
             if (day && day !== lastDay) { out.push('', day); lastDay = day; }
@@ -5047,7 +5277,9 @@ JiTA.acts = {
     },
     _firstIn: function (r, f) { return (r.raw || []).filter(function (s) { return s.f === f; })[0] || null; },
     // A line's time as the list writes it: a methodcalls.txt row's date left out.
-    _lineTime: function (s) { var c0 = String(s.line || '').split('\t')[0] || ''; return s.f === 'methodcalls.txt' ? c0.slice(-8) : c0; },
+    _lineTime: function (s) { var c0 = JiTA.acts._lineHead(s); return s.f === 'logs.txt' || s.f === 'lastcrashes.txt' ? c0 : c0.slice(-8); },
+    // A line's time as its file writes it: before the first tab, or before " - " in the files with no columns.
+    _lineHead: function (s) { var l = String(s.line || ''); return (/^(outstandingcalls|lastcrashes)\.txt$/.test(s.f) ? l.split(' - ')[0] : l.split('\t')[0]) || ''; },
     // A row's hover card: why it says what it says, how many there were, then each line it was read from by its parts (the
     // file, the time, the facility and type, or how long the call took, then the message or the call), and what a click does.
     tip: function (r) {
@@ -5063,9 +5295,9 @@ JiTA.acts = {
         return out;
     },
     _tipLine: function (s) {
-        var A = JiTA.acts, H = JiTA.settingsview.esc, c = String(s.line || '').split('\t'), mc = s.f === 'methodcalls.txt', type = mc ? '' : (c[2] || '');
-        var meta = mc ? (c[2] ? String(c[2]).trim() + ' ms' : '') : [c[1], c[2]].filter(function (x) { return !!x; }).join(' · ');
-        var msg = mc ? (c[1] || '') : c.slice(3).join('\t');
+        var A = JiTA.acts, H = JiTA.settingsview.esc, c = String(s.line || '').split('\t'), mc = s.f === 'methodcalls.txt', type = mc || s.say ? '' : (c[2] || '');
+        var meta = s.say ? '' : mc ? (c[2] ? String(c[2]).trim() + ' ms' : '') : [c[1], c[2]].filter(function (x) { return !!x; }).join(' · ');
+        var msg = s.say || (mc ? (c[1] || '') : c.slice(3).join('\t'));   // say: a line of another file, read by its parts
         if (msg.length > A.TIP_CHARS) { msg = msg.slice(0, A.TIP_CHARS) + '…'; }
         return '<div class="jpa-tip-line' + (mc ? ' jpa-tip-mc' : '') + '"><div class="jpa-tip-head"><span class="jpa-tip-file">' + H(s.f) + '</span><span class="jpa-tip-time">' +
             H(A._lineTime(s)) + '</span><span class="jpa-tip-meta' + (/^(warning|error)$/.test(type) ? ' jpa-tip-' + type : '') + '">' + H(meta) + '</span></div>' +
@@ -5140,7 +5372,9 @@ JiTA.acts = {
     // Which file the log parser's view (its #tableContent) shows, by the view's title: 'logs.txt', 'methodcalls.txt' or ''.
     _viewOf: function (tc) {
         var body = tc && tc.closest ? tc.closest('#body') : null, h = body && body.querySelector('h1'), T = JiTA.logparser.TYPES, t = h ? String(h.textContent || '').trim() : '';
-        return t === T.log.title ? 'logs.txt' : t === T.mc.title ? 'methodcalls.txt' : '';
+        var by = { log: 'logs.txt', mc: 'methodcalls.txt', ph: 'processHealth.txt', oc: 'outstandingcalls.txt', lc: 'lastcrashes.txt' }, f = '';
+        Object.keys(by).forEach(function (k) { if (!f && T[k] && t === T[k].title) { f = by[k]; } });
+        return f;
     },
     // The row of a line (src) in the log parser's view of its file: null while that view is not drawn yet, false when it is
     // and the line is not in it. The k-th row that reads like the line (see _logLines), the cells' text compared with
@@ -5149,7 +5383,7 @@ JiTA.acts = {
     seek: function (src) {
         var A = JiTA.acts, tc = document.getElementById('tableContent');
         if (!tc || tc.style.display !== 'table' || !tc.tBodies || !tc.tBodies[0] || A._viewOf(tc) !== src.f) { return null; }
-        var rows = tc.tBodies[0].rows, want = A._squeeze(src.line), time = A._squeeze(String(src.line).split('\t')[0]) + ' ', n = 0, last = null, like = null, most = -1;
+        var rows = tc.tBodies[0].rows, want = A._squeeze(src.line), time = A._squeeze(A._lineHead(src)) + ' ', n = 0, last = null, like = null, most = -1;
         for (var i = 0; i < rows.length; i++) {
             var text = A._rowText(rows[i]);
             if (text === want) {
@@ -5252,7 +5486,7 @@ JiTA.acts = {
         A._logPanel();
         A.load().then(function (data) {
             if (!document.body.contains(el)) { return; }
-            var built = A.build(data.logs, data.mc);
+            var built = A.build(data.logs, data.mc, data);
             el.innerHTML = A.view(built);
             A.wire(el, built);
             A._shown = data;
@@ -5308,8 +5542,8 @@ JiTA.acts = {
                 if (!a) { throw new Error('the report has no igbr.zip'); }
                 if ((a.size || 0) > P.MAX_ZIP_BYTES) { throw new Error('it is too large to read here'); }
                 if (!A._cache[a.id]) {
-                    A._cache[a.id] = P._fetchBytes(a.content).then(function (buf) { return P.unzip(buf, ['logs.txt', 'methodcalls.txt'], P.MAX_LOG_BYTES); })
-                        .then(function (f) { return { logs: f['logs.txt'] || '', mc: f['methodcalls.txt'] || '' }; });
+                    A._cache[a.id] = P._fetchBytes(a.content).then(function (buf) { return P.unzip(buf, A.FILES, P.MAX_LOG_BYTES); })
+                        .then(function (f) { return { logs: f['logs.txt'] || '', mc: f['methodcalls.txt'] || '', ph: f['processhealth.txt'] || '', oc: f['outstandingcalls.txt'] || '', lc: f['lastcrashes.txt'] || '' }; });
                     A._cache[a.id].then(null, function () { delete A._cache[a.id]; });   // a failure is tried again on the next click
                 }
                 return A._cache[a.id];
