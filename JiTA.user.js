@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name        Jira Triage Assistant
-// @version     3.64.0
+// @version     3.65.0
 // @author      ISD BH Schogol, ISD Tulwar
 // @description Adds a Translate, Assign to GM, Convert to Defect and Close button to Jira, parses Log Files submitted from the EVE client, suggests similar existing defects on bug reports, and (on a defect) lists the open bug reports that best match it, brings back Jira's detail view (the issue list beside the open issue), and reads + translates text you select in screenshot attachments (in-browser OCR)
 // @updateURL   https://github.com/Schogol/Jira-Triage-Assistant/raw/main/JiTA.user.js
@@ -11,10 +11,11 @@
 // @match       https://fenriscreations.atlassian.net/wiki*
 // @match       https://*.cdn.prod.atlassian-dev.net/*
 // @require     https://ajax.googleapis.com/ajax/libs/jquery/3.7.1/jquery.min.js#sha256=/JqT3SQfawRcv/BIHPThkBvs0OEvtFFmqPF/lYI/Cxo=
-// @resource    changelog https://raw.githubusercontent.com/Schogol/Jira-Triage-Assistant/main/CHANGELOG.md?v=3.64.0
-// @resource    settingswindow https://raw.githubusercontent.com/Schogol/Jira-Triage-Assistant/main/settings-window.json?v=3.64.0
+// @resource    changelog https://raw.githubusercontent.com/Schogol/Jira-Triage-Assistant/main/CHANGELOG.md?v=3.65.0
+// @resource    settingswindow https://raw.githubusercontent.com/Schogol/Jira-Triage-Assistant/main/settings-window.json?v=3.65.0
 // @resource    eveplaces https://raw.githubusercontent.com/Schogol/Jira-Triage-Assistant/main/eve-places.json?v=2026-12-06
 // @resource    evetypes https://raw.githubusercontent.com/Schogol/Jira-Triage-Assistant/main/eve-types.json?v=2026-12-06
+// @resource    evemessages https://raw.githubusercontent.com/Schogol/Jira-Triage-Assistant/main/eve-messages.json?v=2026-12-06
 // @grant       GM_getResourceText
 // @grant       GM_addStyle
 // @grant       GM_getValue
@@ -3981,7 +3982,8 @@ JiTA.settingsview = {
  * The logs give places and items as ID numbers. Their public names come in two tables Tampermonkey fetches with the script
  * (@resource eveplaces, evetypes): eve-places.json ({ v, systems: { id: [name, security status, region] }, stations,
  * regions, factions }) and eve-types.json ({ v, types }). Their ?v= is the table's own date (v), not the script's version,
- * so a release that leaves a table alone leaves its copy alone too. A table is parsed the first time a name is asked of it.
+ * so a release that leaves a table alone leaves its copy alone too. A third, eve-messages.json (@resource evemessages),
+ * holds the game's message texts (gameMessage). A table is parsed the first time a name is asked of it.
  * A script manager that hands over no table, and an ID a table lacks (a test server's), leave the number as it is. Single
  * objects (ships, structures, gates) have no public names.
  */
@@ -4023,7 +4025,11 @@ JiTA.names = {
     station: function (id) { return JiTA.names._get('eveplaces', 'stations', id); },
     region: function (id) { return JiTA.names._get('eveplaces', 'regions', id); },
     faction: function (id) { return JiTA.names._get('eveplaces', 'factions', id); },
-    type: function (id) { return JiTA.names._get('evetypes', 'types', id); }
+    type: function (id) { return JiTA.names._get('evetypes', 'types', id); },
+    // The game's own message for a message key (a UserError's msg=): [kind, title, text], from eve-messages.json, the
+    // texts of the game's message boxes and notices in English (@resource evemessages, made by the mirror's
+    // dump_dialogs.py). Its placeholders ({name}, {[item]module.name}, ...) are the client's; JiTA.acts fills them.
+    gameMessage: function (key) { return JiTA.names._get('evemessages', 'messages', key); }
 };
 
 /* ---- Player actions: what the player did, read out of logs.txt and methodcalls.txt in igbr.zip ----
@@ -4280,7 +4286,7 @@ JiTA.acts = {
     // The kinds of row, in the order of the buttons that show or hide them: [category, the button's text]. Errors have Hide
     // errors; the marks where a file starts always show.
     CATS: [['move', 'Moves'], ['session', 'Session'], ['act', 'Actions'], ['fit', 'Fitting'], ['inv', 'Items'], ['skill', 'Skills'], ['market', 'Market'],
-        ['industry', 'Industry'], ['fleet', 'Fleet'], ['social', 'Social'], ['mission', 'Missions'], ['ui', 'Windows'], ['no', 'Refused']],
+        ['industry', 'Industry'], ['fleet', 'Fleet'], ['social', 'Social'], ['mission', 'Missions'], ['ui', 'Windows'], ['no', 'Game messages']],
     // Rows of one action read from both files: the log's row keeps what it says, the call's line goes into its hover (_same).
     SAME: ['Created a contract', 'Bought items with Multibuy'],
     // The client's log line of a jump to a cyno or through a fleet member's bridge, written as it asks for the jump: [the
@@ -4587,10 +4593,94 @@ JiTA.acts = {
         st.blk = null;
         if (!b.exc) { return; }
         if ((r = /^UserError: .*?msg=(\w+)(?:, dict=(.*))?$/.exec(b.info))) {
-            ev.push(JiTA.acts._row(b.t, 'no', 'The game refused', r[1], b.raw, r[2] ? 'With ' + r[2].slice(0, 300) : ''));
+            var said = JiTA.acts._gameSaid(r[1], r[2] || '');
+            ev.push(JiTA.acts._row(b.t, 'no', 'The game said', said.x, b.raw, said.hint));
+            ev[ev.length - 1].fold = r[1];   // the same message folds whatever its numbers
         } else {
             ev.push(JiTA.acts._row(b.t, 'err', 'Error logged', (b.info || b.first).slice(0, 200), b.raw));
         }
+    },
+    // ---- what the game told the player (a UserError) ----
+    // How the game showed a message, by its kind.
+    MSG_KINDS: { notify: 'a line of text at the top of the screen', info: 'a message box', hint: 'a hint', warning: 'a warning box', error: 'an error box',
+        question: 'a question', fatal: 'a fatal error box' },
+    // A UserError's message key and dict in words: { x: the game's message with its placeholders filled from the dict (the
+    // key, with no message table or no message for it), hint: the key, how the game showed it, its title, the dict }. Most of
+    // these are no refusal: DockingApproach is "Setting course to docking perimeter".
+    _gameSaid: function (key, dict) {
+        var A = JiTA.acts, m = JiTA.names ? JiTA.names.gameMessage(key) : null, d = dict ? A._pyValue(dict) : null, x = key;
+        if (m && m[2]) { x = A._msgText(A._fillMsg(m[2], d && typeof d === 'object' && !Array.isArray(d) ? d : {})) || key; }
+        return { x: x.length > 300 ? x.slice(0, 300) + '…' : x,
+            hint: 'Message ' + key + (m ? ', shown as ' + (A.MSG_KINDS[m[0]] || m[0]) + (m[1] ? ', titled "' + m[1] + '"' : '') : '') + (dict ? '\nWith ' + dict.slice(0, 300) : '') };
+    },
+    // A message's placeholders filled from the dict: a plain value as it is, a pair (format code, value) by its code (4 an
+    // item type, 29 a list of them, 3 a location, 2 an owner, 7 a group, 9 a category, others a number), an item type or a
+    // place by its name, a time interval (in 100 ns) as a duration, a choice of words ("unit", "units") by the number. What
+    // cannot be filled is the placeholder's name in brackets.
+    _fillMsg: function (text, d) {
+        var A = JiTA.acts, N = JiTA.names;
+        var item = function (t) { return (N && N.type(t)) || 'item type ' + t; };
+        return String(text).replace(/\{([^{}]*)\}/g, function (all, inner) {
+            var kind = (/^\s*\[(\w+)\]/.exec(inner) || [])[1] || '', sel = inner.replace(/^\s*\[\w+\]/, '').split('->'), name = sel[0].split(',')[0].trim().split('.')[0];
+            var v = Object.prototype.hasOwnProperty.call(d, name) ? d[name] : undefined, code = null;
+            if (Array.isArray(v) && v.length === 2 && typeof v[0] === 'number') { code = v[0]; v = v[1]; }
+            var opts = sel.length > 1 ? (sel[1].match(/"[^"]*"/g) || []).map(function (s) { return s.slice(1, -1); }) : null;
+            if (opts && opts.length) { return typeof v === 'number' && opts.length > 1 ? opts[v === 1 ? 0 : 1] : opts.join('/'); }
+            if (v === undefined || v === null) { return '[' + name + ']'; }
+            if (kind === 'item' || code === 4) { return item(v); }
+            if (code === 29 && Array.isArray(v)) { return v.map(item).join(', '); }
+            if (kind === 'location' || code === 3) { return (N && (N.system(v) || N.station(v))) || '[' + name + ']'; }
+            if (kind === 'timeinterval' && typeof v === 'number') { return A._dur(v / 1e7); }
+            if (['character', 'datetime', 'messageid', 'npcOrganization'].indexOf(kind) >= 0 || [2, 7, 9].indexOf(code) >= 0) { return '[' + name + ']'; }
+            if (typeof v === 'number') { return v.toLocaleString('en-US', { maximumFractionDigits: 2 }); }
+            return typeof v === 'string' ? v : '[' + name + ']';
+        });
+    },
+    // A message's markup as text: line breaks as spaces, other tags left out.
+    _msgText: function (s) { return String(s).replace(/<br\s*\/?>/gi, ' ').replace(/<[^>]*>/g, '').replace(/\s+/g, ' ').trim(); },
+    // A Python value as the client logs it (a UserError's dict=): numbers (a trailing L dropped), strings ('...' or u"..."),
+    // None, True, False, tuples and lists as arrays, dicts as objects; null when it does not parse.
+    _pyValue: function (s) {
+        var i = 0, BS = String.fromCharCode(92);
+        function ws() { while (i < s.length && /\s/.test(s.charAt(i))) { i++; } }
+        function val() {
+            ws();
+            var c = s.charAt(i), m, out, end;
+            if (c === '{') {
+                out = {};
+                i++; ws();
+                while (i < s.length && s.charAt(i) !== '}') { var k = val(); ws(); if (s.charAt(i) !== ':') { throw new Error('no colon'); } i++; out[k] = val(); ws(); if (s.charAt(i) === ',') { i++; ws(); } }
+                i++;
+                return out;
+            }
+            if (c === '(' || c === '[') {
+                out = []; end = c === '(' ? ')' : ']';
+                i++; ws();
+                while (i < s.length && s.charAt(i) !== end) { out.push(val()); ws(); if (s.charAt(i) === ',') { i++; ws(); } }
+                i++;
+                return out;
+            }
+            if ((m = /^(?:frozen)?set\(/.exec(s.slice(i)))) {   // set([1, 2]): a list of item types (format code 29)
+                i += m[0].length;
+                out = val(); ws();
+                if (s.charAt(i) !== ')') { throw new Error('open set'); }
+                i++;
+                return out;
+            }
+            if (c === 'u' && /["']/.test(s.charAt(i + 1))) { i++; c = s.charAt(i); }
+            if (c === '"' || c === '\'') {
+                out = '';
+                i++;
+                while (i < s.length && s.charAt(i) !== c) { if (s.charAt(i) === BS) { i++; } out += s.charAt(i); i++; }
+                if (i >= s.length) { throw new Error('open string'); }
+                i++;
+                return out;
+            }
+            if ((m = /^-?\d+(?:\.\d+)?(?:e[+-]?\d+)?L?/.exec(s.slice(i)))) { i += m[0].length; return Number(m[0].replace(/L$/, '')); }
+            if ((m = /^(None|True|False)\b/.exec(s.slice(i)))) { i += m[0].length; return m[1] === 'None' ? null : m[1] === 'True'; }
+            throw new Error('no value');
+        }
+        try { return val(); } catch (e) { return null; }
     },
     // The event of one call, into ev, when the call is one of CALLS.
     _fromCall: function (c, ev) {
@@ -4822,7 +4912,7 @@ JiTA.acts = {
         var out = [];
         rows.forEach(function (r) {
             var p = out[out.length - 1];
-            if (p && p.cat !== 'mark' && p.a === r.a && p.x === r.x && r.t - (p.end || p.t) <= 300000) {
+            if (p && p.cat !== 'mark' && p.a === r.a && (p.fold ? p.fold === r.fold : p.x === r.x) && r.t - (p.end || p.t) <= 300000) {
                 p.n = (p.n || 1) + 1;
                 p.end = r.t;
                 if (p.raw.length < 12) { p.raw = p.raw.concat(r.raw); }

@@ -14,6 +14,16 @@ with JiTA.changelog.parse; tests/changelog-check.js fails the build on any line 
 node tests/release.js patch --fix "..." (or minor --feature "...") does the first three: see tests/README.md.
 -->
 
+## 3.65.0 (2026-12-06)
+
+### New features
+
+- Player actions says what the game told the player in its own words, with the numbers and item names filled in, instead of the message's code name.
+
+### Fixed issues
+
+- Most game messages in Player actions are not refusals ("Setting course to docking perimeter" is the most common), so the rows now read "The game said".
+
 ## 3.64.0 (2026-12-06)
 
 ### New features
