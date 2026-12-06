@@ -19,6 +19,10 @@
 //    ship got close) and Abyssal jumps, a structure dock known from its undock, dock and undock requests, boarding, ejecting,
 //    a self-destruct, a ship lost, a ship changed docked, the capsule's death with where the player woke up; which lines are
 //    one jump (the nearest request, back to the system before, from the system left, to the system a cyno names)
+//  - more commands and kinds of row (v3.63.0), a third made-up session: a category for each command, a contract and a
+//    Multibuy read from both files as one row, what a Multibuy bought, local chat's kind, asset searches, the hacking game
+//    as one row, no row for map cameras or for calls the client sends on its own; a button for each kind of row present
+//    (hiding and showing them runs in a real browser in layout-check.js)
 // The entry in the viewer's file list, the list in its pane, the hover card and a row opened at its line run in a real
 // browser in layout-check.js.
 const S = require('./source');
@@ -205,8 +209,10 @@ ok('a destination with a colon of its own keeps it', A._dest('Destination: Home:
 ok('places: a wormhole system and Abyssal space are named as such', A._sys('31001307') === 'wormhole system 31001307' && A._sys('32000005') === 'Abyssal space 32000005' && A._sys('30000142') === 'system 30000142', '');
 ok('every command in CALLS has a category, and the rows a text (a paired one a kind, a cyno or other jump its text)', Object.keys(A.CALLS).every((k) => {
     const d = A.CALLS[k];
-    return (A.PAIRS.indexOf(d[0]) >= 0 && (['cynocmd', 'jumpcmd'].indexOf(d[0]) < 0 || d[1])) || (d.length === 2 && ['session', 'move', 'act'].indexOf(d[0]) >= 0 && d[1]);
-}), Object.keys(A.CALLS).join());
+    return (A.PAIRS.indexOf(d[0]) >= 0 && (['cynocmd', 'jumpcmd'].indexOf(d[0]) < 0 || d[1])) || (d.length === 2 && A.CATS.some((c) => c[0] === d[0]) && d[1]);
+}), Object.keys(A.CALLS).filter((k) => !(A.PAIRS.indexOf(A.CALLS[k][0]) >= 0 || A.CATS.some((c) => c[0] === A.CALLS[k][0]))).join());
+ok('calls the client sends without a click, or that only read, are not listed (AFK status, drone settings sent whenever the drone window is built, the insurance price, a component call many things send)',
+    ['charMgr::SetActivityStatus', 'ChangeDroneSettings', 'insuranceSvc::GetInsurancePrice', 'CallComponentFromClient', 'objectCaching::GetCachableObject'].every((k) => !A.CALLS[k]), '');
 
 // ---- travel and ship changes (v3.62.0): a second made-up session ----
 const M2 = (time, method, ms) => ['2026.11.23 ' + time, method, ms].join('\t');
@@ -392,6 +398,77 @@ ok('a jump bridge clicked, its call sent once the ship got close, no jump after 
 const brb = A.build([LOGS.split('\r\n')[0], L('10:00:10', 'svc::menu', 'notice', 'Jump through structure jump bridge 1056285909446')].join('\n'),
     [M2('10:00:00', REM('structureJumpBridgeMgr::CmdJumpThroughStructureStargate'), 3000)].join('\n')).rows.filter((r) => /jump bridge/.test(r.a));
 ok('a jump bridge request before its line is not that line\'s call', brb.length === 2 && brb.every((r) => r.raw.length === 1), brb.map((r) => r.a + ' ' + r.raw.length).join(' / '));
+
+// ---- more commands and kinds of row (v3.63.0): a third made-up session ----
+const M3 = (time, method, ms) => ['2026.11.24 ' + time, method, ms].join('\t');
+const LOGS3 = [
+    'Time\tFacility\tType\tMessage',
+    L('11:59:00', '::General', 'notice', 'EVE Client version 24.02 build 3724492 started 11/24/2026 11:59:00'),
+    L('12:00:05', 'svc::contracts', 'notice', "CreateContract, contractInfo =  ContractStruct: {'assignedToID': 2124488915, 'price': 2500000, 'title': ''}"),
+    L('12:01:00', '::General', 'notice', 'Multibuy: totalDisplayed=2,158,400.00 ISK (2.15 Million ISK), totalSum=2158400.0, multiplier=1, buyText=[typeID=31009, price=379000.0, qty=2],[typeID=1306, price=700200.5, qty=2]'),
+    L('12:02:00', '::General', 'notice', 'Asset Search - start search'),
+    L('12:03:00', 'xmppchatclient::xmppchatwindow', 'notice', 'Channel category changes from local to wormhole'),
+    L('12:04:00', 'svc::sceneManager', 'notice', 'sceneManager::RegisterCamera worldmap <MapCamera at 1528480044928. eyePos=(0, 10000, -50), atPos=(0, 0, 0)>'),
+    L('12:04:30', 'svc::sceneManager', 'notice', 'sceneManager::UnregisterCamera worldmap <MapCamera at 1528480044928. eyePos=(1, 2, 3)>'),
+    L('12:05:00', 'svc::sceneManager', 'notice', 'sceneManager::RegisterCamera solarsystemmap <SolarSystemMapCamera at 2811446048. eyePos=(0, 10000, -50)>'),
+    L('12:05:10', 'svc::sceneManager', 'notice', 'sceneManager::RegisterCamera tactical <TacticalCamera at 1.>')
+].join('\r\n');
+const MC3 = [
+    'Time\tMethod\tDuration [ms]',
+    M3('12:00:00', REM('contractProxy::CreateContract'), 400),
+    M3('12:01:00', REM('marketProxy::BuyMultipleItems'), 300),
+    M3('12:06:00', OBJ('ChangeDroneSettings'), 50),
+    M3('12:06:00', OBJ('LaunchDrones'), 200),
+    M3('12:07:00', OBJ('ChangeDroneSettings'), 50),
+    M3('12:08:00', REM('hackingMgr::ClickedOnTile'), 50),
+    M3('12:08:02', REM('hackingMgr::UsedUtilityElement'), 50),
+    M3('12:08:03', REM('hackingMgr::ClickedOnTile'), 50),
+    M3('12:09:00', OBJ('MultiAdd'), 120),
+    M3('12:10:00', REM('marketProxy::PlaceBuyOrder'), 120),
+    M3('12:11:00', OBJ('SaveNewQueue'), 120),
+    M3('12:12:00', OBJ('DoAction'), 900),
+    M3('12:13:00', REM('mailMgr::SendMail'), 120),
+    M3('12:14:00', OBJ('Invite'), 120),
+    M3('12:15:00', REM('search::Query'), 120),
+    M3('12:16:00', OBJ('FitFitting'), 120),
+    M3('12:17:00', REM('industryManager::InstallJob'), 120),
+    M3('12:18:00', REM('insuranceSvc::GetInsurancePrice'), 120)
+].join('\n');
+const b5 = A.build(LOGS3, MC3);
+const rows5 = b5.rows.map((r) => A._time(r.t) + ' [' + r.cat + '] ' + A._what(r) + (r.x ? ' | ' + r.x : ''));
+const want5 = [
+    '11:59:00 [session] Started the client | Version 24.02, build 3724492',
+    '12:00:00 [mark] methodcalls.txt starts here | From here on the server calls are listed too: warp starts, d-scan, target locks, modules.',
+    '12:00:05 [market] Created a contract | Price 2,500,000 ISK',
+    '12:01:00 [market] Bought items with Multibuy | 2 item types, 2,158,400 ISK',
+    '12:02:00 [ui] Searched assets',
+    '12:03:00 [session] Local chat changed | Local to wormhole (delayed)',
+    '12:06:00 [act] Launched drones',
+    '12:08:00 [act] Played the hacking game (3 times)',
+    '12:09:00 [inv] Moved items',
+    '12:10:00 [market] Placed a buy order or bought an item',
+    '12:11:00 [skill] Saved the skill queue',
+    '12:12:00 [mission] Chose an option in an agent conversation',
+    '12:13:00 [social] Sent a mail',
+    '12:14:00 [fleet] Invited someone to the fleet',
+    '12:15:00 [ui] Searched',
+    '12:16:00 [fit] Fitted a saved fitting',
+    '12:17:00 [industry] Started an industry job'
+];
+const off5 = want5.findIndex((w, i) => rows5[i] !== w);
+ok('more commands and log lines: every row, in order, with its kind', off5 < 0 && rows5.length === want5.length,
+    off5 < 0 ? rows5.length + ' rows, ' + want5.length + ' wanted' : 'row ' + off5 + ': ' + JSON.stringify(rows5[off5]) + ', wanted ' + JSON.stringify(want5[off5]));
+const row5 = (re) => b5.rows.find((r) => re.test(r.a));
+const con5 = row5(/^Created a contract/);
+ok('a contract read from both files is one row: the log\'s, with its price, the call\'s line first in its hover', con5 && con5.raw.length === 2 && con5.raw[0].f === 'methodcalls.txt' && con5.raw[1].f === 'logs.txt', lines4(con5));
+const mb5 = row5(/^Bought items with Multibuy/);
+ok('Multibuy: one row with the call, what was bought in its hover', mb5 && mb5.raw.length === 2 && mb5.hint === 'item type 31009: 2 at 379,000 ISK\nitem type 1306: 2 at 700,200.5 ISK', mb5 && JSON.stringify(mb5.hint));
+ok('a map camera is no row: the star map\'s is every map view\'s (the skill tree\'s too), the solar system map\'s the scanners\'', !rows5.some((r) => /map|tactical/i.test(r)), '');
+const html5 = A.view(b5);
+const cats5 = (html5.match(/<button type="button" class="jpa-cat jpa-c-(\w+)" data-c="\1" aria-pressed="true" title="[^"]*">[^<]+<span class="jpa-cn">\d+<\/span><\/button>/g) || []).map((s) => /data-c="(\w+)"/.exec(s)[1] + ' ' + /jpa-cn">(\d+)/.exec(s)[1]);
+ok('a button for each kind of row the list has, in their order, with how many rows; none for the marks', cats5.join() === 'session 2,act 2,fit 1,inv 1,skill 1,market 3,industry 1,fleet 1,social 1,mission 1,ui 2',
+    cats5.join());
+ok('...no buttons when the list is empty', A.view(A.build('', '')).indexOf('class="jpa-cats"') < 0 && A.view(A.build('', '')).indexOf('class="jpa-cat ') < 0, '');
 
 // ---- the view ----
 const text = A.text(b);

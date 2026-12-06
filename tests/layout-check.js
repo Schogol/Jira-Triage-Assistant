@@ -616,8 +616,10 @@ async function actsView(files) {
     // must look the same.
     const looks = () => {
         const cs = (n) => getComputedStyle(n), r = all('tbody tr.jpa-r')[0], a = r.querySelector('.jpa-a'), th = el.querySelector('.jpa-t th'), copy = el.querySelector('.jpa-copy');
+        const cat = el.querySelector('.jpa-cat');
         return { rowH: Math.round(r.getBoundingClientRect().height * 10) / 10, aFont: cs(a).fontSize, aLine: cs(a).borderRightWidth + ' ' + cs(a).borderRightStyle, aWrap: cs(a).whiteSpace,
-            thWeight: cs(th).fontWeight, thBg: cs(th).backgroundColor, label: cs(el.querySelector('.jpa-errlbl')).color, copy: cs(copy).fontSize + ' ' + cs(copy).color };
+            thWeight: cs(th).fontWeight, thBg: cs(th).backgroundColor, label: cs(el.querySelector('.jpa-errlbl')).color, copy: cs(copy).fontSize + ' ' + cs(copy).color,
+            cat: cat ? cs(cat).fontSize + ' ' + cs(cat).color + ' ' + cs(cat).borderRadius : 'none' };
     };
     const clean = looks();
     document.querySelector('[data-testid="code-block"]').insertAdjacentHTML('beforeend', JiTA.logparser.view('log') +
@@ -637,6 +639,15 @@ async function actsView(files) {
     q.value = '';
     q.dispatchEvent(new Event('input', { bubbles: true }));
     await wait(400);
+    // The buttons of the kinds of row (v3.63.0): a click hides that kind, another shows it again.
+    const moveBtn = el.querySelector('.jpa-cat[data-c="move"]'), allShown = shownRows().length;
+    let cats = { button: !!moveBtn };
+    if (moveBtn) {
+        moveBtn.click();
+        cats.hid = { pressed: moveBtn.getAttribute('aria-pressed'), shown: shownRows().length, moves: shownRows().filter((r) => r.classList.contains('jpa-c-move')).length, struck: getComputedStyle(moveBtn).textDecorationLine };
+        moveBtn.click();
+        cats.back = { pressed: moveBtn.getAttribute('aria-pressed'), shown: shownRows().length, all: allShown };
+    }
     el.querySelector('.jpa-copy').click();
     await wait(50);
     title(logsRow).closest('button').click();
@@ -659,7 +670,7 @@ async function actsView(files) {
     logsRow.parentNode.removeChild(logsRow);
     JiTA.acts.ensure();
     const noLogs = list.querySelectorAll('.jita-acts-entry').length;
-    return { entry: true, look: look, opened: true, open: open, clean: clean, leaked: leaked, searched: searched, copied: copied, status: el.querySelector('.jpa-status').textContent, back: back, reopened: reopened, nav: nav,
+    return { entry: true, look: look, opened: true, open: open, clean: clean, leaked: leaked, searched: searched, cats: cats, copied: copied, status: el.querySelector('.jpa-status').textContent, back: back, reopened: reopened, nav: nav,
         otherZip: otherZip, backAgain: backAgain, noLogs: noLogs, panel: { drawn: panelDrawn, back: panelBack, open: panelOpen } };
 }
 function actsChecks(m) {
@@ -682,6 +693,9 @@ function actsChecks(m) {
     ok('Player actions: the page\'s CSS does not reach the list (logs.txt\'s parsed view left in the pane, and rules for every td, button and *)',
         JSON.stringify(m.leaked) === JSON.stringify(m.clean), JSON.stringify({ clean: m.clean, leaked: m.leaked }));
     ok('Player actions: the search leaves the rows it names', m.searched.length >= 1 && m.searched.every((t) => /stargate/i.test(t)), JSON.stringify(m.searched));
+    ok('Player actions: the Moves button hides the moves, crossed out, and the rest stays', m.cats.button && m.cats.hid.pressed === 'false' && m.cats.hid.moves === 0 && m.cats.hid.shown >= 1 &&
+        m.cats.hid.shown < m.cats.back.all && /line-through/.test(m.cats.hid.struck), JSON.stringify(m.cats));
+    ok('Player actions: ...and a second click shows them again', m.cats.button && m.cats.back.pressed === 'true' && m.cats.back.shown === m.cats.back.all, JSON.stringify(m.cats));
     ok('Player actions: Copy hands out the list as text', /^Player actions, from logs\.txt and methodcalls\.txt/.test(m.copied || '') && m.status === 'Copied.', String(m.copied).slice(0, 80));
     ok('Player actions: a click on a file of the archive puts the viewer back', m.back.gone && !m.back.paneClass && m.back.innerShown === 'visible' && !m.back.on, JSON.stringify(m.back));
     ok('Player actions: ...and so does the arrow to the next attachment', m.reopened && m.nav, JSON.stringify({ reopened: m.reopened, nav: m.nav }));
@@ -796,7 +810,9 @@ async function actsJumpView(data) {
         return out;
     }
     if (part === 'jump') {
-        // opened in logs.txt, from the chooser, with a search on the list
+        // opened in logs.txt, from the chooser, with a search on the list and the session rows hidden
+        const sess = el.querySelector('.jpa-cat[data-c="session"]');
+        if (sess) { sess.click(); }
         await search(el, 'warp');
         clickAt(rowNamed(el, /^Warped to Jita/));
         const pickLogs = el.querySelector('.jpa-pick button[data-f="logs.txt"]');
@@ -806,11 +822,13 @@ async function actsJumpView(data) {
         // the list opened again as it was left; a search finds a row by its lines too
         el = await openList();
         const shownNow = () => Array.prototype.filter.call(el.querySelectorAll('tbody tr.jpa-r'), (r) => getComputedStyle(r).display !== 'none').map((r) => r.textContent);
-        out.reopened = { q: el.querySelector('.jpa-q').value, shown: shownNow() };
+        const sessNow = el.querySelector('.jpa-cat[data-c="session"]');
+        out.reopened = { q: el.querySelector('.jpa-q').value, shown: shownNow(), session: sessNow ? sessNow.getAttribute('aria-pressed') : 'no button' };
         await search(el, 'conescan');
         out.reopened.byLine = shownNow();
         // opened in methodcalls.txt: one file, so no chooser
         await search(el, '');
+        out.reopened.sessionRows = Array.prototype.filter.call(el.querySelectorAll('tbody tr.jpa-c-session'), (r) => getComputedStyle(r).display !== 'none').length;
         rowNamed(el, /^Used the directional scanner/).cells[1].click();
         const noPick = !el.querySelector('.jpa-pick');
         const m2 = await until(() => markedLike(/ConeScan/));
@@ -888,6 +906,7 @@ function actsJumpChecks(m) {
     ok('Player actions: picking logs.txt opens it, the list closed, and the line is marked, scrolled to and visible (300 lines down)', l.listGone && l.loads === 1 && l.marks === 1 && !!l.row &&
         /StopWarpIndication Destination: Jita/.test(l.row.text) && l.row.onScreen && l.row.atRow && /gradient/.test(l.look), JSON.stringify(l));
     ok('Player actions: the list opens again as it was left, its search in it', m.reopened.q === 'warp' && m.reopened.shown.length >= 1 && m.reopened.shown.every((t) => /warp/i.test(t)), JSON.stringify(m.reopened));
+    ok('Player actions: ...and the kinds of row it hid still hidden', m.reopened.session === 'false' && m.reopened.sessionRows === 0, JSON.stringify(m.reopened));
     ok('Player actions: the search finds a row by the lines in its card (ConeScan)', m.reopened.byLine.length === 1 && /directional scanner/.test(m.reopened.byLine[0]), JSON.stringify(m.reopened.byLine));
     const c = m.inMc;
     ok('Player actions: a row read from methodcalls.txt only opens it at once, its line marked and visible', c.noPick && c.loads === 2 && !!c.row && /ConeScan/.test(c.row.text) && c.row.onScreen && c.row.atRow, JSON.stringify(c));
