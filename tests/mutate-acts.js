@@ -74,11 +74,11 @@ const muts = [
     [H, 'the hacking game is not one row', "        'hackingMgr::UsedUtilityElement': ['act', 'Played the hacking game'],", "        'hackingMgr::UsedUtilityElement': ['act', 'Used a utility in the hacking game'],"],
     [H, 'a call that only reads is listed', "        'search::QuickQuery': ['ui', 'Searched']\n", "        'search::QuickQuery': ['ui', 'Searched'],\n        'insuranceSvc::GetInsurancePrice': ['ui', 'Looked at insurance']\n"],
     [H, 'a kind\'s button does not count its rows', '        b.rows.forEach(function (r) { count[r.cat] = (count[r.cat] || 0) + 1; });', '        b.rows.forEach(function (r) { count[r.cat] = 1; });'],
-    [H, 'the marks get a button', "['ui', 'Windows'], ['no', 'Refused']],", "['ui', 'Windows'], ['no', 'Refused'], ['mark', 'Marks']],"],
+    [H, 'the marks get a button', "['ui', 'Windows'], ['no', 'Game messages']],", "['ui', 'Windows'], ['no', 'Game messages'], ['mark', 'Marks']],"],
     [H, 'a contract keeps the category it had', "            ev.push(A._row(t, 'market', 'Created a contract',", "            ev.push(A._row(t, 'act', 'Created a contract',"],
     [H, 'the directional scanner is not listed', "        'ConeScan': ['act', 'Used the directional scanner'],\n", ''],
     // ---- the list ----
-    [H, 'repeats are not folded', "            if (p && p.cat !== 'mark' && p.a === r.a && p.x === r.x && r.t - (p.end || p.t) <= 300000) {", '            if (false) {'],
+    [H, 'repeats are not folded', "            if (p && p.cat !== 'mark' && p.a === r.a && (p.fold ? p.fold === r.fold : p.x === r.x) && r.t - (p.end || p.t) <= 300000) {", '            if (false) {'],
     [H, 'nothing marks where methodcalls.txt starts', "            ev.push(A._row(out.mcFrom, 'mark', 'methodcalls.txt starts here', 'From here on the server calls are listed too: warp starts, d-scan, target locks, modules.'));\n            ev[ev.length - 1].first = true;\n", ''],
     [H, 'the mark sorts after what happened in its second', "(b.first ? 1 : 0) - (a.first ? 1 : 0) || ", ''],
     [H, 'Copy leaves out the days', "            if (day && day !== lastDay) { out.push('', day); lastDay = day; }\n            out.push(A._time(r.t)", '            out.push(A._time(r.t)'],

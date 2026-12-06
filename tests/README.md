@@ -50,9 +50,10 @@ left out); only an entry with New features brings up the What's new pill:
 - A backslash goes before any of `` \ ` * _ [ ] < > # ~ | & `` in an item (and before a `-` or `+` that starts one),
   so GitHub shows the item as JiTA does.
 - Every `@resource` line in `JiTA.user.js` (`CHANGELOG.md`, `settings-window.json`) ends in `?v=` and the same
-  version, so Tampermonkey fetches each file again. The data tables (`eve-places.json`, `eve-types.json`) are the
-  exception: their `?v=` is the table's own date (its `v`), which the release tool leaves alone, so a release that
-  does not change a table does not make every user download it again. `names-check.js` holds the two equal.
+  version, so Tampermonkey fetches each file again. The data tables (`eve-places.json`, `eve-types.json`,
+  `eve-messages.json`) are the exception: their `?v=` is the table's own date (its `v`), which the release tool leaves
+  alone, so a release that does not change a table does not make every user download it again. `names-check.js` and
+  `messages-check.js` hold the two equal.
 
 `release.js` does all of that in one go: it raises `@version`, sets every `?v=` and puts the entry at the top, dated
 today, each item escaped. Write the items as JiTA shows them, without backslashes:

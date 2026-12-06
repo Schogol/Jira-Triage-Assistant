@@ -97,7 +97,7 @@ for (let k = 0; k < W; k++) {
     fs.copyFileSync(path.join(REPO, 'JiTA.user.js'), path.join(root, 'JiTA.user.js'));
     fs.copyFileSync(path.join(REPO, 'CHANGELOG.md'), path.join(root, 'CHANGELOG.md'));   // the changelog the script reads (v3.52.2)
     fs.copyFileSync(path.join(REPO, 'settings-window.json'), path.join(root, 'settings-window.json'));   // the settings window's layout (v3.54.0)
-    ['eve-places.json', 'eve-types.json'].forEach((f) => { fs.copyFileSync(path.join(REPO, f), path.join(root, f)); });   // the names for IDs (v3.64.0)
+    ['eve-places.json', 'eve-types.json', 'eve-messages.json'].forEach((f) => { fs.copyFileSync(path.join(REPO, f), path.join(root, f)); });   // names for IDs, the game's messages (v3.64.0)
     fs.cpSync(DIR, path.join(root, 'tests'), { recursive: true, filter: (s) => !scratch(path.basename(s)) });
     copies.push(path.join(root, 'tests'));
 }

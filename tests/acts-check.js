@@ -159,7 +159,7 @@ const want = [
     '00:00:50 Tried to warp | No landing was logged after it: the warp was stopped, refused, or replaced by another warp.',
     '00:00:55 Warped to Vittenyn | Landed after 35 s, on autopilot',
     '00:01:40 Jumped through a stargate | From system 30002734 to system 30002731',
-    '00:02:00 The game refused (2 times) | TargetTooFar',
+    '00:02:00 The game said (2 times) | TargetTooFar',
     '00:03:06 Jumped through a wormhole | From system 30002731 to wormhole system 31001307',
     '00:03:30 Landed from a warp | No warp command from this client before it',
     '00:04:00 Went idle | No input for 5 min',
@@ -187,7 +187,7 @@ ok('every action, in order, as the list says it', firstOff < 0 && rows.length ==
 ok('the client\'s start, logged three times over, is one row', has(/Started the client/).length === 1, has(/Started the client/).length + ' rows');
 ok('the bug report window, two lines in one second, is one row', has(/bug report window/).length === 1, '');
 ok('a session change quoted in a stacktrace block is no action', !rows.some((r) => /60000001/.test(r)), has(/60000001/).join(' / '));
-ok('the exception blocks give no other rows (their session lines included)', has(/Error logged/).length === 1 && has(/The game refused/).length === 1, '');
+ok('the exception blocks give no other rows (their session lines included)', has(/Error logged/).length === 1 && has(/The game said/).length === 1, '');
 const jump = b.rows.find((r) => r.a === 'Jumped through a stargate');
 ok('a stargate jump carries the jump line, the request and the arrival (the client logs the jump before it sends the request, in the same second)',
     jump && jump.raw.length === 3 && /Stargate Jump from/.test(jump.raw[0].line) && /CmdStargateJump/.test(jump.raw[1].line) && /OnSessionChanged/.test(jump.raw[2].line) &&
@@ -196,7 +196,7 @@ const dock = b.rows.find((r) => r.x === 'Station 60010924');
 ok('docking and the dock are one row, both lines in its hover', dock && dock.raw.length === 2 && /Docking 60010924/.test(dock.raw[0].line), dock && dock.raw.map((x) => x.line).join(' / '));
 const warp = b.rows.find((r) => /^Warped to Fricoure/.test(r.a));
 ok('a warp carries its command and its landing', warp && warp.raw.length === 2 && /CmdWarpToStuff/.test(warp.raw[0].line) && /StopWarpIndication/.test(warp.raw[1].line), warp && warp.raw.map((x) => x.line).join(' / '));
-const refused = b.rows.find((r) => r.a === 'The game refused');
+const refused = b.rows.find((r) => r.a === 'The game said');
 ok('what the game refused: the message\'s name, what came with it in the hover, the last time in the fold', refused && /distance/.test(refused.hint) && A._time(refused.end) === '00:02:01',
     refused && refused.hint + ' / ' + refused.end);
 ok('a landing from before methodcalls.txt begins says nothing more, and its hover says why', (() => {
@@ -473,7 +473,7 @@ ok('...no buttons when the list is empty', A.view(A.build('', '')).indexOf('clas
 // ---- the view ----
 const text = A.text(b);
 ok('Copy: a line a row, under its day, with what it says', /^Player actions, from logs\.txt and methodcalls\.txt \(EVE time\)\n\nSat 21 Nov 2026\n23:58:50  Started the client  Version 24\.02, build 3724492\n/.test(text) &&
-    text.indexOf('\nSun 22 Nov 2026\n00:00:10  Undocked  Station 60011851\n') > 0 && text.indexOf('00:02:00  The game refused (2 times)  TargetTooFar') > 0, text.slice(0, 160));
+    text.indexOf('\nSun 22 Nov 2026\n00:00:10  Undocked  Station 60011851\n') > 0 && text.indexOf('00:02:00  The game said (2 times)  TargetTooFar') > 0, text.slice(0, 160));
 const html = A.view(b);
 ok('the HTML escapes what the files say (a destination holding a tag)', html.indexOf('<img src=x') < 0 && html.indexOf('&lt;img src=x onerror=alert(1)&gt;') > 0, '');
 ok('the HTML: a day row each day, a row each action, each with its place in the list and what the search looks through', (html.match(/class="jpa-day"/g) || []).length === 2 &&
@@ -496,8 +496,8 @@ ok('the hover card: each line by its parts, oldest first: the file, its time (a 
     tWarp.indexOf('<span class="jpa-tip-file">logs.txt</span><span class="jpa-tip-time">00:00:41</span><span class="jpa-tip-meta">svc::space · notice</span></div><div class="jpa-tip-msg">StopWarpIndication Destination: Fricoure IX - Asteroid Belt 1&lt;br&gt; autopilot = 0</div>') > 0 &&
     tWarp.indexOf('methodcalls.txt') < tWarp.indexOf('>logs.txt<'), tWarp);
 ok('...and what a click does: a row read from both files asks which', /<div class="jpa-tip-foot">Click to open it in methodcalls\.txt or logs\.txt<\/div>$/.test(tWarp), tWarp.slice(-120));
-const tRef = tipOf(/^The game refused/);
-ok('...why the row says what it says first, and how many there were, the last when', tRef.indexOf('<div class="jpa-tip-hint">With {\'distance\': 5000}</div><div class="jpa-tip-hint">2 times, the last at 00:02:01</div>') === 0, tRef.slice(0, 160));
+const tRef = tipOf(/^The game said/);
+ok('...why the row says what it says first, and how many there were, the last when', tRef.indexOf('<div class="jpa-tip-hint">Message TargetTooFar\nWith {\'distance\': 5000}</div><div class="jpa-tip-hint">2 times, the last at 00:02:01</div>') === 0, tRef.slice(0, 160));
 ok('...a warning\'s type in its colour, and one file only: a click opens that line', tRef.indexOf('<span class="jpa-tip-meta jpa-tip-warning">client::general · warning</span>') > 0 && /Click to open this line in logs\.txt<\/div>$/.test(tRef), tRef);
 const many = { a: 'x', hint: '', n: 1, raw: Array.from({ length: 9 }, (x, i) => ({ f: 'logs.txt', line: L('10:00:0' + i, 'f', 'notice', 'line ' + i + ' <b>' + (i === 0 ? 'z'.repeat(1300) : '')), k: 0 })) };
 const tMany = A.tip(many);
