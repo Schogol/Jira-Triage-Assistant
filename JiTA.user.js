@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name        Jira Triage Assistant
-// @version     3.63.0
+// @version     3.64.0
 // @author      ISD BH Schogol, ISD Tulwar
 // @description Adds a Translate, Assign to GM, Convert to Defect and Close button to Jira, parses Log Files submitted from the EVE client, suggests similar existing defects on bug reports, and (on a defect) lists the open bug reports that best match it, brings back Jira's detail view (the issue list beside the open issue), and reads + translates text you select in screenshot attachments (in-browser OCR)
 // @updateURL   https://github.com/Schogol/Jira-Triage-Assistant/raw/main/JiTA.user.js
@@ -11,8 +11,10 @@
 // @match       https://fenriscreations.atlassian.net/wiki*
 // @match       https://*.cdn.prod.atlassian-dev.net/*
 // @require     https://ajax.googleapis.com/ajax/libs/jquery/3.7.1/jquery.min.js#sha256=/JqT3SQfawRcv/BIHPThkBvs0OEvtFFmqPF/lYI/Cxo=
-// @resource    changelog https://raw.githubusercontent.com/Schogol/Jira-Triage-Assistant/main/CHANGELOG.md?v=3.63.0
-// @resource    settingswindow https://raw.githubusercontent.com/Schogol/Jira-Triage-Assistant/main/settings-window.json?v=3.63.0
+// @resource    changelog https://raw.githubusercontent.com/Schogol/Jira-Triage-Assistant/main/CHANGELOG.md?v=3.64.0
+// @resource    settingswindow https://raw.githubusercontent.com/Schogol/Jira-Triage-Assistant/main/settings-window.json?v=3.64.0
+// @resource    eveplaces https://raw.githubusercontent.com/Schogol/Jira-Triage-Assistant/main/eve-places.json?v=2026-12-06
+// @resource    evetypes https://raw.githubusercontent.com/Schogol/Jira-Triage-Assistant/main/eve-types.json?v=2026-12-06
 // @grant       GM_getResourceText
 // @grant       GM_addStyle
 // @grant       GM_getValue
@@ -3975,6 +3977,55 @@ JiTA.settingsview = {
 `
 };
 
+/* ---- Names for the game's ID numbers: solar systems, NPC stations, regions, factions, item types ----
+ * The logs give places and items as ID numbers. Their public names come in two tables Tampermonkey fetches with the script
+ * (@resource eveplaces, evetypes): eve-places.json ({ v, systems: { id: [name, security status, region] }, stations,
+ * regions, factions }) and eve-types.json ({ v, types }). Their ?v= is the table's own date (v), not the script's version,
+ * so a release that leaves a table alone leaves its copy alone too. A table is parsed the first time a name is asked of it.
+ * A script manager that hands over no table, and an ID a table lacks (a test server's), leave the number as it is. Single
+ * objects (ships, structures, gates) have no public names.
+ */
+JiTA.names = {
+    _tables: {},   // { resource: the parsed table, or null when there is none }
+    _table: function (res) {
+        var N = JiTA.names;
+        if (!(res in N._tables)) {
+            var t = null;
+            try {
+                var text = typeof GM_getResourceText === 'function' ? GM_getResourceText(res) : '';
+                t = text ? JSON.parse(text) : null;
+            } catch (e) { t = null; }
+            N._tables[res] = t && typeof t === 'object' ? t : null;
+        }
+        return N._tables[res];
+    },
+    _get: function (res, part, id) {
+        var t = JiTA.names._table(res), p = t && t[part];
+        return p && Object.prototype.hasOwnProperty.call(p, String(id)) ? p[String(id)] : null;
+    },
+    // A solar system as a row says it: its name with its security status and region; wormhole and Abyssal space say what
+    // they are, their names being codes. Null when the table does not know it.
+    system: function (id) {
+        var s = JiTA.names._get('eveplaces', 'systems', id), n = Number(id);
+        if (!s || !s[0]) { return null; }
+        if (n >= 31000000 && n < 32000000) { return s[0] + ' (wormhole system)'; }
+        if (n >= 32000000 && n < 33000000) { return s[0] + ' (Abyssal space)'; }
+        return s[0] + ' (' + JiTA.names.sec(s[1]).toFixed(1) + (s[2] ? ', ' + s[2] : '') + ')';
+    },
+    sec: function (v) { return Math.round(Number(v) * 10) / 10; },
+    // A system's security class: 'high', 'low' or 'null' (as the game rounds it), or '' when the table does not know it.
+    secClass: function (id) {
+        var s = JiTA.names._get('eveplaces', 'systems', id), n = Number(id);
+        if (!s || n >= 31000000) { return ''; }
+        var v = JiTA.names.sec(s[1]);
+        return v >= 0.5 ? 'high' : v > 0 ? 'low' : 'null';
+    },
+    station: function (id) { return JiTA.names._get('eveplaces', 'stations', id); },
+    region: function (id) { return JiTA.names._get('eveplaces', 'regions', id); },
+    faction: function (id) { return JiTA.names._get('eveplaces', 'factions', id); },
+    type: function (id) { return JiTA.names._get('evetypes', 'types', id); }
+};
+
 /* ---- Player actions: what the player did, read out of logs.txt and methodcalls.txt in igbr.zip ----
  * The igbr.zip viewer gets one more entry above logs.txt, "Player actions". A click downloads the report's igbr.zip once,
  * reads logs.txt and methodcalls.txt out of it (JiTA.profile.unzip) and lists what the player did, oldest first, in the
@@ -4332,6 +4383,34 @@ JiTA.acts = {
     },
 
     // ---- what a log line or a call says ----
+    // An ID in a row's text, marked until build() gives it its name (_named): k 's' a solar system, 't' or 'T' a station (the
+    // T starts a sentence), 'y' or 'Y' an item type; name: what the log line itself calls it (the autopilot names the system
+    // it jumps to).
+    MARK: String.fromCharCode(1),
+    _id: function (k, id, name) { var M = JiTA.acts.MARK; return M + k + id + (name ? '|' + name : '') + M; },
+    // A row's text with its IDs said: by their names when the tables know them (names), else as the log has them.
+    _say: function (s, names) {
+        var A = JiTA.acts, N = JiTA.names, M = A.MARK;
+        if (String(s || '').indexOf(M) < 0) { return s || ''; }
+        return String(s).replace(new RegExp(M + '([stTyY])(-?\\d+)(?:\\|([^' + M + ']*))?' + M, 'g'), function (m, k, id, name) {
+            var low = k.toLowerCase(), named = names && N ? (k === 's' ? N.system(id) : low === 't' ? N.station(id) : N.type(id)) : null;
+            if (named) { return named; }
+            if (k === 's') { return name ? name + ' (' + A._sys(id) + ')' : A._sys(id); }
+            var word = low === 't' ? 'station ' : 'item type ';
+            return (k !== low ? word.charAt(0).toUpperCase() + word.slice(1) : word) + id;
+        });
+    },
+    // A row's IDs given their names, once the list is built: what it says (x) and why (hint). num is x as the log has it,
+    // when the names changed it: the hover, the search and Copy keep the numbers. A jump from one kind of security space
+    // into another says so.
+    _named: function (r) {
+        var A = JiTA.acts, N = JiTA.names, x = A._say(r.x, true), num = A._say(r.x, false);
+        r.num = x !== num ? num : '';
+        r.x = x;
+        r.hint = A._say(r.hint, true);
+        var from = r.hop && N ? N.secClass(r.hop[0]) : '', to = r.hop && N ? N.secClass(r.hop[1]) : '';
+        if (from && to && from !== to) { r.hint = (r.hint ? r.hint + '\n' : '') + 'From ' + from + '-security into ' + to + '-security space.'; }
+    },
     // A place as the logs give it: an ID number, with what kind of place it is.
     _sys: function (id) {
         var n = Number(id);
@@ -4362,7 +4441,7 @@ JiTA.acts = {
     _multibuy: function (msg, t, raw) {
         var A = JiTA.acts, re = /\[typeID=(\d+), price=([\d.]+), qty=(\d+)\]/g, m, got = [], tot = /totalSum=([\d.]+)/.exec(msg);
         var isk = function (n) { return Number(n).toLocaleString('en-US', { maximumFractionDigits: 2 }) + ' ISK'; };
-        while ((m = re.exec(msg))) { got.push('item type ' + m[1] + ': ' + m[3] + ' at ' + isk(m[2])); }
+        while ((m = re.exec(msg))) { got.push(A._id('y', m[1]) + ': ' + m[3] + ' at ' + isk(m[2])); }
         var x = got.length + (got.length === 1 ? ' item type' : ' item types') + (tot ? ', ' + isk(tot[1]) : '');
         return A._row(t, 'market', 'Bought items with Multibuy', x, raw, got.slice(0, 12).join('\n') + (got.length > 12 ? '\nand ' + (got.length - 12) + ' more' : ''));
     },
@@ -4419,14 +4498,14 @@ JiTA.acts = {
             ch = A._change(m);
             if (ch.charid && !ch.charid[0] && ch.charid[1]) {   // logged in: where, in one row
                 var at = [];
-                if (ch.stationid && ch.stationid[1]) { at.push('station ' + ch.stationid[1]); }
+                if (ch.stationid && ch.stationid[1]) { at.push(A._id('t', ch.stationid[1])); }
                 if (ch.structureid && ch.structureid[1]) { at.push('structure ' + ch.structureid[1]); }
-                if (ch.solarsystemid2 && ch.solarsystemid2[1]) { at.push(A._sys(ch.solarsystemid2[1])); }
+                if (ch.solarsystemid2 && ch.solarsystemid2[1]) { at.push(A._id('s', ch.solarsystemid2[1])); }
                 ev.push(A._row(t, 'session', 'Logged in', at.length ? 'In ' + at.join(', ') : '', raw));
                 return;
             }
-            if (ch.stationid && !ch.stationid[0] && ch.stationid[1]) { ev.push(A._row(t, 'move', 'Docked', 'Station ' + ch.stationid[1], raw)); ev[ev.length - 1].dock = ch.stationid[1]; }
-            if (ch.stationid && ch.stationid[0] && !ch.stationid[1]) { ev.push(A._row(t, 'move', 'Undocked', 'Station ' + ch.stationid[0], raw)); ev[ev.length - 1].undock = 'station'; }
+            if (ch.stationid && !ch.stationid[0] && ch.stationid[1]) { ev.push(A._row(t, 'move', 'Docked', A._id('T', ch.stationid[1]), raw)); ev[ev.length - 1].dock = ch.stationid[1]; }
+            if (ch.stationid && ch.stationid[0] && !ch.stationid[1]) { ev.push(A._row(t, 'move', 'Undocked', A._id('T', ch.stationid[0]), raw)); ev[ev.length - 1].undock = 'station'; }
             if (ch.structureid && !ch.structureid[0] && ch.structureid[1]) { ev.push(A._row(t, 'move', 'Docked', 'Structure ' + ch.structureid[1], raw)); ev[ev.length - 1].dock = ch.structureid[1]; }
             if (ch.structureid && ch.structureid[0] && !ch.structureid[1]) { ev.push(A._row(t, 'move', 'Undocked', 'Structure ' + ch.structureid[0], raw)); ev[ev.length - 1].undock = 'structure'; }
             var sy = ch.solarsystemid2;
@@ -4499,7 +4578,7 @@ JiTA.acts = {
                 'The client changes local chat with the kind of space: wormhole space shows no one until they speak, some space has no local chat at all.'));        } else if (/^Opening bug reporting/.test(m)) {
             if (once('report')) { ev.push(A._row(t, 'mark', 'Opened the bug report window', '', raw)); }
         } else if ((r = /Fitting item as a result from item change <DBRow object \[(\d+)L?, (\d+)/.exec(m))) {
-            ev.push(A._row(t, 'fit', 'Fitting changed', 'Item type ' + r[2], raw));
+            ev.push(A._row(t, 'fit', 'Fitting changed', A._id('Y', r[2]), raw));
         }
     },
     // An exception block's row: what the game refused (a UserError, the message box the player saw), or an error.
@@ -4539,6 +4618,7 @@ JiTA.acts = {
         ev.forEach(function (e, i) { e.o = i; });
         ev.sort(function (a, b) { return a.t - b.t || (b.first ? 1 : 0) - (a.first ? 1 : 0) || a.o - b.o; });
         out.rows = A._fold(A._same(A._pair(ev, out.mcFrom)));
+        out.rows.forEach(A._named);
         return out;
     },
     // Commands with what they led to: a warp start or an acceleration gate with its landing, the lines of a jump with the new
@@ -4572,7 +4652,7 @@ JiTA.acts = {
         for (i = 0; i < ev.length; i++) {
             e = ev[i];
             if (e.k === 'sys' && !e.from) {   // the session's first system: after logging in
-                A._turn(e, 'move', 'Arrived in a system', 'In ' + A._sys(e.to), 'The first system of this session: after logging in, for example.');
+                A._turn(e, 'move', 'Arrived in a system', 'In ' + A._id('s', e.to), 'The first system of this session: after logging in, for example.');
                 prev = i;
             } else if (e.k === 'sys') {
                 A._jump(ev, i, prev);
@@ -4580,7 +4660,7 @@ JiTA.acts = {
             } else if (e.k === 'docking' || e.k === 'dockcmd') {   // the docking line (stations) and the request (both kinds)
                 var dock = A._after(ev, i, function (q) { return q.k === 'row' && q.dock && (e.k === 'dockcmd' || q.dock === e.id); }), out = null;
                 if (dock) { dock.raw = e.raw.concat(dock.raw); e.k = 'gone'; }
-                else if (e.k === 'docking') { A._turn(e, 'move', 'Docking', 'Station ' + e.id); }
+                else if (e.k === 'docking') { A._turn(e, 'move', 'Docking', A._id('T', e.id)); }
                 else if (e.name === 'structureDocking::Dock' && (out = A._undockAfter(ev, i))) {
                     A._turn(e, 'move', 'Docked', out.x, 'The client logs no line when it docks at a structure: the undock from it at ' + A._time(out.t) + ' shows where.');
                 }
@@ -4591,7 +4671,7 @@ JiTA.acts = {
             }
         }
         ev.forEach(function (x) {   // what is left over
-            if (x.k === 'gate' || x.k === 'wh') { A._turn(x, 'move', x.k === 'gate' ? 'Jumped through a stargate' : 'Jumped through a wormhole', 'From ' + A._sys(x.from) + ', no arrival logged'); }
+            if (x.k === 'gate' || x.k === 'wh') { A._turn(x, 'move', x.k === 'gate' ? 'Jumped through a stargate' : 'Jumped through a wormhole', 'From ' + A._id('s', x.from) + ', no arrival logged'); }
             else if (x.k === 'gatecmd') { A._turn(x, 'move', 'Asked to jump through a stargate', 'No jump was logged after it'); }
             else if (x.k === 'bridgecmd') { A._turn(x, 'move', 'Asked to jump through a jump bridge', 'No jump was logged after it'); }
             else if (x.k === 'whcmd') { A._turn(x, 'move', 'Asked to jump through a wormhole', 'No jump was logged after it'); }
@@ -4668,15 +4748,16 @@ JiTA.acts = {
         }
         var bridge = got.some(function (q) { return q.k === 'bridgecmd'; });
         var kind = function (q) { return q.k === 'apjump' && bridge ? 'bridge' : A.JUMPS[q.k]; };   // the autopilot takes jump bridges too
-        var from = 'From ' + A._sys(e.from) + ' to ';
+        var from = 'From ' + A._id('s', e.from) + ' to ';
+        e.hop = [e.from, e.to];
         if (!near) {
-            A._turn(e, 'move', 'Arrived in another system', from + A._sys(e.to), 'No jump was logged before it: a jump clone, for example, or an Abyssal gate or a shipcaster before methodcalls.txt begins.');
+            A._turn(e, 'move', 'Arrived in another system', from + A._id('s', e.to), 'No jump was logged before it: a jump clone, for example, or an Abyssal gate or a shipcaster before methodcalls.txt begins.');
             return;
         }
         var g = kind(near), mine = got.filter(function (q) { return kind(q) === g; }).reverse(), ap = null, named = null;   // oldest first
         mine.forEach(function (q) { if (q.k === 'apjump') { ap = q; } if (q.a) { named = q; } q.k = 'gone'; });
         e.raw = [].concat.apply([], mine.map(function (q) { return q.raw; })).concat(e.raw);
-        A._turn(e, 'move', named ? named.a : A.JUMP_ROW[g], from + (ap ? ap.name + ' (' + A._sys(e.to) + '), on autopilot' : A._sys(e.to)), named ? named.hint : '');
+        A._turn(e, 'move', named ? named.a : A.JUMP_ROW[g], from + (ap ? A._id('s', e.to, ap.name) + ', on autopilot' : A._id('s', e.to)), named ? named.hint : '');
     },
     // A ship change as one row: in space the client logs it twice (the ego line, the fitting's lines), docked once (the
     // fitting's). Said by what came before it: boarding, ejecting, a self-destruct; with none of them, a ship change in
@@ -4731,7 +4812,7 @@ JiTA.acts = {
             parts.sort(function (a, b) { return a.t - b.t || a.o - b.o; });
             d.raw = [].concat.apply([], parts.map(function (q) { return q.raw; })).filter(function (s, k, all) { return all.indexOf(s) === k; });   // the station and the system: one line
             parts.forEach(function (q) { q.k = 'gone'; });
-            var at = [dk ? dk.x.charAt(0).toLowerCase() + dk.x.slice(1) : '', sy ? A._sys(sy.to) : ''].filter(function (s) { return !!s; });
+            var at = [dk ? (/^Structure /.test(dk.x) ? 'structure ' + dk.dock : A._id('t', dk.dock)) : '', sy ? A._id('s', sy.to) : ''].filter(function (s) { return !!s; });
             A._turn(d, 'move', 'Lost the capsule', at.length ? 'Woke up in ' + at.join(', ') : '', 'The client plays the death scene when the capsule is destroyed: the player wakes up in a clone.');
         });
     },
@@ -4769,7 +4850,7 @@ JiTA.acts = {
         b.rows.forEach(function (r, i) {
             var day = b.dated ? A._day(r.t) : '';
             if (day && day !== lastDay) { rows += '<tr class="jpa-day"><td colspan="3">' + H(day) + '</td></tr>'; lastDay = day; }
-            var q = [r.hint].concat(r.raw.map(function (s) { return s.f + ' ' + s.line; })).join(' ');
+            var q = [r.hint].concat(r.num ? [r.num] : [], r.raw.map(function (s) { return s.f + ' ' + s.line; })).join(' ');
             rows += '<tr class="jpa-r jpa-c-' + r.cat + (r.raw.length ? ' jpa-go' : '') + '" data-i="' + i + '" data-q="' + H(q) + '"><td class="jpa-time">' + A._time(r.t) + '</td><td class="jpa-a">' + H(r.a) +
                 (r.n > 1 ? '<span class="jpa-n">' + r.n + ' times</span>' : '') + '</td><td class="jpa-x">' + H(r.x) + '</td></tr>';
         });
@@ -4791,7 +4872,7 @@ JiTA.acts = {
         data.rows.forEach(function (r) {
             var day = data.dated ? A._day(r.t) : '';
             if (day && day !== lastDay) { out.push('', day); lastDay = day; }
-            out.push(A._time(r.t) + '  ' + A._what(r) + (r.x ? '  ' + r.x : ''));
+            out.push(A._time(r.t) + '  ' + A._what(r) + (r.x ? '  ' + r.x : '') + (r.num ? '  [' + r.num + ']' : ''));
         });
         return out.join('\n');
     },
@@ -4882,6 +4963,7 @@ JiTA.acts = {
     tip: function (r) {
         var A = JiTA.acts, H = JiTA.settingsview.esc, out = '', lines = r.raw || [], shown = lines.slice(0, A.TIP_LINES), files = A._files(r);
         if (r.hint) { out += '<div class="jpa-tip-hint">' + H(r.hint) + '</div>'; }
+        if (r.num) { out += '<div class="jpa-tip-hint jpa-tip-num">As the log has it: ' + H(r.num) + '</div>'; }
         if (r.n > 1) { out += '<div class="jpa-tip-hint">' + r.n + ' times, the last at ' + A._time(r.end) + '</div>'; }
         if (shown.length) {
             out += '<div class="jpa-tip-lines">' + shown.map(A._tipLine).join('') +

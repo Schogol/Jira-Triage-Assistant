@@ -87,6 +87,10 @@ ok('patch raises the last digit', r.status === 0 && ver(r.src) && ver(r.src).joi
 ok('...and the changelog @resource asks for the same version', res(r.src) === P, String(res(r.src)));
 const d1 = changed(SRC0, r.src);
 ok('...and so does every other @resource, so none keeps an older copy', NRES >= 2 && resAll(r.src).every((x) => x === P), resAll(r.src).join(' '));
+const DATED_SRC = SRC0.replace(/^(\/\/ @resource\s+\S+\s+\S+\?v=)\S+/m, '$12026-12-06');   // the first @resource, as a data table dated by its own day
+const rd = run(['patch', '--fix', 'x', '--date', LATER], { src: DATED_SRC });
+ok('...but a data table\'s @resource keeps its own date (its copy is not fetched again for a release that leaves it)', rd.status === 0 && resAll(rd.src)[0] === '2026-12-06' &&
+    resAll(rd.src).slice(1).every((x) => x === P), rd.out + ' ' + resAll(rd.src).join(' '));
 ok('...changing no other line of the script', d1.length === 1 + NRES && /^\/\/ @version/.test(d1[0][2]) && d1.slice(1).every((d) => /^\/\/ @resource/.test(d[2])), JSON.stringify(d1.slice(0, 4)).slice(0, 300));
 const at = MD0.indexOf('## ' + CUR + ' ('), i1 = r.md.indexOf('## ' + P + ' ('), i2 = r.md.indexOf('## ' + CUR + ' (');
 ok('...and only adding its entry to the changelog, right above the newest one', at > 0 && i1 === at && i2 > i1 && r.md.slice(0, i1) + r.md.slice(i2) === MD0, i1 + ' / ' + at + ' / ' + i2);

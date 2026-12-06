@@ -14,6 +14,13 @@ with JiTA.changelog.parse; tests/changelog-check.js fails the build on any line 
 node tests/release.js patch --fix "..." (or minor --feature "...") does the first three: see tests/README.md.
 -->
 
+## 3.64.0 (2026-12-06)
+
+### New features
+
+- Player actions names places and items: systems with their security status and region, stations and item types. The numbers stay in the hover, the search and Copy.
+- A jump in Player actions from one kind of security space into another (high, low or null) says so in its hover.
+
 ## 3.63.0 (2026-12-06)
 
 ### New features

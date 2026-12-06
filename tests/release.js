@@ -21,6 +21,7 @@ const DASHES = String.fromCharCode(0x2013, 0x2014);   // en and em dash, which n
 const VERSION_RE = /^(\/\/ @version[ \t]+)(\d+)\.(\d+)\.(\d+)[ \t]*$/m;
 const RESOURCE_RE = /^(\/\/ @resource[ \t]+changelog[ \t]+\S+\?v=)(\S+)[ \t]*$/m;
 const RESOURCES_RE = /^(\/\/ @resource[ \t]+\S+[ \t]+\S+\?v=)(\S+)[ \t]*$/gm;   // every file Tampermonkey fetches with the script
+const DATED = /^\d{4}-\d{2}-\d{2}$/;   // a data table's ?v= is its own date (eve-places.json, ...): a release leaves it, and so its copy
 const HEADING_RE = /^## (\d+(?:\.\d+)+) \((\d{4}-\d{2}-\d{2})\)\r?$/m;
 
 function stop(msg) { const e = new Error(msg); e.refused = true; throw e; }
@@ -115,7 +116,7 @@ function release(argv, files) {
 
     // ---- JiTA.user.js: @version and every @resource's ?v= (a resource left at the old ?v= stays the old copy) ----
     if (!RESOURCE_RE.test(src)) { stop(path.basename(SRC) + ' has no "// @resource changelog ...?v=" line'); }
-    const srcOut = src.replace(VERSION_RE, (m, head) => head + v).replace(RESOURCES_RE, (m, head) => head + v);
+    const srcOut = src.replace(VERSION_RE, (m, head) => head + v).replace(RESOURCES_RE, (m, head, was) => (DATED.test(was) ? m : head + v));
 
     const what = [features.length && features.length + ' feature' + (features.length > 1 ? 's' : ''),
         fixes.length && fixes.length + ' fix' + (fixes.length > 1 ? 'es' : '')].filter(Boolean).join(' and ');
@@ -126,7 +127,7 @@ function release(argv, files) {
     }
     fs.writeFileSync(SRC, srcOut);
     fs.writeFileSync(MD, mdOut);
-    said.push(path.basename(SRC) + ': @version ' + cur.join('.') + ' -> ' + v + ', and every @resource asks for ?v=' + v);
+    said.push(path.basename(SRC) + ': @version ' + cur.join('.') + ' -> ' + v + ', and every @resource asks for ?v=' + v + ' (a data table keeps its own date)');
     said.push(path.basename(MD) + ': ## ' + v + ' (' + date + ') at the top, ' + what);
     return said;
 }
