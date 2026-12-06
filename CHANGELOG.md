@@ -14,6 +14,17 @@ with JiTA.changelog.parse; tests/changelog-check.js fails the build on any line 
 node tests/release.js patch --fix "..." (or minor --feature "...") does the first three: see tests/README.md.
 -->
 
+## 3.63.0 (2026-12-06)
+
+### New features
+
+- Player actions lists much more of what the player did: items moved, ammo, drones, probes, fittings, skills, the market, industry, fleet, mail and agent conversations.
+- Player actions has a button for each kind of row in its top bar: click one to hide those rows, click it again to show them.
+
+### Fixed issues
+
+- A contract or a Multibuy in Player actions is one row with what logs.txt says about it, and a Multibuy row says what was bought in its hover.
+
 ## 3.62.0 (2026-12-06)
 
 ### New features

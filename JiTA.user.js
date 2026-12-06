@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name        Jira Triage Assistant
-// @version     3.62.0
+// @version     3.63.0
 // @author      ISD BH Schogol, ISD Tulwar
 // @description Adds a Translate, Assign to GM, Convert to Defect and Close button to Jira, parses Log Files submitted from the EVE client, suggests similar existing defects on bug reports, and (on a defect) lists the open bug reports that best match it, brings back Jira's detail view (the issue list beside the open issue), and reads + translates text you select in screenshot attachments (in-browser OCR)
 // @updateURL   https://github.com/Schogol/Jira-Triage-Assistant/raw/main/JiTA.user.js
@@ -11,8 +11,8 @@
 // @match       https://fenriscreations.atlassian.net/wiki*
 // @match       https://*.cdn.prod.atlassian-dev.net/*
 // @require     https://ajax.googleapis.com/ajax/libs/jquery/3.7.1/jquery.min.js#sha256=/JqT3SQfawRcv/BIHPThkBvs0OEvtFFmqPF/lYI/Cxo=
-// @resource    changelog https://raw.githubusercontent.com/Schogol/Jira-Triage-Assistant/main/CHANGELOG.md?v=3.62.0
-// @resource    settingswindow https://raw.githubusercontent.com/Schogol/Jira-Triage-Assistant/main/settings-window.json?v=3.62.0
+// @resource    changelog https://raw.githubusercontent.com/Schogol/Jira-Triage-Assistant/main/CHANGELOG.md?v=3.63.0
+// @resource    settingswindow https://raw.githubusercontent.com/Schogol/Jira-Triage-Assistant/main/settings-window.json?v=3.63.0
 // @grant       GM_getResourceText
 // @grant       GM_addStyle
 // @grant       GM_getValue
@@ -3993,7 +3993,8 @@ JiTA.settingsview = {
  * never read as actions: a block can quote a session change.
  * Hovering a row shows a card: why the row says what it says, then each line it was read from, by its parts. A click on a
  * row opens the file of its line in the viewer at that line, marked (go); a row read from both files asks which first. The
- * list opens again where it was left.
+ * list opens again where it was left. A button in its top bar for each kind of row (moves, items, market and so on, CATS)
+ * hides that kind or shows it again.
  */
 JiTA.acts = {
     TOP: 75,                 // px: where the viewer starts a file, below its top bar; the list fills the pane from there
@@ -4055,19 +4056,182 @@ JiTA.acts = {
         'CmdGotoDirection': ['move', 'Flew in a direction'],
         'CmdGotoPoint': ['move', 'Flew to a point'],
         'CmdSetSpeedFraction': ['move', 'Changed speed'],
+        'GotoLocation': ['move', 'Flew to a mission location'],
+        'CmdGotoBookmark': ['move', 'Flew to a bookmark'],
+        'CmdSteerDirection': ['move', 'Steered by hand'],
+        'SafeLogoff': ['session', 'Asked for a safe log off'],
+        'userSvc::UserLogOffCharacter': ['session', 'Logged the character off'],
+        // the ship, its modules, drones, fighters, targets, scanning
         'ConeScan': ['act', 'Used the directional scanner'],
         'AddTarget': ['act', 'Locked a target'],
+        'RemoveTarget': ['act', 'Unlocked a target'],
+        'RemoveTargets': ['act', 'Unlocked targets'],
+        'ClearTargets': ['act', 'Unlocked all targets'],
         'Activate': ['act', 'Turned a module on'],
         'Deactivate': ['act', 'Turned a module off'],
+        'LoadAmmo': ['act', 'Loaded ammo'],
+        'UnloadAmmo': ['act', 'Unloaded ammo'],
+        'Overload': ['act', 'Overheated a module'],
+        'StopOverload': ['act', 'Stopped overheating a module'],
+        'OverloadRack': ['act', 'Overheated a rack'],
+        'StopOverloadRack': ['act', 'Stopped overheating a rack'],
+        'SetModuleOnline': ['act', 'Put a module online'],
+        'TakeModuleOffline': ['act', 'Put a module offline'],
+        'LinkAllWeapons': ['act', 'Grouped all weapons'],
+        'LinkWeapons': ['act', 'Grouped weapons'],
+        'UnlinkModule': ['act', 'Ungrouped a weapon'],
+        'UnlinkAllModules': ['act', 'Ungrouped all weapons'],
+        'DestroyWeaponBank': ['act', 'Ungrouped a weapon group'],
+        'InitiateModuleRepair': ['act', 'Started repairing a module with nanite paste'],
+        'InitiateModuleRepairMany': ['act', 'Started repairing modules with nanite paste'],
+        'StopModuleRepair': ['act', 'Stopped a module repair'],
+        'shipStanceMgr::SetShipStance': ['act', 'Changed the ship\'s mode'],
         'CmdEngage': ['act', 'Sent drones to attack'],
         'CmdReturnBay': ['act', 'Recalled drones'],
         'CmdReturnAndOrbit': ['act', 'Called drones back'],
         'CmdAbandonDrone': ['act', 'Abandoned a drone'],
-        'Invite': ['act', 'Invited someone to the fleet'],
-        'fleetObjectHandler::CreateFleet': ['act', 'Created a fleet'],
-        'contractProxy::AcceptContract': ['act', 'Accepted a contract'],
-        'accessGroupBookmarkMgr::UpdateBookmark': ['act', 'Edited a bookmark']
+        'LaunchDrones': ['act', 'Launched drones'],
+        'ScoopDrone': ['act', 'Scooped a drone'],
+        'fighterMgr::LaunchFightersFromTubes': ['act', 'Launched fighters'],
+        'fighterMgr::RecallFightersToTubes': ['act', 'Recalled fighters'],
+        'fighterMgr::CmdActivateAbilitySlots': ['act', 'Turned a fighter ability on'],
+        'fighterMgr::CmdDeactivateAbilitySlots': ['act', 'Turned a fighter ability off'],
+        'fighterMgr::ExecuteMovementCommandOnFighters': ['act', 'Moved fighters'],
+        'LaunchProbes': ['act', 'Launched scan probes'],
+        'RecoverProbes': ['act', 'Recalled scan probes'],
+        'ReconnectToLostProbes': ['act', 'Reconnected to lost probes'],
+        'RequestScans': ['act', 'Scanned with probes'],
+        'BookmarkScanResult': ['act', 'Bookmarked a scan result'],
+        'miningScanMgr::perform_scan': ['act', 'Used a survey or mining scanner'],
+        'hackingMgr::ClickedOnTile': ['act', 'Played the hacking game'],   // one text for the game's clicks, so a game folds into one row
+        'hackingMgr::UsedUtilityElement': ['act', 'Played the hacking game'],
+        'hackingMgr::UsedUtilityElementOnVirus': ['act', 'Played the hacking game'],
+        'BookmarkLocation': ['act', 'Saved a location'],
+        'accessGroupBookmarkMgr::BookmarkStaticLocation': ['act', 'Saved a location'],
+        'accessGroupBookmarkMgr::UpdateBookmark': ['act', 'Edited a bookmark'],
+        'accessGroupBookmarkMgr::DeleteBookmarks': ['act', 'Deleted bookmarks'],
+        'structureControl::TakeControl': ['act', 'Took control of a structure'],
+        'structureControl::ReleaseControl': ['act', 'Released control of a structure'],
+        'LeaveShip': ['act', 'Left the ship'],
+        'dogmaIM::CreateNewbieShip': ['act', 'Took a free corvette'],
+        'UseBooster': ['act', 'Used a booster'],
+        'InjectImplant': ['act', 'Plugged in an implant'],
+        'InstallCloneInStation': ['act', 'Installed a jump clone'],
+        'InstallCloneInStructure': ['act', 'Installed a jump clone'],
+        'home_station::set_home_station': ['act', 'Changed the home station'],
+        'home_station::self_destruct_clone': ['act', 'Self-destructed the clone'],
+        'ProjectDiscovery::post_classification': ['act', 'Submitted a Project Discovery sample'],
+        'paperDollServer::UpdateExistingCharacterLimited': ['act', 'Saved a change to the character\'s look'],
+        'publicQaToolsServer::SlashCmd': ['act', 'Ran a slash command'],
+        // items
+        'Add': ['inv', 'Moved an item'],
+        'MultiAdd': ['inv', 'Moved items'],
+        'MultiMerge': ['inv', 'Stacked items onto each other'],
+        'StackAll': ['inv', 'Stacked all items'],
+        'Drop': ['inv', 'Launched an item into space'],
+        'Jettison': ['inv', 'Jettisoned items'],
+        'Scoop': ['inv', 'Scooped an object into the hold'],
+        'CmdAbandonLoot': ['inv', 'Abandoned loot'],
+        'TrashItems': ['inv', 'Trashed items'],
+        'repackagingSvc::RepackageItems': ['inv', 'Repackaged items'],
+        'AssembleCargoContainer': ['inv', 'Assembled a container'],
+        'Reprocess': ['inv', 'Reprocessed items'],
+        'inSpaceCompressionMgr::CompressItemInSpace': ['inv', 'Compressed items in space'],
+        'structureCompressionMgr::CompressItemInStructure': ['inv', 'Compressed items in a structure'],
+        'structureCargoDelivery::DropOffItems': ['inv', 'Dropped items off at a structure'],
+        'structureDeliveries::Deliver': ['inv', 'Delivered items to a character'],
+        'crateService::OpenCrate': ['inv', 'Opened a crate'],
+        'crateService::ClaimLoot': ['inv', 'Took the content of a crate'],
+        'crateService::ClaimLootFromCrateStack': ['inv', 'Took the content of a stack of crates'],
+        'crateService::ClaimSkillBundle': ['inv', 'Claimed a skill bundle'],
+        'userSvc::ClaimRedeemTokens': ['inv', 'Redeemed items'],
+        'seasonalLoginCampaignManager::claim_reward': ['inv', 'Claimed a login reward'],
+        'loginCampaignManager::claim_reward': ['inv', 'Claimed a login reward'],
+        'seasonManager::claim_challenge_rewards': ['inv', 'Claimed an event reward'],
+        'seasonManager::claim_goal_reward': ['inv', 'Claimed an event reward'],
+        'milestoneMgr::ClaimRewards': ['inv', 'Claimed a milestone reward'],
+        // fitting
+        'FitFitting': ['fit', 'Fitted a saved fitting'],
+        'StripFitting': ['fit', 'Stripped the fitting'],
+        'charFittingMgr::SaveFitting': ['fit', 'Saved a fitting'],
+        'charFittingMgr::UpdateFitting': ['fit', 'Edited a saved fitting'],
+        'charFittingMgr::DeleteFitting': ['fit', 'Deleted a saved fitting'],
+        'corpFittingMgr::SaveFitting': ['fit', 'Saved a corporation fitting'],
+        'shipCosmeticsMgr::ApplySkinToShip': ['fit', 'Applied a SKIN to the ship'],
+        'shipCosmeticsMgr::ActivateSkinLicense': ['fit', 'Activated a SKIN license'],
+        // skills
+        'InjectSkillIntoBrain': ['skill', 'Injected a skill book'],
+        'PurchaseSkills': ['skill', 'Bought skills'],
+        'SaveNewQueue': ['skill', 'Saved the skill queue'],
+        'AbortTraining': ['skill', 'Paused training'],
+        'ApplyFreeSkillPoints': ['skill', 'Applied unallocated skill points'],
+        'ApplyFreeSkillPointsToQueue': ['skill', 'Applied unallocated skill points to the queue'],
+        'ApplyFreeSkillPointsToSkills': ['skill', 'Applied unallocated skill points to skills'],
+        'ExtractSkills': ['skill', 'Extracted skills'],
+        'expertSystemMgr::ConsumeExpertSystem': ['skill', 'Activated an expert system'],
+        // the market, ISK, trades, contracts
+        'marketProxy::PlaceBuyOrder': ['market', 'Placed a buy order or bought an item'],
+        'marketProxy::PlaceMultiSellOrder': ['market', 'Sold items'],
+        'marketProxy::BuyMultipleItems': ['market', 'Bought items with Multibuy'],
+        'marketProxy::ModifyCharOrder': ['market', 'Changed a market order'],
+        'storeManager::buy_offer': ['market', 'Bought an offer in the New Eden Store'],
+        'LPStoreMgr::TakeOfferForCharacter': ['market', 'Took an LP store offer'],
+        'account::GiveCash': ['market', 'Gave ISK to someone'],
+        'account::GiveCashFromCorpAccount': ['market', 'Gave ISK from a corporation wallet'],
+        'WithdrawPlexFromVault': ['market', 'Took PLEX out of the vault'],
+        'DepositPlexToVault': ['market', 'Put PLEX into the vault'],
+        'trademgr::InitiateTrade': ['market', 'Started a trade with a player'],
+        'MakeOffer': ['market', 'Changed the offer in a trade'],
+        'contractProxy::CreateContract': ['market', 'Created a contract'],   // logs.txt has it too, with its price: one row (_same)
+        'contractProxy::DeleteContract': ['market', 'Deleted a contract'],
+        'contractProxy::SearchContracts': ['market', 'Searched contracts'],
+        'contractProxy::AcceptContract': ['market', 'Accepted a contract'],
+        'raffleProxy::BuyTicket': ['market', 'Bought a HyperNet ticket'],
+        'raffleProxy::BuyRandomTickets': ['market', 'Bought random HyperNet tickets'],
+        'raffleProxy::AwardItem': ['market', 'Claimed a HyperNet prize'],
+        // industry and planets
+        'industryManager::InstallJob': ['industry', 'Started an industry job'],
+        'industryManager::CompleteJob': ['industry', 'Delivered an industry job'],
+        'industryManager::CompleteManyJobs': ['industry', 'Delivered industry jobs'],
+        'UserUpdateNetwork': ['industry', 'Submitted changes to a planet colony'],
+        'ImportExportWithPlanet': ['industry', 'Moved goods to or from a planet'],
+        // fleet
+        'fleetObjectHandler::CreateFleet': ['fleet', 'Created a fleet'],
+        'Invite': ['fleet', 'Invited someone to the fleet'],
+        'MassInvite': ['fleet', 'Invited several players to the fleet'],
+        'LeaveFleet': ['fleet', 'Left the fleet'],
+        'MoveMember': ['fleet', 'Moved a fleet member'],
+        'fleetProxy::ApplyToJoinFleet': ['fleet', 'Asked to join a fleet'],
+        'fleetProxy::AddFleetFinderAdvert': ['fleet', 'Advertised the fleet'],
+        'fleetMgr::BroadcastToBubble': ['fleet', 'Sent a fleet broadcast'],
+        'fleetMgr::AddToWatchlist': ['fleet', 'Added someone to the watch list'],
+        'fleetMgr::RemoveFromWatchlist': ['fleet', 'Removed someone from the watch list'],
+        'CmdFleetRegroup': ['fleet', 'Ordered a fleet regroup'],
+        'CmdFleetTagTarget': ['fleet', 'Tagged a target for the fleet'],
+        'SetTakesFleetWarp': ['fleet', 'Changed the fleet warp exemption'],
+        // mail, chat, contacts, notifications
+        'mailMgr::SendMail': ['social', 'Sent a mail'],
+        'mailMgr::GetBody': ['social', 'Opened a mail'],
+        'mailMgr::MoveToTrash': ['social', 'Trashed a mail'],
+        'XmppChatMgr::CreatePrivateChannel': ['social', 'Started a private conversation'],
+        'charMgr::AddContact': ['social', 'Added a contact'],
+        'charMgr::BlockOwners': ['social', 'Blocked someone'],
+        'charMgr::UnblockOwners': ['social', 'Unblocked someone'],
+        'charMgr::SetNote': ['social', 'Edited a note on a character'],
+        'charMgr::SetCharacterDescription': ['social', 'Edited the character\'s bio'],
+        'userSvc::ReportISKSpammer': ['social', 'Reported an ISK spammer'],
+        'notificationMgr::MarkAllAsProcessed': ['social', 'Marked all notifications as read'],
+        'notificationMgr::DeleteAllNotifications': ['social', 'Deleted all notifications'],
+        'DoAction': ['mission', 'Chose an option in an agent conversation'],
+        'search::Query': ['ui', 'Searched'],
+        'search::QuickQuery': ['ui', 'Searched']
     },
+    // The kinds of row, in the order of the buttons that show or hide them: [category, the button's text]. Errors have Hide
+    // errors; the marks where a file starts always show.
+    CATS: [['move', 'Moves'], ['session', 'Session'], ['act', 'Actions'], ['fit', 'Fitting'], ['inv', 'Items'], ['skill', 'Skills'], ['market', 'Market'],
+        ['industry', 'Industry'], ['fleet', 'Fleet'], ['social', 'Social'], ['mission', 'Missions'], ['ui', 'Windows'], ['no', 'Refused']],
+    // Rows of one action read from both files: the log's row keeps what it says, the call's line goes into its hover (_same).
+    SAME: ['Created a contract', 'Bought items with Multibuy'],
     // The client's log line of a jump to a cyno or through a fleet member's bridge, written as it asks for the jump: [the
     // line, which of its numbers is the system it leads to (0: none), what the row says, why].
     CYNO: [
@@ -4191,6 +4355,29 @@ JiTA.acts = {
     _dest: function (text) {
         return String(text || '').replace(/<br\s*\/?>/gi, ' ').replace(/^\s+|\s+$/g, '').replace(/^[^:：]{1,30}[:：]\s*/, '');
     },
+    // Local chat's kinds, as the client names them when it changes local chat.
+    LOCAL: { local: 'Local', wormhole: 'wormhole (delayed)', nolocal: 'none', triglavian: 'Triglavian' },
+    // A Multibuy line: what was bought, how many of each at what price, and the total. The row of the Multibuy call is the
+    // same action and goes into this one (_same).
+    _multibuy: function (msg, t, raw) {
+        var A = JiTA.acts, re = /\[typeID=(\d+), price=([\d.]+), qty=(\d+)\]/g, m, got = [], tot = /totalSum=([\d.]+)/.exec(msg);
+        var isk = function (n) { return Number(n).toLocaleString('en-US', { maximumFractionDigits: 2 }) + ' ISK'; };
+        while ((m = re.exec(msg))) { got.push('item type ' + m[1] + ': ' + m[3] + ' at ' + isk(m[2])); }
+        var x = got.length + (got.length === 1 ? ' item type' : ' item types') + (tot ? ', ' + isk(tot[1]) : '');
+        return A._row(t, 'market', 'Bought items with Multibuy', x, raw, got.slice(0, 12).join('\n') + (got.length > 12 ? '\nand ' + (got.length - 12) + ' more' : ''));
+    },
+    // Rows of one action read from both files, as one (SAME): the call's line goes into the log row's hover.
+    _same: function (rows) {
+        var A = JiTA.acts;
+        rows.forEach(function (r) {
+            if (A.SAME.indexOf(r.a) < 0 || r.raw.length !== 1 || r.raw[0].f !== 'methodcalls.txt') { return; }
+            var to = rows.filter(function (q) { return q.a === r.a && !q.gone && q.raw[0] && q.raw[0].f === 'logs.txt' && Math.abs(q.t - r.t) <= A.NEAR; })[0];
+            if (!to) { return; }
+            to.raw = r.t <= to.t ? r.raw.concat(to.raw) : to.raw.concat(r.raw);
+            r.gone = true;
+        });
+        return rows.filter(function (r) { return !r.gone; });
+    },
     // The autopilot goes off when the player steers by hand: the client logs the command it was given, with its arguments.
     _apHand: function (why) {
         var m = /^(GotoDirection|GotoPoint)\b/.exec(why || '');
@@ -4302,11 +4489,17 @@ JiTA.acts = {
             ev.push({ t: t, k: 'land', dest: A._dest(r[1]), auto: r[2] !== '0', raw: [raw] });
         } else if (/^CreateContract\b/.test(m)) {
             r = /'price': (\d+(?:\.\d+)?)/.exec(m);
-            ev.push(A._row(t, 'act', 'Created a contract', r && Number(r[1]) > 0 ? 'Price ' + Number(r[1]).toLocaleString('en-US') + ' ISK' : '', raw));
-        } else if (/^Opening bug reporting/.test(m)) {
+            ev.push(A._row(t, 'market', 'Created a contract', r && Number(r[1]) > 0 ? 'Price ' + Number(r[1]).toLocaleString('en-US') + ' ISK' : '', raw));
+        } else if (/^Multibuy: /.test(m)) {
+            ev.push(A._multibuy(m, t, raw));
+        } else if (/^Asset Search - start search/.test(m)) {
+            ev.push(A._row(t, 'ui', 'Searched assets', '', raw));
+        } else if ((r = /^Channel category changes from (\w+) to (\w+)/.exec(m))) {
+            ev.push(A._row(t, 'session', 'Local chat changed', (A.LOCAL[r[1]] || r[1]) + ' to ' + (A.LOCAL[r[2]] || r[2]), raw,
+                'The client changes local chat with the kind of space: wormhole space shows no one until they speak, some space has no local chat at all.'));        } else if (/^Opening bug reporting/.test(m)) {
             if (once('report')) { ev.push(A._row(t, 'mark', 'Opened the bug report window', '', raw)); }
         } else if ((r = /Fitting item as a result from item change <DBRow object \[(\d+)L?, (\d+)/.exec(m))) {
-            ev.push(A._row(t, 'act', 'Fitting changed', 'Item type ' + r[2], raw));
+            ev.push(A._row(t, 'fit', 'Fitting changed', 'Item type ' + r[2], raw));
         }
     },
     // An exception block's row: what the game refused (a UserError, the message box the player saw), or an error.
@@ -4345,7 +4538,7 @@ JiTA.acts = {
         }
         ev.forEach(function (e, i) { e.o = i; });
         ev.sort(function (a, b) { return a.t - b.t || (b.first ? 1 : 0) - (a.first ? 1 : 0) || a.o - b.o; });
-        out.rows = A._fold(A._pair(ev, out.mcFrom));
+        out.rows = A._fold(A._same(A._pair(ev, out.mcFrom)));
         return out;
     },
     // Commands with what they led to: a warp start or an acceleration gate with its landing, the lines of a jump with the new
@@ -4581,10 +4774,15 @@ JiTA.acts = {
                 (r.n > 1 ? '<span class="jpa-n">' + r.n + ' times</span>' : '') + '</td><td class="jpa-x">' + H(r.x) + '</td></tr>';
         });
         var none = !b.logs && !b.mc ? 'This igbr.zip holds no logs.txt and no methodcalls.txt.' : !b.rows.length ? 'Nothing the player did is in these files.' : '';
+        var count = {}, cats = '';
+        b.rows.forEach(function (r) { count[r.cat] = (count[r.cat] || 0) + 1; });
+        A.CATS.forEach(function (c) {   // a button for each kind of row the list has: a click hides that kind, another shows it again
+            if (count[c[0]]) { cats += '<button type="button" class="jpa-cat jpa-c-' + c[0] + '" data-c="' + c[0] + '" aria-pressed="true" title="Show or hide these rows">' + H(c[1]) + '<span class="jpa-cn">' + count[c[0]] + '</span></button>'; }
+        });
         return '<style>' + A.CSS + '</style><div class="jpa-top"><span class="jpa-title">Player actions</span><span class="jpa-src" title="Each file keeps only the end of the session: ' +
             'logs.txt the last 4096 log lines, methodcalls.txt the last 1000 server calls. Times are EVE time.">' + H(src.join(' · ')) + '</span>' +
             '<input type="search" class="jpa-q" placeholder="Search"><label class="jpa-errlbl" title="Hide the errors the client logged"><input type="checkbox" class="jpa-noerr"> Hide errors</label>' +
-            '<button type="button" class="jpa-btn jpa-copy" title="Copy the list as text">Copy</button><span class="jpa-status"></span></div>' +
+            '<button type="button" class="jpa-btn jpa-copy" title="Copy the list as text">Copy</button><span class="jpa-status"></span>' + (cats ? '<div class="jpa-cats">' + cats + '</div>' : '') + '</div>' +
             (none ? '<div class="jpa-msg">' + H(none) + '</div>' : '<div class="jpa-body"><table class="jpa-t"><thead><tr><th>Time</th><th>Action</th><th>Details</th></tr></thead><tbody>' + rows + '</tbody></table></div>');
     },
     // The list as text, as Copy hands it out: a line a row, dated where the files date it.
@@ -4597,14 +4795,17 @@ JiTA.acts = {
         });
         return out.join('\n');
     },
-    // The top bar's controls: the search, Hide errors (rows, then the day rows with none left), Copy.
+    // The top bar's controls: the search, Hide errors and the buttons of the kinds of row (rows, then the day rows with none
+    // left), Copy.
     wire: function (el, data) {
         var A = JiTA.acts, $el = $(el), timer = 0;
         function filter() {
-            var q = $.trim(String($el.find('.jpa-q').val() || '')).toLowerCase(), noerr = $el.find('.jpa-noerr').prop('checked'), day = null, any = false;
+            var q = $.trim(String($el.find('.jpa-q').val() || '')).toLowerCase(), noerr = $el.find('.jpa-noerr').prop('checked'), day = null, any = false, hide = {};
+            $el.find('.jpa-cat[aria-pressed="false"]').each(function () { hide[this.getAttribute('data-c')] = true; });
             $el.find('tbody tr').each(function () {
                 if (this.classList.contains('jpa-day')) { if (day) { day.classList.toggle('jpa-hid', !any); } day = this; any = false; return; }
-                var hit = (!noerr || !this.classList.contains('jpa-c-err')) && (!q || (this.textContent + ' ' + (this.getAttribute('data-q') || '')).toLowerCase().indexOf(q) >= 0);
+                var cat = /\bjpa-c-(\w+)/.exec(this.className);
+                var hit = !(cat && hide[cat[1]]) && (!noerr || !this.classList.contains('jpa-c-err')) && (!q || (this.textContent + ' ' + (this.getAttribute('data-q') || '')).toLowerCase().indexOf(q) >= 0);
                 this.classList.toggle('jpa-hid', !hit);
                 if (hit) { any = true; }
             });
@@ -4612,6 +4813,7 @@ JiTA.acts = {
         }
         $el.on('input', '.jpa-q', function () { clearTimeout(timer); timer = setTimeout(filter, 150); });
         $el.on('change', '.jpa-noerr', filter);
+        $el.on('click', '.jpa-cat', function () { this.setAttribute('aria-pressed', this.getAttribute('aria-pressed') === 'false' ? 'true' : 'false'); filter(); });
         $el.on('click', '.jpa-copy', function () {
             var $st = $el.find('.jpa-status');
             Promise.resolve().then(function () { return JiTA.util.copy(A.text(data)); }).then(function () { $st.text('Copied.'); }, function () { $st.text('Could not reach the clipboard.'); });
@@ -4725,7 +4927,8 @@ JiTA.acts = {
         var row = list ? A._rows(list).filter(function (x) { return A._name(x) === src.f; })[0] : null, t = row && row.querySelector('[data-item-title]'), btn = t && t.closest('button');
         if (!btn) { JiTA.ui.toast('This igbr.zip shows no ' + src.f + ' to open.'); return; }
         var b = el && el.querySelector('.jpa-body');
-        A._back = b ? { data: A._shown, top: b.scrollTop, q: String($(el).find('.jpa-q').val() || ''), noerr: !!$(el).find('.jpa-noerr').prop('checked') } : null;
+        A._back = b ? { data: A._shown, top: b.scrollTop, q: String($(el).find('.jpa-q').val() || ''), noerr: !!$(el).find('.jpa-noerr').prop('checked'),
+            hide: $(el).find('.jpa-cat[aria-pressed="false"]').map(function () { return this.getAttribute('data-c'); }).get() } : null;
         var gen = ++A._goGen, t0 = Date.now(), before = document.getElementById('tableContent'), stale = null, done = null, marks = 0, missing = false, touched = false;
         var shown = !!(row.matches('[aria-current="true"]') || row.querySelector('[aria-current="true"]')) && A._viewOf(before) === src.f;
         // Until the user scrolls, clicks or types, a marked line that went out of view (scrolled while the pane was still
@@ -4886,13 +5089,14 @@ JiTA.acts = {
             if (document.body.contains(el)) { el.innerHTML = '<style>' + A.CSS + '</style><div class="jpa-msg">Could not read igbr.zip: ' + JiTA.settingsview.esc(e && e.message || e) + '</div>'; }
         });
     },
-    // The list as it was when a click on a row opened a file (go): its search, Hide errors and scroll, once, and only for the
-    // same igbr.zip.
+    // The list as it was when a click on a row opened a file (go): its search, Hide errors, the kinds of row hidden and its
+    // scroll, once, and only for the same igbr.zip.
     _restore: function (el, data) {
         var k = JiTA.acts._back, b = el.querySelector('.jpa-body');
         JiTA.acts._back = null;
         if (!k || k.data !== data || !b) { return; }
         $(el).find('.jpa-q').val(k.q);
+        (k.hide || []).forEach(function (c) { $(el).find('.jpa-cat[data-c="' + c + '"]').attr('aria-pressed', 'false'); });
         $(el).find('.jpa-noerr').prop('checked', k.noerr).trigger('change');   // the filter runs on its change (wire)
         b.scrollTop = k.top;
     },
@@ -4975,6 +5179,14 @@ JiTA.acts = {
 #jita-acts .jpa-btn { background: #15191c; border: 1px solid #2a3136; color: #c8ced2; padding: 4px 12px; cursor: pointer; border-radius: 2px; font: inherit; }
 #jita-acts .jpa-btn:hover { border-color: #58a7bf; color: #e6e6e6; }
 #jita-acts .jpa-status { color: #7fdca4; }
+#jita-acts .jpa-cats { display: flex; flex-wrap: wrap; gap: 6px; flex-basis: 100%; }
+#jita-acts .jpa-cat { display: inline-flex; align-items: baseline; gap: 6px; background: #15191c; border: 1px solid #2a3136; color: #c8ced2; padding: 2px 9px; border-radius: 10px; cursor: pointer; font: inherit; font-size: 11px; }
+#jita-acts .jpa-cat:hover { border-color: #58a7bf; }
+#jita-acts .jpa-cat.jpa-c-move { color: #8fd3e8; }
+#jita-acts .jpa-cat.jpa-c-session { color: #c9b6f2; }
+#jita-acts .jpa-cat.jpa-c-no { color: #f3c058; }
+#jita-acts .jpa-cn { color: #7f8a90; }
+#jita-acts .jpa-cat[aria-pressed="false"] { color: #5c666b; border-style: dashed; text-decoration: line-through; }
 #jita-acts .jpa-body { flex: 1; min-height: 0; overflow: auto; padding: 0 14px 24px; }
 #jita-acts .jpa-t { border-collapse: collapse; width: 100%; }
 #jita-acts .jpa-t th { position: sticky; top: 0; background: #0f1215; color: #7f8a90; font-weight: normal; text-align: left; padding: 6px 18px 6px 0; border-bottom: 1px solid #2a3136; }

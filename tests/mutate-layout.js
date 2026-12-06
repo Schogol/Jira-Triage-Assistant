@@ -68,6 +68,11 @@ const muts = [
     [PJUMP, "the marked line has no look of its own", "#tableContent tr.jita-jump > td { background-image:", "#tableContent tr.jita-nojump > td { background-image:"],
     [PJUMP, "the list opens again at its start", "            A._restore(el, data);\n", ""],
     [PJUMP, "the search does not look through the lines in the card", "(this.textContent + ' ' + (this.getAttribute('data-q') || ''))", "(this.textContent + ' ' + (this.getAttribute('title') || ''))"],
+    // ---- Player actions: the buttons of the kinds of row (v3.63.0) ----
+    [PA, "a kind's button does not hide its rows", "!(cat && hide[cat[1]]) && ", ""],
+    [PA, "a kind's button stays off after a second click", "this.getAttribute('aria-pressed') === 'false' ? 'true' : 'false'", "'false'"],
+    [PA, "a hidden kind's button is not crossed out", "border-style: dashed; text-decoration: line-through; }", "border-style: dashed; }"],
+    [PJUMP, "the kinds of row hidden are shown again when the list opens again", "        (k.hide || []).forEach(function (c) { $(el).find('.jpa-cat[data-c=\"' + c + '\"]').attr('aria-pressed', 'false'); });\n", ""],
     // ---- the "Defects in log" panel and Player actions (v3.55.2) ----
     [PA, 'the "Defects in log" panel stays up as the Player actions list opens', "        $(lay).find('.jita-acts-entry').addClass('jita-acts-on');\n        A._logPanel();\n", "        $(lay).find('.jita-acts-entry').addClass('jita-acts-on');\n"],
     [PA, 'the "Defects in log" panel stays away when the Player actions list closes', "        $('.jita-acts-on').removeClass('jita-acts-on');\n        JiTA.acts._logPanel();\n", "        $('.jita-acts-on').removeClass('jita-acts-on');\n"]
