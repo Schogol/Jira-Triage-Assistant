@@ -14,6 +14,13 @@ with JiTA.changelog.parse; tests/changelog-check.js fails the build on any line 
 node tests/release.js patch --fix "..." (or minor --feature "...") does the first three: see tests/README.md.
 -->
 
+## 3.67.0 (2026-12-06)
+
+### New features
+
+- Player actions lists the windows and tabs the player opened, such as the market, the wallet journal, contracts, industry and kill reports, with the windows the game restores at login as one row.
+- Player actions shows ships tried in the fitting window, shipcaster jumps, a move to another station without undocking, a new region in the jump's hover, and a new corporation, alliance or militia.
+
 ## 3.66.0 (2026-12-06)
 
 ### New features

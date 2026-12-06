@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name        Jira Triage Assistant
-// @version     3.66.0
+// @version     3.67.0
 // @author      ISD BH Schogol, ISD Tulwar
 // @description Adds a Translate, Assign to GM, Convert to Defect and Close button to Jira, parses Log Files submitted from the EVE client, suggests similar existing defects on bug reports, and (on a defect) lists the open bug reports that best match it, brings back Jira's detail view (the issue list beside the open issue), and reads + translates text you select in screenshot attachments (in-browser OCR)
 // @updateURL   https://github.com/Schogol/Jira-Triage-Assistant/raw/main/JiTA.user.js
@@ -11,8 +11,8 @@
 // @match       https://fenriscreations.atlassian.net/wiki*
 // @match       https://*.cdn.prod.atlassian-dev.net/*
 // @require     https://ajax.googleapis.com/ajax/libs/jquery/3.7.1/jquery.min.js#sha256=/JqT3SQfawRcv/BIHPThkBvs0OEvtFFmqPF/lYI/Cxo=
-// @resource    changelog https://raw.githubusercontent.com/Schogol/Jira-Triage-Assistant/main/CHANGELOG.md?v=3.66.0
-// @resource    settingswindow https://raw.githubusercontent.com/Schogol/Jira-Triage-Assistant/main/settings-window.json?v=3.66.0
+// @resource    changelog https://raw.githubusercontent.com/Schogol/Jira-Triage-Assistant/main/CHANGELOG.md?v=3.67.0
+// @resource    settingswindow https://raw.githubusercontent.com/Schogol/Jira-Triage-Assistant/main/settings-window.json?v=3.67.0
 // @resource    eveplaces https://raw.githubusercontent.com/Schogol/Jira-Triage-Assistant/main/eve-places.json?v=2026-12-06
 // @resource    evetypes https://raw.githubusercontent.com/Schogol/Jira-Triage-Assistant/main/eve-types.json?v=2026-12-06
 // @resource    evemessages https://raw.githubusercontent.com/Schogol/Jira-Triage-Assistant/main/eve-messages.json?v=2026-12-06
@@ -4290,6 +4290,55 @@ JiTA.acts = {
         'agents::SingleChoiceBox': ['mission', 'An agent offered a choice'],
         'node_graph::StartClientNodeGraph': ['ctx', 'The game started a scripted sequence']
     },
+    // Calls that only read, sent as the player opens a window or a tab: [what the row says]. Kept where every sender in the
+    // client is that window, or most are (a window restored at login sends them too: _restored folds those).
+    READS: {
+        'charMgr::GetPublicInfo3': 'Opened Show Info on a character',
+        'corporationSvc::GetEmployementRecordAndCharacterTransfers': 'Opened the employment history of a character',
+        'charMgr::GetRecentShipKillsAndLosses': 'Opened the combat log of a character',
+        'marketProxy::GetOrders': 'Looked at an item in the market',
+        'marketProxy::GetNewPriceHistory': 'Opened the price history of an item',
+        'marketProxy::GetCharOrders': 'Loaded own market orders',
+        'marketProxy::GetPlexOrders': 'Opened the PLEX market',
+        'marketProxy::CharGetTransactions': 'Opened market transactions in the wallet',
+        'account::GetTransactions': 'Opened the wallet journal',
+        'account::GetWalletDivisionsInfo': 'Opened corporation wallet divisions',
+        'billMgr::GetCorporationBills': 'Opened corporation bills',
+        'GetMissionBriefingInfo': 'Loaded a mission briefing',   // these three are read again by an open window after a jump or a dock too
+        'GetMyJournalDetails': 'The journal loaded its missions',
+        'GetStandingGainsForMission': 'Loaded a mission\'s standing rewards',
+        'corporationSvc::GetMedalsReceived': 'Opened decorations',
+        'charMgr::GetCharacterDescription': 'Opened the bio of the character sheet',
+        'GetRespecInfo': 'Opened the attributes panel',
+        'standingMgr::GetStandingTransactions': 'Opened a standing\'s history',
+        'storeManager::get_offers': 'Opened the New Eden Store',
+        'blueprintManager::GetBlueprintDataByOwner': 'Opened blueprints in the Industry window',
+        'industryManager::GetJobsByOwner': 'Opened jobs in the Industry window',
+        'facilityManager::GetFacilities': 'Opened facilities in the Industry window',
+        'fleetProxy::GetAvailableFleetAds': 'Opened the fleet finder',
+        'warStatisticMgr::GetKillMail': 'Opened a kill report',
+        'contractProxy::GetContract': 'Opened a contract',
+        'contractProxy::CollectMyPageInfo': 'Opened the Contracts window',
+        'mailMgr::SyncMail': 'Opened mail',
+        'insuranceSvc::GetContractForShip': 'Looked at a ship\'s insurance',
+        'planetMgr::GetPlanetsForChar': 'Opened Planetary Industry',
+        'planetMgr::GetMyLaunchesDetails': 'Opened planetary launches',
+        'LPStoreMgr::GetAvailableOffersFromCorp': 'Opened an LP store',
+        'structureAssetSafety::GetItemsInSafetyForCharacter': 'Opened asset safety',
+        'ListStations': 'Opened the assets list',
+        'ListStationItems': 'Opened a station in the assets list',
+        'dynamicItemService::GetDynamicItemInfo': 'Looked at a mutated item',
+        'petitioner::GetZendeskJwtLink': 'Opened the Help window or a support link',
+        'XmppChatMgr::GetHelpChannel': 'Opened the help channel',
+        'crateService::PeekInsideFixedCrate': 'Looked inside a crate',
+        'voteManager::CanViewVotes': 'Opened the Corporation window',
+        'charFittingMgr::GetFittings': 'Loaded saved fittings',
+        'corpFittingMgr::GetCommunityFittings': 'Loaded community fittings',
+        'ProjectDiscovery::get_new_task': 'Got a new Project Discovery sample',
+        'userSvc::CastDownvote': 'Gave a thumbs down in the feedback box',
+        'userSvc::CastUpvote': 'Gave a thumbs up in the feedback box'
+    },
+    READ_BURST: 20000,       // ms after logging in in which the windows the client opens again are one row (_restored)
     SLOW: 5000,              // ms: a call that took this long or longer says how long the server took
     // ...but not these: a target lock's call lasts as long as the lock takes, an agent conversation's runs the mission step,
     // selecting a character loads the character
@@ -4299,7 +4348,7 @@ JiTA.acts = {
     CATS: [['move', 'Moves'], ['session', 'Session'], ['act', 'Actions'], ['fit', 'Fitting'], ['inv', 'Items'], ['skill', 'Skills'], ['market', 'Market'],
         ['industry', 'Industry'], ['fleet', 'Fleet'], ['social', 'Social'], ['mission', 'Missions'], ['ui', 'Windows'], ['no', 'Game messages'], ['ctx', 'Client']],
     // Rows of one action read from both files: the log's row keeps what it says, the call's line goes into its hover (_same).
-    SAME: ['Created a contract', 'Bought items with Multibuy'],
+    SAME: ['Created a contract', 'Bought items with Multibuy', 'Asked for a safe log off'],
     // The client's log line of a jump to a cyno or through a fleet member's bridge, written as it asks for the jump: [the
     // line, which of its numbers is the system it leads to (0: none), what the row says, why].
     CYNO: [
@@ -4404,19 +4453,19 @@ JiTA.acts = {
 
     // ---- what a log line or a call says ----
     // An ID in a row's text, marked until build() gives it its name (_named): k 's' a solar system, 't' or 'T' a station (the
-    // T starts a sentence), 'y' or 'Y' an item type; name: what the log line itself calls it (the autopilot names the system
-    // it jumps to).
+    // T starts a sentence), 'y' or 'Y' an item type, 'f' or 'F' a faction; name: what the log line itself calls it (the autopilot
+    // names the system it jumps to).
     MARK: String.fromCharCode(1),
     _id: function (k, id, name) { var M = JiTA.acts.MARK; return M + k + id + (name ? '|' + name : '') + M; },
     // A row's text with its IDs said: by their names when the tables know them (names), else as the log has them.
     _say: function (s, names) {
         var A = JiTA.acts, N = JiTA.names, M = A.MARK;
         if (String(s || '').indexOf(M) < 0) { return s || ''; }
-        return String(s).replace(new RegExp(M + '([stTyY])(-?\\d+)(?:\\|([^' + M + ']*))?' + M, 'g'), function (m, k, id, name) {
-            var low = k.toLowerCase(), named = names && N ? (k === 's' ? N.system(id) : low === 't' ? N.station(id) : N.type(id)) : null;
+        return String(s).replace(new RegExp(M + '([stTyYfF])(-?\\d+)(?:\\|([^' + M + ']*))?' + M, 'g'), function (m, k, id, name) {
+            var low = k.toLowerCase(), named = names && N ? (k === 's' ? N.system(id) : low === 't' ? N.station(id) : low === 'f' ? N.faction(id) : N.type(id)) : null;
             if (named) { return named; }
             if (k === 's') { return name ? name + ' (' + A._sys(id) + ')' : A._sys(id); }
-            var word = low === 't' ? 'station ' : 'item type ';
+            var word = low === 't' ? 'station ' : low === 'f' ? 'faction ' : 'item type ';
             return (k !== low ? word.charAt(0).toUpperCase() + word.slice(1) : word) + id;
         });
     },
@@ -4430,6 +4479,19 @@ JiTA.acts = {
         r.hint = A._say(r.hint, true);
         var from = r.hop && N ? N.secClass(r.hop[0]) : '', to = r.hop && N ? N.secClass(r.hop[1]) : '';
         if (from && to && from !== to) { r.hint = (r.hint ? r.hint + '\n' : '') + 'From ' + from + '-security into ' + to + '-security space.'; }
+        if (r.region) { r.hint = (r.hint ? r.hint + '\n' : '') + 'Entered region ' + ((N && N.region(r.region)) || r.region) + '.'; }   // the session line's regionid
+    },
+    ROLES: ['rolesAtAll', 'rolesAtHQ', 'rolesAtBase', 'rolesAtOther'],   // the grants; corprole, the roles where the player is, changes with every dock
+    // A session change that is no login or log off, for the character's place in a corporation: roles given or taken, a new
+    // corporation, alliance or militia. (Logging in sets them all, and is said by its own row.)
+    _standing: function (ch, t, raw, ev) {
+        var A = JiTA.acts, row = function (a, x, hint) { ev.push(A._row(t, 'session', a, x || '', raw, hint)); };
+        var roles = A.ROLES.filter(function (k) { return ch[k] && ch[k][0] !== ch[k][1]; });
+        if (roles.length) { row('Corporation roles changed', '', 'The corporation gave or took roles (' + roles.join(', ') + ' changed).'); }
+        var co = ch.corpid, al = ch.allianceid, wf = ch.warfactionid;
+        if (co && co[0] && co[1] && co[0] !== co[1]) { row('Changed corporation', 'Corporation ' + co[0] + ' to corporation ' + co[1]); }
+        if (al && al[0] !== al[1]) { row(!al[0] ? 'Joined an alliance' : !al[1] ? 'Left the alliance' : 'Changed alliance', 'Alliance ' + (al[1] || al[0])); }
+        if (wf && wf[0] !== wf[1]) { row(!wf[0] ? 'Joined a militia' : !wf[1] ? 'Left the militia' : 'Changed militia', A._id('F', wf[1] || wf[0])); }
     },
     // A place as the logs give it: an ID number, with what kind of place it is.
     _sys: function (id) {
@@ -4528,8 +4590,12 @@ JiTA.acts = {
             if (ch.stationid && ch.stationid[0] && !ch.stationid[1]) { ev.push(A._row(t, 'move', 'Undocked', A._id('T', ch.stationid[0]), raw)); ev[ev.length - 1].undock = 'station'; }
             if (ch.structureid && !ch.structureid[0] && ch.structureid[1]) { ev.push(A._row(t, 'move', 'Docked', 'Structure ' + ch.structureid[1], raw)); ev[ev.length - 1].dock = ch.structureid[1]; }
             if (ch.structureid && ch.structureid[0] && !ch.structureid[1]) { ev.push(A._row(t, 'move', 'Undocked', 'Structure ' + ch.structureid[0], raw)); ev[ev.length - 1].undock = 'structure'; }
-            var sy = ch.solarsystemid2;
-            if (sy && sy[1] && sy[0] !== sy[1]) { ev.push({ t: t, k: 'sys', from: sy[0], to: sy[1], raw: [raw] }); }
+            if (ch.stationid && ch.stationid[0] && ch.stationid[1] && ch.stationid[0] !== ch.stationid[1]) {
+                ev.push(A._row(t, 'move', 'Moved to another station', A._id('T', ch.stationid[0]) + ' to ' + A._id('t', ch.stationid[1]), raw, 'Without undocking: a jump clone, for example.'));
+            }
+            var sy = ch.solarsystemid2, rg = ch.regionid;
+            if (sy && sy[1] && sy[0] !== sy[1]) { ev.push({ t: t, k: 'sys', from: sy[0], to: sy[1], region: rg && rg[0] && rg[1] && rg[0] !== rg[1] ? rg[1] : null, raw: [raw] }); }
+            A._standing(ch, t, raw, ev);   // logging in returned above; the character selection has a branch of its own
         } else if ((r = /^_HandleSessionChangeInStructure:\s+Postponing ego assignment to (\d+)/.exec(m))) {
             ev.push(A._row(t, 'move', 'In a structure', 'Structure ' + r[1], raw,
                 'The client logs this when it puts the player in a structure: docking, logging in there, or a ship change while docked.'));
@@ -4595,6 +4661,23 @@ JiTA.acts = {
             ev.push(A._row(t, 'ui', 'Searched assets', '', raw));
         } else if (A._client(e, raw, ev, st)) {   // what happened to the client: freezes, waits, connections, the display
             return;
+        } else if ((r = /PAT: Wrap: \W*Enter MakeShipActive with self= <[^>]*fittingDogmaLocation[^>]*> args= \('\d+_(\d+)_/.exec(m))) {   // the simulated ship's type
+            if (st.sim && st.sim.ty === r[1] && t - st.sim.t <= 2000) { st.sim.raw.push(raw); return; }
+            ev.push(st.sim = A._row(t, 'fit', 'Simulated a ship in the fitting window', A._id('Y', r[1]), raw));
+            st.sim.ty = r[1];
+        } else if (/^Initiating safe logoff for character /.test(m)) {
+            ev.push(A._row(t, 'session', 'Asked for a safe log off', '', raw));
+        } else if ((r = /^Jump through (?:Starter )?Shipcaster (\d+)(?: (\d+) (\d+))?/.exec(m))) {   // written as it asks for the jump
+            ev.push({ t: t, k: 'jumpcmd', log: true, to: r[2] || null, a: 'Jumped through a shipcaster', hint: '', left: '', raw: [raw] });
+        } else if (/^paperdollDataMgmt: List types ->/.test(m)) {   // dozens of lines as the character's look is listed: one row
+            if (st.doll && t - st.doll.t <= 5000) { if (st.doll.raw.length < 12) { st.doll.raw.push(raw); } return; }
+            ev.push(st.doll = A._row(t, 'ui', 'Opened character customization', '', raw, 'The client lists the parts of the character\'s look as the customization opens.'));
+        } else if ((r = /^PreviewWnd::PreviewType - No asset matched the typeID:? (\d+)/.exec(m))) {
+            ev.push(A._row(t, 'ui', 'Previewed an item that has no preview', A._id('Y', r[1]), raw));
+        } else if (/^Unable to update spaceport contents, colony not yet loaded/.test(m)) {
+            ev.push(A._row(t, 'industry', 'Opened a spaceport before the colony had loaded', '', raw));
+        } else if ((r = /^Switching local channel to (\d+) while current system is (\d+)/.exec(m))) {
+            ev.push(A._row(t, 'session', 'Local chat switched late', 'To ' + A._id('s', r[1]) + ' while in ' + A._id('s', r[2]), raw, 'Local chat changed to the new system only after the session had already moved on.'));
         } else if ((r = /^Channel category changes from (\w+) to (\w+)/.exec(m))) {
             ev.push(A._row(t, 'session', 'Local chat changed', (A.LOCAL[r[1]] || r[1]) + ' to ' + (A.LOCAL[r[2]] || r[2]), raw,
                 'The client changes local chat with the kind of space: wormhole space shows no one until they speak, some space has no local chat at all.'));        } else if (/^Opening bug reporting/.test(m)) {
@@ -4777,6 +4860,23 @@ JiTA.acts = {
             ev[ev.length - 1].first = true;
         }
     },
+    // The windows the client opens again by itself as the player logs in, the ones that were open at the last log off: the
+    // reading calls (READS) from a little before logging in to READ_BURST after it, as one row.
+    _restored: function (rows) {
+        var A = JiTA.acts;
+        rows.forEach(function (lg) {
+            if (lg.a !== 'Logged in') { return; }
+            var got = rows.filter(function (r) { return r.read && !r.gone && r.t >= lg.t - 10000 && r.t - lg.t <= A.READ_BURST; });
+            if (!got.length) { return; }
+            var first = got[0], names = [];
+            got.forEach(function (r) { if (names.indexOf(r.a) < 0) { names.push(r.a); } if (r !== first) { first.raw = first.raw.concat(r.raw); r.gone = true; } });
+            first.a = 'Windows restored at login';
+            first.x = names.length + (names.length === 1 ? ' window or tab' : ' windows or tabs');
+            first.hint = 'The client opens again the windows that were open when the player last logged off, and they read what they show: ' + names.join('; ') + '.';
+            first.read = false;
+        });
+        return rows.filter(function (r) { return !r.gone; });
+    },
     // The timeslice rows in words, once the rows are known: one in the client's first 2 minutes or within 45 s of a session
     // change (logging in, a dock, an undock, a jump) is loading, and goes; one at a gap in processHealth.txt is a freeze.
     SLICE_AFTER: /^(Logged in|At the character selection|Docked|Undocked|Jumped|Arrived|Took an acceleration gate|Lost the capsule|Entered Abyssal|Left (Abyssal|void))/,
@@ -4885,12 +4985,17 @@ JiTA.acts = {
     // The event of one call, into ev: one of CALLS, or a call that took the server SLOW or longer. A slow call of CALLS says
     // so in its row.
     _fromCall: function (c, ev) {
-        var A = JiTA.acts, def = Object.prototype.hasOwnProperty.call(A.CALLS, c.name) ? A.CALLS[c.name] : null, raw = { f: 'methodcalls.txt', line: c.line, k: c.k };
+        var A = JiTA.acts, own = function (o) { return Object.prototype.hasOwnProperty.call(o, c.name) ? o[c.name] : null; };
+        var read = own(A.READS), def = own(A.CALLS) || (read ? ['ui', read] : null), raw = { f: 'methodcalls.txt', line: c.line, k: c.k };
         if (def && A.PAIRS.indexOf(def[0]) >= 0) { ev.push({ t: c.t, k: def[0], name: c.name, a: def[1] || '', hint: def[2] || '', left: def[3] || '', raw: [raw] }); return; }
         var slow = c.ms >= A.SLOW && !c.server && A.SLOW_SKIP.indexOf(c.name) < 0 ? 'the server took ' + A._dur(c.ms / 1000) : '';
         if (def) {
             var x = c.name === 'agents::YesNo' ? 'Answered after ' + A._dur(c.ms / 1000) : '';
             ev.push(A._row(c.t, def[0], def[1], x || (slow ? slow.charAt(0).toUpperCase() + slow.slice(1) : ''), raw));
+            if (read && !own(A.CALLS)) {
+                ev[ev.length - 1].read = true;
+                ev[ev.length - 1].hint = 'A call that only reads, sent as a window or tab shows what it reads: when it opens, or when it reloads while open.';
+            }
         } else if (slow) {   // a call listed for nothing else: its own row, or one with the slow calls started in the same second or two
             var p = ev[ev.length - 1];
             if (p && p.slow && c.t - p.t <= 2000) {
@@ -4935,7 +5040,7 @@ JiTA.acts = {
         A._fromCrashes(more.lc, ev, froms.length ? Math.min.apply(null, froms) : null, tos.length ? Math.max.apply(null, tos) : null, L);
         ev.forEach(function (e, i) { e.o = i; });
         ev.sort(function (a, b) { return a.t - b.t || (b.first ? 1 : 0) - (a.first ? 1 : 0) || a.o - b.o; });
-        out.rows = A._fold(A._slices(A._same(A._pair(ev, out.mcFrom))));
+        out.rows = A._fold(A._restored(A._slices(A._same(A._pair(ev, out.mcFrom)))));
         out.rows.forEach(A._named);
         return out;
     },

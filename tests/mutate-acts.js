@@ -64,8 +64,8 @@ const muts = [
     [H, 'a structure undock request is not paired with the undock', "                var und = A._after(ev, i, function (q) { return q.k === 'row' && q.undock === 'structure'; });", '                var und = null;'],
     [H, 'a request in the same second as its line, sorted after it, is missed', '        while (j > 0 && ev[j - 1].t === ev[i].t) { j--; }\n', ''],
     // ---- more commands and kinds of row (v3.63.0) ----
-    [H, 'a contract read from both files is two rows', "SAME: ['Created a contract', 'Bought items with Multibuy'],", "SAME: ['Bought items with Multibuy'],"],
-    [H, 'a Multibuy read from both files is two rows', "SAME: ['Created a contract', 'Bought items with Multibuy'],", "SAME: ['Created a contract'],"],
+    [H, 'a contract read from both files is two rows', "SAME: ['Created a contract', 'Bought items with Multibuy', 'Asked for a safe log off'],", "SAME: ['Bought items with Multibuy', 'Asked for a safe log off'],"],
+    [H, 'a Multibuy read from both files is two rows', "SAME: ['Created a contract', 'Bought items with Multibuy', 'Asked for a safe log off'],", "SAME: ['Created a contract', 'Asked for a safe log off'],"],
     [H, 'a call\'s line goes after the log line in the hover, whenever it came', 'to.raw = r.t <= to.t ? r.raw.concat(to.raw) : to.raw.concat(r.raw);', 'to.raw = to.raw.concat(r.raw);'],
     [H, 'what a Multibuy bought is not read', "        while ((m = re.exec(msg))) { got.push(A._id('y', m[1]) + ': ' + m[3] + ' at ' + isk(m[2])); }\n", ''],
     [H, 'a Multibuy\'s total is left out', "(tot ? ', ' + isk(tot[1]) : '')", "''"],
