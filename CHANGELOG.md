@@ -14,6 +14,13 @@ with JiTA.changelog.parse; tests/changelog-check.js fails the build on any line 
 node tests/release.js patch --fix "..." (or minor --feature "...") does the first three: see tests/README.md.
 -->
 
+## 3.66.0 (2026-12-06)
+
+### New features
+
+- Player actions shows what happened to the client: freezes, waits on the server, refused session changes, lost connections, display changes and graphics resets, frame rate drops, time dilation, crashes and unanswered calls.
+- Player actions lists the boxes an agent put in front of the player, and how long the player took to answer yes or no.
+
 ## 3.65.0 (2026-12-06)
 
 ### New features
