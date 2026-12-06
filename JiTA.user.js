@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name        Jira Triage Assistant
-// @version     3.61.1
+// @version     3.62.0
 // @author      ISD BH Schogol, ISD Tulwar
 // @description Adds a Translate, Assign to GM, Convert to Defect and Close button to Jira, parses Log Files submitted from the EVE client, suggests similar existing defects on bug reports, and (on a defect) lists the open bug reports that best match it, brings back Jira's detail view (the issue list beside the open issue), and reads + translates text you select in screenshot attachments (in-browser OCR)
 // @updateURL   https://github.com/Schogol/Jira-Triage-Assistant/raw/main/JiTA.user.js
@@ -11,8 +11,8 @@
 // @match       https://fenriscreations.atlassian.net/wiki*
 // @match       https://*.cdn.prod.atlassian-dev.net/*
 // @require     https://ajax.googleapis.com/ajax/libs/jquery/3.7.1/jquery.min.js#sha256=/JqT3SQfawRcv/BIHPThkBvs0OEvtFFmqPF/lYI/Cxo=
-// @resource    changelog https://raw.githubusercontent.com/Schogol/Jira-Triage-Assistant/main/CHANGELOG.md?v=3.61.1
-// @resource    settingswindow https://raw.githubusercontent.com/Schogol/Jira-Triage-Assistant/main/settings-window.json?v=3.61.1
+// @resource    changelog https://raw.githubusercontent.com/Schogol/Jira-Triage-Assistant/main/CHANGELOG.md?v=3.62.0
+// @resource    settingswindow https://raw.githubusercontent.com/Schogol/Jira-Triage-Assistant/main/settings-window.json?v=3.62.0
 // @grant       GM_getResourceText
 // @grant       GM_addStyle
 // @grant       GM_getValue
@@ -3981,9 +3981,11 @@ JiTA.settingsview = {
  * viewer's right-hand pane. A click on any file of the archive puts the viewer back.
  * Both files keep only the end of a session: logs.txt the client's last 4096 log entries (hours when little is logged),
  * methodcalls.txt its last 1000 server calls (often only the last 15 minutes). logs.txt has the moves (a new system, docking
- * and undocking, gate and wormhole jumps, where a warp ended), the client's start, character selection, logoffs, idle time,
- * and what the game refused; methodcalls.txt adds the commands sent to the server (warp starts, d-scan, target locks,
- * modules). A warp's start is only in methodcalls.txt: the client logs a warp when it ends, never when it starts. A row
+ * and undocking, stargate, wormhole, jump bridge, cyno and autopilot jumps, acceleration gates, where a warp ended), ship
+ * changes, the capsule's death, the autopilot going on and off, the client's start, character selection, logoffs, idle time,
+ * and what the game refused; methodcalls.txt adds the commands sent to the server (warp starts, mission warps, Abyssal gates,
+ * dock requests, d-scan, target locks, modules). A warp's start is only in methodcalls.txt: the client logs a warp when it
+ * ends, never when it starts. Docking at a structure is in neither: only the undock from it is logged. A row
  * marks where methodcalls.txt begins, so the list says when it starts holding more. Places are ID numbers: the logs name
  * none, except where a warp ended.
  * Both files run on one clock (EVE time). logs.txt's times have no date: it comes from a line that carries one (an
@@ -3996,8 +3998,11 @@ JiTA.settingsview = {
 JiTA.acts = {
     TOP: 75,                 // px: where the viewer starts a file, below its top bar; the list fills the pane from there
     SYMBOL: '☰',             // the entry's symbol in the file list (a text symbol, coloured by CSS)
-    WARP_MAX: 15 * 60000,    // a warp longer than this is not paired with a landing
+    WARP_MAX: 15 * 60000,    // a warp longer than this is not paired with a landing; a jump bridge clicked this long before the jump
     NEAR: 60000,             // a jump, dock or bridge request this close before what it led to is shown as one row with it
+    SHIP_NEAR: 15000,        // the two ways the client logs one ship change (in space and in its fitting) this close are one change
+    SELF_DESTRUCT: 180000,   // a ship change this long after a self-destruct started is that self-destruct (it counts down 2 min)
+    DEATH_NEAR: 5000,        // the clone's system and station this close to the capsule's death scene are where the player woke up
     ZIP: /^igbr.*\.zip$/i,   // the client names its archive igbr.zip
     TIP_MS: 250,             // the hover card shows once the mouse has rested on a row this long
     TIP_LINES: 6,            // lines a hover card shows; more are counted
@@ -4011,17 +4016,39 @@ JiTA.acts = {
     _goGen: 0,               // clicks that opened a file so far: a newer one stops an older one's wait
 
     // The commands in methodcalls.txt shown as actions: a service call by service::method, an object call by its method.
-    // [category, what the row says]; warp, gate and bridge commands are paired with what they led to (_pair).
+    // [category, what the row says]. A command of one of PAIRS is paired with what it led to (_pair): a warp or an
+    // acceleration gate with its landing, a jump with the new system, a dock request with the dock. Those are [kind] or
+    // [kind, what the row says, why].
+    PAIRS: ['warp', 'accel', 'gatecmd', 'bridgecmd', 'whcmd', 'cynocmd', 'jumpcmd', 'dockcmd', 'undockcmd'],
     CALLS: {
         'charUnboundMgr::SelectCharacterID': ['session', 'Selected a character'],
         'CmdWarpToStuff': ['warp'],
         'CmdWarpToStuffAutopilot': ['warp'],
+        'WarpToLocation': ['warp', '', 'A warp to a mission location: an agent\'s bookmark.'],   // an object call on the mission's agent
+        'keeper::ActivateAccelerationGate': ['accel'],
         'CmdStargateJump': ['gatecmd'],
         'structureJumpBridgeMgr::CmdJumpThroughStructureStargate': ['bridgecmd'],
+        'wormholeMgr::WormholeJump': ['whcmd'],
+        'CmdJumpToFleetModuleBeacon': ['cynocmd', 'Jumped to a cyno', 'A jump drive jump to a fleet member\'s cynosural field.'],
+        'CmdGroupJumpToFleetModuleBeacon': ['cynocmd', 'Jumped to a cyno', 'A jump drive jump to a fleet member\'s cynosural field.'],
+        'CmdJumpToFleetDeployableBeacon': ['cynocmd', 'Jumped to a cyno beacon', 'A jump drive jump to a deployed cynosural beacon.'],
+        'CmdGroupJumpToFleetDeployableBeacon': ['cynocmd', 'Jumped to a cyno beacon', 'A jump drive jump to a deployed cynosural beacon.'],
+        'structureCynoBeaconMgr::CmdJumpToStructureBeacon': ['cynocmd', 'Jumped to a cyno beacon', 'A jump drive jump to a structure\'s cynosural beacon.'],
+        'structureCynoBeaconMgr::CmdGroupJumpToStructureBeacon': ['cynocmd', 'Jumped to a cyno beacon', 'A jump drive jump to a structure\'s cynosural beacon.'],
+        'CmdJumpThroughFleet': ['cynocmd', 'Jumped through a fleet bridge', 'Bridged by a fleet member\'s titan or Black Ops ship.'],
+        'abyssalMgr::AbyssalEntranceGateActivation': ['jumpcmd', 'Entered Abyssal space', '', 'Tried to enter Abyssal space'],   // [.., what a request with no jump says]
+        'abyssalMgr::AbyssalGateActivation': ['jumpcmd', 'Took an Abyssal gate'],
+        'abyssalMgr::AbyssalEndGateActivation': ['jumpcmd', 'Left Abyssal space', '', 'Tried to leave Abyssal space'],
+        'pvpFilamentMgr::AbyssalPVPEndGateActivation': ['jumpcmd', 'Left Abyssal space', '', 'Tried to leave Abyssal space'],
+        'voidSpaceMgr::VoidSpaceEndGateActivation': ['jumpcmd', 'Left void space', '', 'Tried to leave void space'],
+        'shipcasterTravelMgr::CmdJumpThroughShipcaster': ['jumpcmd', 'Jumped through a shipcaster'],
+        'starterShipcasterTravelMgr::CmdJumpThroughStarterShipcaster': ['jumpcmd', 'Jumped through a shipcaster'],
+        'abyssalMgr::AbyssalEntranceDeployment': ['move', 'Activated an Abyssal filament'],
+        'CmdDock': ['dockcmd'],
+        'structureDocking::Dock': ['dockcmd'],
+        'structureDocking::Undock': ['undockcmd'],
         'CmdAlignTo': ['move', 'Aligned'],
         'CmdStop': ['move', 'Stopped the ship'],
-        'CmdDock': ['move', 'Asked to dock'],
-        'structureDocking::Undock': ['move', 'Asked to undock'],
         'CmdFollowBall': ['move', 'Approached or kept at range'],
         'CmdOrbit': ['move', 'Orbited'],
         'CmdMovementOrbit': ['move', 'Orbited'],
@@ -4041,6 +4068,33 @@ JiTA.acts = {
         'contractProxy::AcceptContract': ['act', 'Accepted a contract'],
         'accessGroupBookmarkMgr::UpdateBookmark': ['act', 'Edited a bookmark']
     },
+    // The client's log line of a jump to a cyno or through a fleet member's bridge, written as it asks for the jump: [the
+    // line, which of its numbers is the system it leads to (0: none), what the row says, why].
+    CYNO: [
+        [/^(?:Group)?Jump To Module Beacon Fleet (\d+) (\d+) (\d+)/, 3, 'Jumped to a cyno', 'A jump drive jump to a fleet member\'s cynosural field.'],
+        [/^(?:Group)?Jump To Deployable Beacon Fleet (\d+) (\d+) (\d+)/, 2, 'Jumped to a cyno beacon', 'A jump drive jump to a deployed cynosural beacon.'],
+        [/^(?:Group)?Jump to structure beacon (\d+)/, 0, 'Jumped to a cyno beacon', 'A jump drive jump to a structure\'s cynosural beacon.'],
+        [/^Jump Through Fleet (\d+) (\d+) (\d+) (\d+)/, 4, 'Jumped through a fleet bridge', 'Bridged by a fleet member\'s titan or Black Ops ship.']
+    ],
+    // Why the autopilot went off, as the client logs it ("Autopilot Disabled <reason>"), in words. A reason not here is shown
+    // as the client wrote it.
+    AP_OFF: {
+        'waypoint reached': 'Reached a waypoint',
+        'toggled by shipUI': 'Turned off with the autopilot button',
+        'toggled through menu': 'Turned off from a menu',
+        'toggled by Station Entry': 'Docked',
+        'no destination path set': 'No route set',
+        'destination not in expected system': 'Not in the system the route expected',
+        'Gate Restricted': 'The gate is restricted',
+        'Waypoints set remotely': 'The route was set from outside the game',
+        'Autopilot cannot warp while warp scrambled': 'Warp scrambled',
+        'Autopilot cannot warp while warp scrambled by bubble': 'Warp scrambled by a bubble',
+        'Unknown error': 'An unknown error'
+    },
+    // What started a jump, by the kind of event: which jump it is. Every event of the jump that led to a new system goes into
+    // its row (_jump).
+    JUMPS: { gate: 'gate', apjump: 'gate', gatecmd: 'gate', wh: 'wh', whcmd: 'wh', bridgecmd: 'bridge', cynocmd: 'cyno', jumpcmd: 'other' },
+    JUMP_ROW: { gate: 'Jumped through a stargate', wh: 'Jumped through a wormhole', bridge: 'Jumped through a jump bridge' },
 
     // ---- reading the files ----
     // logs.txt as entries, oldest first: { s: seconds into its day, d: days after the first entry's, fac, type, msg, line, k }.
@@ -4137,6 +4191,19 @@ JiTA.acts = {
     _dest: function (text) {
         return String(text || '').replace(/<br\s*\/?>/gi, ' ').replace(/^\s+|\s+$/g, '').replace(/^[^:：]{1,30}[:：]\s*/, '');
     },
+    // The autopilot goes off when the player steers by hand: the client logs the command it was given, with its arguments.
+    _apHand: function (why) {
+        var m = /^(GotoDirection|GotoPoint)\b/.exec(why || '');
+        return m ? (m[1] === 'GotoDirection' ? 'Steered by hand' : 'Flew to a point by hand') : '';
+    },
+    // A jump to a cyno or through a fleet bridge, from its log line (CYNO): { to: the system or null, a, hint }, or null.
+    _cyno: function (msg) {
+        for (var i = 0; i < JiTA.acts.CYNO.length; i++) {
+            var c = JiTA.acts.CYNO[i], m = c[0].exec(msg);
+            if (m) { return { to: c[1] ? m[c[1]] : null, a: c[2], hint: c[3] }; }
+        }
+        return null;
+    },
     _row: function (t, cat, a, x, raw, hint) {
         return { t: t, k: 'row', cat: cat, a: a, x: x || '', raw: raw ? [raw] : [], hint: hint || '' };
     },
@@ -4172,16 +4239,45 @@ JiTA.acts = {
                 return;
             }
             if (ch.stationid && !ch.stationid[0] && ch.stationid[1]) { ev.push(A._row(t, 'move', 'Docked', 'Station ' + ch.stationid[1], raw)); ev[ev.length - 1].dock = ch.stationid[1]; }
-            if (ch.stationid && ch.stationid[0] && !ch.stationid[1]) { ev.push(A._row(t, 'move', 'Undocked', 'Station ' + ch.stationid[0], raw)); }
-            if (ch.structureid && !ch.structureid[0] && ch.structureid[1]) { ev.push(A._row(t, 'move', 'Docked', 'Structure ' + ch.structureid[1], raw)); }
-            if (ch.structureid && ch.structureid[0] && !ch.structureid[1]) { ev.push(A._row(t, 'move', 'Undocked', 'Structure ' + ch.structureid[0], raw)); }
+            if (ch.stationid && ch.stationid[0] && !ch.stationid[1]) { ev.push(A._row(t, 'move', 'Undocked', 'Station ' + ch.stationid[0], raw)); ev[ev.length - 1].undock = 'station'; }
+            if (ch.structureid && !ch.structureid[0] && ch.structureid[1]) { ev.push(A._row(t, 'move', 'Docked', 'Structure ' + ch.structureid[1], raw)); ev[ev.length - 1].dock = ch.structureid[1]; }
+            if (ch.structureid && ch.structureid[0] && !ch.structureid[1]) { ev.push(A._row(t, 'move', 'Undocked', 'Structure ' + ch.structureid[0], raw)); ev[ev.length - 1].undock = 'structure'; }
             var sy = ch.solarsystemid2;
             if (sy && sy[1] && sy[0] !== sy[1]) { ev.push({ t: t, k: 'sys', from: sy[0], to: sy[1], raw: [raw] }); }
         } else if ((r = /^_HandleSessionChangeInStructure:\s+Postponing ego assignment to (\d+)/.exec(m))) {
             ev.push(A._row(t, 'move', 'In a structure', 'Structure ' + r[1], raw,
                 'The client logs this when it puts the player in a structure: docking, logging in there, or a ship change while docked.'));
-        } else if ((r = /^(?:Changing|Postponing) ego: (\d+) -> (\d+)/.exec(m))) {
-            if (r[1] !== r[2]) { ev.push(A._row(t, 'move', 'Changed ship', 'Ship ' + r[1] + ' to ship ' + r[2], raw, 'In space: boarded another ship, ejected, or lost the ship and sits in its capsule.')); }
+        } else if ((r = /^(?:Changing|Postponing) ego: (\d+) -> (\d+)/.exec(m))) {   // a ship change in space
+            if (r[1] !== r[2]) { ev.push({ t: t, k: 'ship', from: r[1], to: r[2], space: true, raw: [raw] }); }
+        } else if ((r = /^_MakeShipActive: Calling LoadItem on new shipID= (\d+)/.exec(m))) {   // any ship change, and logging in
+            st.load = { id: r[1], d: e.d, s: e.s, raw: raw };
+        } else if ((r = /^_MakeShipActive: Unfitting oldShipID= (\d+)/.exec(m))) {   // ...from a ship: the line before named the new one
+            var ld = st.load && st.load.d === e.d && e.s - st.load.s <= 5 ? st.load : null;
+            st.load = null;
+            ev.push({ t: t, k: 'ship', from: r[1], to: ld ? ld.id : null, raw: ld ? [ld.raw, raw] : [raw] });
+        } else if ((r = /^Boarding ship (\d+)/.exec(m))) {
+            ev.push({ t: t, k: 'board', id: r[1], raw: [raw] });
+        } else if ((r = /^Ejecting from ship (\d+)/.exec(m))) {
+            ev.push({ t: t, k: 'eject', id: r[1], raw: [raw] });
+        } else if ((r = /^Self Destruct for (\d+)/.exec(m))) {
+            ev.push(A._row(t, 'act', 'Started a self-destruct', 'Ship ' + r[1], raw));
+            ev[ev.length - 1].sd = r[1];
+        } else if (/^DeathTransition:: Starting death scene/.test(m)) {
+            ev.push({ t: t, k: 'death', raw: [raw] });
+        } else if (/^Autopilot Enabled\b/.test(m)) {
+            ev.push(A._row(t, 'move', 'Autopilot on', '', raw));
+        } else if ((r = /^Autopilot Disabled(.*)$/.exec(m))) {
+            r = r[1].replace(/^[\s-]+|[\s.]+$/g, '');
+            ev.push(A._row(t, 'move', 'Autopilot off', A.AP_OFF[r] || A._apHand(r) || r, raw,
+                r ? '' : 'The autopilot gives no reason when its key turns it off, or when the game refuses its jump.'));
+        } else if ((r = /^Autopilot jumping from (\d+) to (\d+) \( (.*) \)\s*$/.exec(m))) {   // written as it asks for the jump
+            ev.push({ t: t, k: 'apjump', gate: r[1], name: r[3], raw: [raw] });
+        } else if (/^Acceleration Gate activated to\s+\d+/.test(m)) {   // written once the gate took the ship
+            ev.push({ t: t, k: 'accel', log: true, raw: [raw] });
+        } else if (/^Jump through structure jump bridge \d+/.test(m)) {   // written at the click, before the ship gets close
+            ev.push({ t: t, k: 'bridgecmd', log: true, raw: [raw] });
+        } else if ((r = A._cyno(m))) {
+            ev.push({ t: t, k: 'cynocmd', log: true, to: r.to, a: r.a, hint: r.hint, raw: [raw] });
         } else if ((r = /^I am now AFK after being idle for ([\d.]+) seconds/.exec(m))) {
             ev.push(A._row(t, 'session', 'Went idle', 'No input for ' + A._dur(Number(r[1])), raw));
         } else if ((r = /^I am no longer AFK after being idle for ([\d.]+) seconds/.exec(m))) {
@@ -4196,8 +4292,8 @@ JiTA.acts = {
             ev.push(A._row(t, 'session', 'Safe log off done', 'The client closed', raw));
         } else if (/^Safe logoff countdown for character .* complete\. Returning to character selection/.test(m)) {
             ev.push(A._row(t, 'session', 'Safe log off done', 'Back to the character selection', raw));
-        } else if ((r = /^Stargate Jump from (\d+) to (\d+)/.exec(m))) {
-            ev.push({ t: t, k: 'gate', from: r[1], raw: [raw] });
+        } else if ((r = /^Stargate Jump from (\d+) to (\d+)/.exec(m))) {   // to: the gate it jumps through
+            ev.push({ t: t, k: 'gate', from: r[1], gate: r[2], raw: [raw] });
         } else if ((r = /^Wormhole Jump from (\d+) to (\d+)/.exec(m))) {
             ev.push({ t: t, k: 'wh', from: r[1], raw: [raw] });
         } else if ((r = /^Docking (\d+)\s*$/.exec(m))) {
@@ -4226,10 +4322,10 @@ JiTA.acts = {
     },
     // The event of one call, into ev, when the call is one of CALLS.
     _fromCall: function (c, ev) {
-        var def = JiTA.acts.CALLS[c.name], raw = { f: 'methodcalls.txt', line: c.line, k: c.k };
+        var A = JiTA.acts, def = A.CALLS[c.name], raw = { f: 'methodcalls.txt', line: c.line, k: c.k };
         if (!def) { return; }
-        if (def.length === 1) { ev.push({ t: c.t, k: def[0], raw: [raw] }); return; }
-        ev.push(JiTA.acts._row(c.t, def[0], def[1], '', raw));
+        if (A.PAIRS.indexOf(def[0]) >= 0) { ev.push({ t: c.t, k: def[0], name: c.name, a: def[1] || '', hint: def[2] || '', left: def[3] || '', raw: [raw] }); return; }
+        ev.push(A._row(c.t, def[0], def[1], '', raw));
     },
 
     // ---- the list ----
@@ -4252,22 +4348,22 @@ JiTA.acts = {
         out.rows = A._fold(A._pair(ev, out.mcFrom));
         return out;
     },
-    // Commands with what they led to: a warp start with its landing, a jump request and the jump with the new system, a
-    // docking with the dock. What is left of a pair stays a row of its own.
+    // Commands with what they led to: a warp start or an acceleration gate with its landing, the lines of a jump with the new
+    // system, a dock request and the docking with the dock, the lines of a ship change as one, the capsule's death with where
+    // the player woke up. What is left of a pair stays a row of its own.
     _pair: function (ev, mcFrom) {
-        var A = JiTA.acts, starts = [], i, j, e;
+        var A = JiTA.acts, starts = [], i, e, prev = -1;
+        A._join(ev);
         for (i = 0; i < ev.length; i++) {
             e = ev[i];
-            if (e.k === 'warp') { starts.push(e); continue; }
+            if (e.k === 'warp' || e.k === 'accel') { starts.push(e); continue; }
             if (e.k !== 'land') { continue; }
             var s = starts.length && e.t - starts[starts.length - 1].t <= A.WARP_MAX ? starts.pop() : null;
-            starts.forEach(function (o) {   // warp commands with no landing of their own: stopped, refused or replaced
-                A._turn(o, 'move', 'Tried to warp', 'No landing was logged after it: the warp was stopped, refused, or replaced by another warp.');
-            });
+            starts.forEach(function (o) { A._unlanded(o, true); });   // commands with no landing of their own: stopped, refused or replaced
             starts = [];
             var where = e.dest ? ' to ' + e.dest : '';
             if (s) {
-                A._turn(s, 'move', 'Warped' + where, 'Landed after ' + A._dur((e.t - s.t) / 1000) + (e.auto ? ', on autopilot' : ''));
+                A._turn(s, 'move', (s.k === 'accel' ? 'Took an acceleration gate' : 'Warped') + where, 'Landed after ' + A._dur((e.t - s.t) / 1000) + (e.auto ? ', on autopilot' : ''), s.hint);
                 s.raw = s.raw.concat(e.raw);
                 e.k = 'gone';
             } else {
@@ -4277,37 +4373,174 @@ JiTA.acts = {
                     : 'When the warp started is not known: the client logs a warp when it ends, and methodcalls.txt, which has the starts, begins later.');
             }
         }
-        starts.forEach(function (o) { A._turn(o, 'move', 'Warp started', 'No landing logged after it'); });
+        starts.forEach(function (o) { A._unlanded(o, false); });
+        A._death(ev);
+        A._ships(ev);
         for (i = 0; i < ev.length; i++) {
             e = ev[i];
             if (e.k === 'sys' && !e.from) {   // the session's first system: after logging in
                 A._turn(e, 'move', 'Arrived in a system', 'In ' + A._sys(e.to), 'The first system of this session: after logging in, for example.');
+                prev = i;
             } else if (e.k === 'sys') {
-                var how = null, cmd = null;
-                for (j = i - 1; j >= 0 && e.t - ev[j].t <= A.NEAR; j--) {
-                    var p = ev[j];
-                    if (!how && (p.k === 'gate' || p.k === 'wh') && p.from === e.from) { how = p; }
-                    else if (!how && p.k === 'bridgecmd') { how = p; }
-                    else if (!cmd && p.k === 'gatecmd') { cmd = p; }   // a request in the same second can sort after the jump line
+                A._jump(ev, i, prev);
+                prev = i;
+            } else if (e.k === 'docking' || e.k === 'dockcmd') {   // the docking line (stations) and the request (both kinds)
+                var dock = A._after(ev, i, function (q) { return q.k === 'row' && q.dock && (e.k === 'dockcmd' || q.dock === e.id); }), out = null;
+                if (dock) { dock.raw = e.raw.concat(dock.raw); e.k = 'gone'; }
+                else if (e.k === 'docking') { A._turn(e, 'move', 'Docking', 'Station ' + e.id); }
+                else if (e.name === 'structureDocking::Dock' && (out = A._undockAfter(ev, i))) {
+                    A._turn(e, 'move', 'Docked', out.x, 'The client logs no line when it docks at a structure: the undock from it at ' + A._time(out.t) + ' shows where.');
                 }
-                var what = 'Arrived in another system';
-                var gate = !!how && how.k === 'gate';
-                if (how) { what = gate ? 'Jumped through a stargate' : how.k === 'wh' ? 'Jumped through a wormhole' : 'Jumped through a jump bridge'; e.raw = how.raw.concat(e.raw); how.k = 'gone'; }
-                if (gate && cmd) { e.raw = cmd.raw.concat(e.raw); cmd.k = 'gone'; }   // the request first: the hover reads oldest first
-                A._turn(e, 'move', what, 'From ' + (e.from ? A._sys(e.from) : 'nowhere logged') + ' to ' + A._sys(e.to),
-                    how ? '' : 'No stargate or wormhole jump was logged before it: a jump bridge, a jump drive or a jump clone, for example.');
-            } else if (e.k === 'docking') {
-                var dock = null;
-                for (j = i + 1; j < ev.length && ev[j].t - e.t <= A.NEAR; j++) { if (ev[j].dock === e.id) { dock = ev[j]; break; } }
-                if (dock) { dock.raw = e.raw.concat(dock.raw); e.k = 'gone'; } else { A._turn(e, 'move', 'Docking', 'Station ' + e.id); }
+                else { A._turn(e, 'move', 'Asked to dock', 'No dock was logged after it'); }
+            } else if (e.k === 'undockcmd') {   // a structure undock request, with the undock
+                var und = A._after(ev, i, function (q) { return q.k === 'row' && q.undock === 'structure'; });
+                if (und) { und.raw = e.raw.concat(und.raw); e.k = 'gone'; } else { A._turn(e, 'move', 'Asked to undock', 'No undock was logged after it'); }
             }
         }
         ev.forEach(function (x) {   // what is left over
             if (x.k === 'gate' || x.k === 'wh') { A._turn(x, 'move', x.k === 'gate' ? 'Jumped through a stargate' : 'Jumped through a wormhole', 'From ' + A._sys(x.from) + ', no arrival logged'); }
             else if (x.k === 'gatecmd') { A._turn(x, 'move', 'Asked to jump through a stargate', 'No jump was logged after it'); }
             else if (x.k === 'bridgecmd') { A._turn(x, 'move', 'Asked to jump through a jump bridge', 'No jump was logged after it'); }
+            else if (x.k === 'whcmd') { A._turn(x, 'move', 'Asked to jump through a wormhole', 'No jump was logged after it'); }
+            else if (x.k === 'apjump') { A._turn(x, 'move', 'Asked to jump through a stargate', 'On autopilot, to ' + x.name + ', no jump was logged after it'); }
+            else if ((x.k === 'cynocmd' || x.k === 'jumpcmd') && (x.left || /^Jumped /.test(x.a))) { A._turn(x, 'move', x.left || x.a.replace(/^Jumped /, 'Asked to jump '), 'No jump was logged after it', x.hint); }
+            else if (x.k === 'cynocmd' || x.k === 'jumpcmd') { A._turn(x, 'move', x.a, '', x.hint); }   // an Abyssal gate: not always a new system
+            else if (x.k === 'board') { A._turn(x, 'move', 'Asked to board a ship', 'Ship ' + x.id + ', no ship change was logged after it'); }
+            else if (x.k === 'eject') { A._turn(x, 'move', 'Asked to eject', 'From ship ' + x.id + ', no ship change was logged after it'); }
         });
         return ev.filter(function (x) { return x.k === 'row'; });
+    },
+    // A request the client both logs and sends, as one event: the jump bridge line and its call (sent once the ship is close),
+    // a cyno jump's line and its call, an acceleration gate's call and its line (written once the gate took the ship). The
+    // earlier of the two keeps both lines; t2 is when the later one was. JOIN: how long after the line the call may be (ms).
+    JOIN: { bridgecmd: [0, 15 * 60000], cynocmd: [-60000, 60000], accel: [-60000, 0] },
+    _join: function (ev) {
+        var A = JiTA.acts;
+        ev.forEach(function (l) {
+            var w = l.log && !l.joined && A.JOIN[l.k], c = null;
+            if (!w) { return; }
+            ev.forEach(function (q) {
+                var d = q.t - l.t;
+                if (q.k === l.k && !q.log && !q.joined && d >= w[0] && d <= w[1] && (!c || Math.abs(d) < Math.abs(c.t - l.t))) { c = q; }
+            });
+            if (!c) { return; }
+            var first = c.t < l.t ? c : l, later = first === c ? l : c;
+            first.raw = first.raw.concat(later.raw);
+            first.t2 = later.t;
+            first.log = first.joined = true;
+            first.to = l.to || c.to;
+            first.a = first.a || later.a;
+            first.hint = first.hint || later.hint;
+            later.k = 'gone';
+        });
+    },
+    // The first event that matches (test) within NEAR after a request (ev[i]), or null. The request's own second counts: a
+    // call written in the same second as the line it led to sorts after it, logs.txt's lines being read first.
+    _after: function (ev, i, test) {
+        var j = i;
+        while (j > 0 && ev[j - 1].t === ev[i].t) { j--; }
+        for (; j < ev.length && ev[j].t - ev[i].t <= JiTA.acts.NEAR; j++) { if (j !== i && test(ev[j])) { return ev[j]; } }
+        return null;
+    },
+    // The undock from a structure that follows a structure dock request (ev[i]) before the ship moves on, or null: the client
+    // logs no line when it docks at a structure, only the undock.
+    _undockAfter: function (ev, i) {
+        for (var j = i + 1; j < ev.length; j++) {
+            var q = ev[j];
+            if (q.k === 'row' && q.undock) { return q.undock === 'structure' ? q : null; }
+            if (q.k === 'sys' || (q.k === 'row' && /^(Warped|Landed|Jumped|Took an acceleration gate|Docked|Lost the capsule|Logged off|Logged in|At the character selection)/.test(q.a))) { return null; }
+        }
+        return null;
+    },
+    // A warp or an acceleration gate with no landing logged after it: one a newer command replaced (replaced), or the last.
+    _unlanded: function (o, replaced) {
+        var A = JiTA.acts;
+        if (o.k === 'accel') { A._turn(o, 'move', o.log ? 'Took an acceleration gate' : 'Tried to take an acceleration gate', 'No landing was logged after it', o.hint); }
+        else if (replaced) { A._turn(o, 'move', 'Tried to warp', 'No landing was logged after it: the warp was stopped, refused, or replaced by another warp.', o.hint); }
+        else { A._turn(o, 'move', 'Warp started', 'No landing logged after it', o.hint); }
+    },
+    // The row of a new system (ev[i]): the jump that led there and every line of it. Looked for back to the system before
+    // (prev): a stargate or wormhole jump line from the system left, the autopilot's jump line, a cyno jump line to the system
+    // reached, and requests (JUMPS), each within NEAR of the arrival, a jump bridge line with no call within WARP_MAX. The
+    // jump is the one of the nearest; its lines go first in the hover, oldest first.
+    _jump: function (ev, i, prev) {
+        var A = JiTA.acts, e = ev[i], got = [], near = null, j;
+        for (j = i - 1; j > prev && e.t - ev[j].t <= A.WARP_MAX; j--) {
+            var q = ev[j], at = q.t2 || q.t;
+            if (!A.JUMPS[q.k] || e.t - at > (q.k === 'bridgecmd' && !q.t2 ? A.WARP_MAX : A.NEAR)) { continue; }
+            if ((q.k === 'gate' || q.k === 'wh') && q.from !== e.from) { continue; }
+            if (q.k === 'cynocmd' && q.to && q.to !== e.to) { continue; }
+            got.push(q);
+            if (!near || at > (near.t2 || near.t)) { near = q; }
+        }
+        var bridge = got.some(function (q) { return q.k === 'bridgecmd'; });
+        var kind = function (q) { return q.k === 'apjump' && bridge ? 'bridge' : A.JUMPS[q.k]; };   // the autopilot takes jump bridges too
+        var from = 'From ' + A._sys(e.from) + ' to ';
+        if (!near) {
+            A._turn(e, 'move', 'Arrived in another system', from + A._sys(e.to), 'No jump was logged before it: a jump clone, for example, or an Abyssal gate or a shipcaster before methodcalls.txt begins.');
+            return;
+        }
+        var g = kind(near), mine = got.filter(function (q) { return kind(q) === g; }).reverse(), ap = null, named = null;   // oldest first
+        mine.forEach(function (q) { if (q.k === 'apjump') { ap = q; } if (q.a) { named = q; } q.k = 'gone'; });
+        e.raw = [].concat.apply([], mine.map(function (q) { return q.raw; })).concat(e.raw);
+        A._turn(e, 'move', named ? named.a : A.JUMP_ROW[g], from + (ap ? ap.name + ' (' + A._sys(e.to) + '), on autopilot' : A._sys(e.to)), named ? named.hint : '');
+    },
+    // A ship change as one row: in space the client logs it twice (the ego line, the fitting's lines), docked once (the
+    // fitting's). Said by what came before it: boarding, ejecting, a self-destruct; with none of them, a ship change in
+    // space is most likely the ship's loss.
+    _ships: function (ev) {
+        var A = JiTA.acts, i, j, e, q, why;
+        for (i = 0; i < ev.length; i++) {
+            e = ev[i];
+            if (e.k !== 'ship') { continue; }
+            for (j = i + 1; j < ev.length && ev[j].t - e.t <= A.SHIP_NEAR; j++) {   // its other line
+                q = ev[j];
+                if (q.k === 'ship' && q.from === e.from && (!q.to || !e.to || q.to === e.to)) {
+                    e.raw = e.raw.concat(q.raw);
+                    e.to = e.to || q.to;
+                    e.space = e.space || q.space;
+                    q.k = 'gone';
+                    break;
+                }
+            }
+            why = null;
+            for (j = i - 1; j >= 0 && e.t - ev[j].t <= A.SELF_DESTRUCT && !why; j--) {
+                q = ev[j];
+                if (e.t - q.t <= A.NEAR && ((q.k === 'board' && q.id === e.to) || (q.k === 'eject' && q.id === e.from))) { why = q; }
+                else if (q.sd && q.sd === e.from) { why = q; }
+            }
+            var x = e.to ? 'Ship ' + e.from + ' to ship ' + e.to : 'From ship ' + e.from;
+            if (why && why.k !== 'row') {
+                e.raw = why.raw.concat(e.raw);
+                A._turn(e, 'move', why.k === 'board' ? 'Boarded a ship' : 'Ejected from the ship', x);
+                why.k = 'gone';
+            } else if (why) {
+                A._turn(e, 'move', 'Self-destructed', x, 'The self-destruct started at ' + A._time(why.t) + ' went off.');
+            } else {
+                A._turn(e, 'move', 'Changed ship', x, e.space ? 'In space, with no boarding, ejecting or self-destruct logged before it: most likely the ship was destroyed and the player sits in the capsule.'
+                    : 'Docked: another ship was made active.');
+            }
+        }
+    },
+    // The capsule's death scene, with where the player woke up: the clone's system and station, logged with it, and the new
+    // capsule made active after it.
+    _death: function (ev) {
+        var A = JiTA.acts;
+        ev.forEach(function (d) {
+            if (d.k !== 'death') { return; }
+            var sy = null, dk = null, parts = [d];
+            ev.forEach(function (q) {
+                var dt = q.t - d.t;
+                if (q.k === 'sys' && q.from && !sy && Math.abs(dt) <= A.DEATH_NEAR) { sy = q; parts.push(q); }
+                else if (q.k === 'row' && q.dock && !dk && Math.abs(dt) <= A.DEATH_NEAR) { dk = q; parts.push(q); }
+                else if (q.k === 'ship' && dt >= 0 && dt <= A.DEATH_NEAR) { parts.push(q); }
+            });
+            parts.sort(function (a, b) { return a.t - b.t || a.o - b.o; });
+            d.raw = [].concat.apply([], parts.map(function (q) { return q.raw; })).filter(function (s, k, all) { return all.indexOf(s) === k; });   // the station and the system: one line
+            parts.forEach(function (q) { q.k = 'gone'; });
+            var at = [dk ? dk.x.charAt(0).toLowerCase() + dk.x.slice(1) : '', sy ? A._sys(sy.to) : ''].filter(function (s) { return !!s; });
+            A._turn(d, 'move', 'Lost the capsule', at.length ? 'Woke up in ' + at.join(', ') : '', 'The client plays the death scene when the capsule is destroyed: the player wakes up in a clone.');
+        });
     },
     _turn: function (e, cat, a, x, hint) { e.k = 'row'; e.cat = cat; e.a = a; e.x = x || ''; e.hint = hint || ''; },
     // A run of the same row folded into its first, with how many there were (n) and when the last was (end).

@@ -14,6 +14,18 @@ with JiTA.changelog.parse; tests/changelog-check.js fails the build on any line 
 node tests/release.js patch --fix "..." (or minor --feature "...") does the first three: see tests/README.md.
 -->
 
+## 3.62.0 (2026-12-06)
+
+### New features
+
+- Player actions also lists the autopilot going on and off and why, acceleration gates, mission warps, and cyno, fleet bridge and Abyssal jumps.
+- Player actions lists boarding, ejecting, self-destructs, ship changes in a hangar, and a lost capsule with where the player woke up.
+
+### Fixed issues
+
+- Autopilot jumps, mission warps and acceleration gates in Player actions no longer read as arrivals or landings with no command before them.
+- A dock or undock request in Player actions is one row with the dock or undock, and a dock at a structure is known from its undock.
+
 ## 3.61.1 (2026-12-05)
 
 ### Fixed issues

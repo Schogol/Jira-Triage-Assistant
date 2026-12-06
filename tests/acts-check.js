@@ -14,6 +14,11 @@
 //  - a row's lines (v3.57.0): kept whole with their file, lines that read the same counted; the hover card (each line by
 //    its parts, at most TIP_LINES, escaped); the chooser of a row read from both files; finding a line in the log parser's
 //    view (seek: its count, what JiTA adds to a cell left out, the fallbacks, waiting for the right view)
+//  - travel and ship changes (v3.62.0), a second made-up session: autopilot jumps (no "Stargate Jump" line), on and off with
+//    the reason in words, mission warps, acceleration gates, wormhole, cyno, fleet bridge, jump bridge (clicked before the
+//    ship got close) and Abyssal jumps, a structure dock known from its undock, dock and undock requests, boarding, ejecting,
+//    a self-destruct, a ship lost, a ship changed docked, the capsule's death with where the player woke up; which lines are
+//    one jump (the nearest request, back to the system before, from the system left, to the system a cyno names)
 // The entry in the viewer's file list, the list in its pane, the hover card and a row opened at its line run in a real
 // browser in layout-check.js.
 const S = require('./source');
@@ -180,9 +185,9 @@ ok('the bug report window, two lines in one second, is one row', has(/bug report
 ok('a session change quoted in a stacktrace block is no action', !rows.some((r) => /60000001/.test(r)), has(/60000001/).join(' / '));
 ok('the exception blocks give no other rows (their session lines included)', has(/Error logged/).length === 1 && has(/The game refused/).length === 1, '');
 const jump = b.rows.find((r) => r.a === 'Jumped through a stargate');
-ok('a stargate jump carries the request, the jump and the arrival (the request in the same second as the jump)',
-    jump && jump.raw.length === 3 && /CmdStargateJump/.test(jump.raw[0].line) && /Stargate Jump from/.test(jump.raw[1].line) && /OnSessionChanged/.test(jump.raw[2].line) &&
-    jump.raw.map((x) => x.f).join() === 'methodcalls.txt,logs.txt,logs.txt', jump && jump.raw.map((x) => x.f + ' ' + x.line).join(' / '));
+ok('a stargate jump carries the jump line, the request and the arrival (the client logs the jump before it sends the request, in the same second)',
+    jump && jump.raw.length === 3 && /Stargate Jump from/.test(jump.raw[0].line) && /CmdStargateJump/.test(jump.raw[1].line) && /OnSessionChanged/.test(jump.raw[2].line) &&
+    jump.raw.map((x) => x.f).join() === 'logs.txt,methodcalls.txt,logs.txt', jump && jump.raw.map((x) => x.f + ' ' + x.line).join(' / '));
 const dock = b.rows.find((r) => r.x === 'Station 60010924');
 ok('docking and the dock are one row, both lines in its hover', dock && dock.raw.length === 2 && /Docking 60010924/.test(dock.raw[0].line), dock && dock.raw.map((x) => x.line).join(' / '));
 const warp = b.rows.find((r) => /^Warped to Fricoure/.test(r.a));
@@ -198,10 +203,195 @@ ok('a destination in another language: the game\'s own label is taken off', A._d
     A._dest('目的地：Jita<br>') === 'Jita' && A._dest(' ') === '', A._dest('Destination : Amarr VIII<br>'));
 ok('a destination with a colon of its own keeps it', A._dest('Destination: Home: safe spot<br>') === 'Home: safe spot', A._dest('Destination: Home: safe spot<br>'));
 ok('places: a wormhole system and Abyssal space are named as such', A._sys('31001307') === 'wormhole system 31001307' && A._sys('32000005') === 'Abyssal space 32000005' && A._sys('30000142') === 'system 30000142', '');
-ok('every command in CALLS has a category, and the rows a text', Object.keys(A.CALLS).every((k) => {
+ok('every command in CALLS has a category, and the rows a text (a paired one a kind, a cyno or other jump its text)', Object.keys(A.CALLS).every((k) => {
     const d = A.CALLS[k];
-    return (d.length === 1 && ['warp', 'gatecmd', 'bridgecmd'].indexOf(d[0]) >= 0) || (d.length === 2 && ['session', 'move', 'act'].indexOf(d[0]) >= 0 && d[1]);
-}), '');
+    return (A.PAIRS.indexOf(d[0]) >= 0 && (['cynocmd', 'jumpcmd'].indexOf(d[0]) < 0 || d[1])) || (d.length === 2 && ['session', 'move', 'act'].indexOf(d[0]) >= 0 && d[1]);
+}), Object.keys(A.CALLS).join());
+
+// ---- travel and ship changes (v3.62.0): a second made-up session ----
+const M2 = (time, method, ms) => ['2026.11.23 ' + time, method, ms].join('\t');
+const SC = (time, change, head) => L(time, 'svc::gameui', 'notice', 'GameUI::OnSessionChanged, ' + (head || 'Heading for inflight with a valid ego True ') + SESSION + ' {' + change + '}');
+const MKSA = (time, from, to) => [L(time, '::General', 'notice', '_MakeShipActive: Calling LoadItem on new shipID= ' + to), L(time, '::General', 'notice', '_MakeShipActive: Unfitting oldShipID= ' + from),
+    L(time, '::General', 'notice', '_MakeShipActive: Calling OnCharacterEmbarkation')];
+const EGO = (time, from, to) => L(time, 'svc::gameui', 'notice', 'Changing ego: ' + from + ' -> ' + to);
+const LOGS2 = [
+    'Time\tFacility\tType\tMessage',
+    L('09:59:00', '::General', 'notice', 'EVE Client version 24.02 build 3724492 started 11/23/2026 09:59:00'),
+    L('10:00:10', 'svc::autoPilot', 'notice', 'Autopilot Enabled'),
+    L('10:00:20', 'svc::autoPilot', 'notice', 'Autopilot jumping from 50000001 to 50000002 ( Perimeter )'),
+    SC('10:00:26', "'solarsystemid2': (30000142, 30000144), 'solarsystemid': (30000142, 30000144)"),
+    L('10:00:40', 'svc::space', 'notice', 'StopWarpIndication Destination: Perimeter VIII<br> autopilot = 1'),
+    L('10:00:45', 'svc::autoPilot', 'notice', 'Autopilot Disabled   - waypoint reached'),
+    L('10:00:50', 'svc::autoPilot', 'notice', 'Autopilot Enabled'),
+    L('10:00:55', 'svc::autoPilot', 'notice', 'Autopilot Disabled GotoDirection(-0.5, 0.1, 0.8)'),
+    L('10:02:30', 'svc::space', 'notice', 'StopWarpIndication Destination: Mission site<br> autopilot = 0'),
+    L('10:03:02', '::General', 'notice', 'Acceleration Gate activated to  9002327025000648957'),
+    L('10:03:20', 'svc::space', 'notice', 'StopWarpIndication  autopilot = 0'),
+    L('10:04:20', 'svc::space', 'notice', 'StopWarpIndication  autopilot = 0'),
+    L('10:05:00', '::General', 'notice', 'Wormhole Jump from 30000144 to 9002322859000261117'),
+    SC('10:05:06', "'solarsystemid2': (30000144, 31000005)"),
+    L('10:06:00', 'svc::cynoTravel', 'notice', 'Jump To Module Beacon Fleet 90000001 9002326969000201362 30000670'),
+    SC('10:06:10', "'solarsystemid2': (31000005, 30000670)"),
+    L('10:07:00', 'svc::menu', 'notice', 'Jump through structure jump bridge 1056285909446'),
+    SC('10:07:45', "'solarsystemid2': (30000670, 30000671)"),
+    SC('10:08:20', "'solarsystemid2': (30000671, 32000005)"),
+    SC('10:10:08', "'solarsystemid2': (32000005, 30000671)"),
+    SC('10:11:00', "'solarsystemid2': (30000671, 30000672)"),
+    SC('10:12:05', "'structureid': (None, 1039339381281L), 'locationid': (30000672, 1039339381281L)", 'Heading for structure True '),
+    ...MKSA('10:13:00', '1000000000001', '1000000000002'),
+    SC('10:13:30', "'structureid': (1039339381281L, None)"),
+    L('10:15:00', '::General', 'notice', 'Boarding ship 1000000000003'),
+    ...MKSA('10:15:02', '1000000000002', '1000000000003'),
+    EGO('10:15:02', '1000000000002', '1000000000003'),
+    L('10:16:00', '::General', 'notice', 'Ejecting from ship 1000000000003'),
+    ...MKSA('10:16:01', '1000000000003', '1000000000004'),
+    EGO('10:16:01', '1000000000003', '1000000000004'),
+    L('10:17:00', '::General', 'notice', 'Self Destruct for 1000000000004'),
+    EGO('10:19:00', '1000000000004', '1000000000005'),
+    ...MKSA('10:20:00', '1000000000005', '1000000000006'),
+    EGO('10:20:00', '1000000000005', '1000000000006'),
+    SC('10:20:10', "'stationid': (None, 60003760), 'locationid': (30000672, 60003760), 'solarsystemid2': (30000672, 30002718)", 'Heading for station True '),
+    L('10:20:10', '::General', 'notice', 'DeathTransition:: Starting death scene %s'),
+    ...MKSA('10:20:11', '1000000000006', '1000000000007'),
+    L('10:25:00', 'svc::autoPilot', 'notice', 'Autopilot jumping from 50000003 to 50000004 ( Jita )')
+].join('\r\n');
+const MC2 = [
+    'Time\tMethod\tDuration [ms]',
+    M2('10:00:30', OBJ('CmdWarpToStuffAutopilot'), 100),
+    M2('10:02:00', OBJ('WarpToLocation'), 120),
+    M2('10:03:00', REM('keeper::ActivateAccelerationGate'), 1500),
+    M2('10:03:40', REM('keeper::ActivateAccelerationGate'), 300),
+    M2('10:04:00', OBJ('CmdWarpToStuff'), 110),
+    M2('10:05:00', REM('wormholeMgr::WormholeJump'), 5000),
+    M2('10:06:00', OBJ('CmdJumpToFleetModuleBeacon'), 4000),
+    M2('10:07:40', REM('structureJumpBridgeMgr::CmdJumpThroughStructureStargate'), 3000),
+    M2('10:08:00', REM('abyssalMgr::AbyssalEntranceDeployment'), 200),
+    M2('10:08:10', REM('abyssalMgr::AbyssalEntranceGateActivation'), 6000),
+    M2('10:09:00', REM('abyssalMgr::AbyssalGateActivation'), 2000),
+    M2('10:10:00', REM('abyssalMgr::AbyssalEndGateActivation'), 6000),
+    M2('10:12:00', REM('structureDocking::Dock'), 900),
+    M2('10:13:29', REM('structureDocking::Undock'), 900),
+    M2('10:14:00', OBJ('CmdDock'), 200),
+    M2('10:26:00', OBJ('CmdJumpThroughFleet'), 300),
+    M2('10:27:00', REM('abyssalMgr::AbyssalEntranceGateActivation'), 300)
+].join('\n');
+const b4 = A.build(LOGS2, MC2);
+const rows4 = b4.rows.map((r) => A._time(r.t) + ' ' + A._what(r) + (r.x ? ' | ' + r.x : ''));
+const want4 = [
+    '09:59:00 Started the client | Version 24.02, build 3724492',
+    '10:00:10 Autopilot on',
+    '10:00:26 Jumped through a stargate | From system 30000142 to Perimeter (system 30000144), on autopilot',
+    '10:00:30 methodcalls.txt starts here | From here on the server calls are listed too: warp starts, d-scan, target locks, modules.',
+    '10:00:30 Warped to Perimeter VIII | Landed after 10 s, on autopilot',
+    '10:00:45 Autopilot off | Reached a waypoint',
+    '10:00:50 Autopilot on',
+    '10:00:55 Autopilot off | Steered by hand',
+    '10:02:00 Warped to Mission site | Landed after 30 s',
+    '10:03:00 Took an acceleration gate | Landed after 20 s',
+    '10:03:40 Tried to take an acceleration gate | No landing was logged after it',
+    '10:04:00 Warped | Landed after 20 s',
+    '10:05:06 Jumped through a wormhole | From system 30000144 to wormhole system 31000005',
+    '10:06:10 Jumped to a cyno | From wormhole system 31000005 to system 30000670',
+    '10:07:45 Jumped through a jump bridge | From system 30000670 to system 30000671',
+    '10:08:00 Activated an Abyssal filament',
+    '10:08:20 Entered Abyssal space | From system 30000671 to Abyssal space 32000005',
+    '10:09:00 Took an Abyssal gate',
+    '10:10:08 Left Abyssal space | From Abyssal space 32000005 to system 30000671',
+    '10:11:00 Arrived in another system | From system 30000671 to system 30000672',
+    '10:12:05 Docked | Structure 1039339381281',
+    '10:13:00 Changed ship | Ship 1000000000001 to ship 1000000000002',
+    '10:13:30 Undocked | Structure 1039339381281',
+    '10:14:00 Asked to dock | No dock was logged after it',
+    '10:15:02 Boarded a ship | Ship 1000000000002 to ship 1000000000003',
+    '10:16:01 Ejected from the ship | Ship 1000000000003 to ship 1000000000004',
+    '10:17:00 Started a self-destruct | Ship 1000000000004',
+    '10:19:00 Self-destructed | Ship 1000000000004 to ship 1000000000005',
+    '10:20:00 Changed ship | Ship 1000000000005 to ship 1000000000006',
+    '10:20:10 Lost the capsule | Woke up in station 60003760, system 30002718',
+    '10:25:00 Asked to jump through a stargate | On autopilot, to Jita, no jump was logged after it',
+    '10:26:00 Asked to jump through a fleet bridge | No jump was logged after it',
+    '10:27:00 Tried to enter Abyssal space | No jump was logged after it'
+];
+const off4 = want4.findIndex((w, i) => rows4[i] !== w);
+ok('travel and ship changes: every row, in order, as the list says it', off4 < 0 && rows4.length === want4.length,
+    off4 < 0 ? rows4.length + ' rows, ' + want4.length + ' wanted' : 'row ' + off4 + ': ' + JSON.stringify(rows4[off4]) + ', wanted ' + JSON.stringify(want4[off4]));
+const row4 = (re) => b4.rows.find((r) => re.test(r.a + ' | ' + r.x));
+const lines4 = (r) => (r ? r.raw.map((x) => x.f.charAt(0) + ':' + x.line.split('\t').slice(-1)[0].slice(0, 40)).join(' / ') : 'no row');
+const ap4 = row4(/^Jumped through a stargate/);
+ok('an autopilot jump (no "Stargate Jump" line: the autopilot jumps on its own) is a stargate jump, named by the autopilot\'s line, both lines in its hover',
+    ap4 && ap4.raw.length === 2 && /^Autopilot jumping/.test(ap4.raw[0].line.split('\t')[3]), lines4(ap4));
+const mis4 = row4(/^Warped to Mission site/);
+ok('a mission warp (WarpToLocation) is paired with its landing, its hover says what it is', mis4 && mis4.raw.length === 2 && /mission location/.test(mis4.hint), lines4(mis4));
+const acc4 = row4(/^Took an acceleration gate/);
+ok('an acceleration gate: its request, its line and the landing are one row', acc4 && acc4.raw.length === 3 && acc4.raw.map((x) => x.f).join() === 'methodcalls.txt,logs.txt,logs.txt' &&
+    /Acceleration Gate activated/.test(acc4.raw[1].line), lines4(acc4));
+const wh4 = row4(/^Jumped through a wormhole/);
+ok('a wormhole jump carries its line, its request and the arrival', wh4 && wh4.raw.length === 3 && /WormholeJump/.test(wh4.raw[1].line), lines4(wh4));
+const cy4 = row4(/^Jumped to a cyno/);
+ok('a cyno jump: its line and its call as one, the arrival in the system the line names, its hover says what it is', cy4 && cy4.raw.length === 3 && /fleet member/.test(cy4.hint), lines4(cy4));
+const br4 = row4(/^Jumped through a jump bridge/);
+ok('a jump bridge clicked 45 s before the ship got close: the click\'s line, the request and the arrival are one row', br4 && br4.raw.length === 3 && /Jump through structure jump bridge/.test(br4.raw[0].line) &&
+    /CmdJumpThroughStructureStargate/.test(br4.raw[1].line), lines4(br4));
+const dk4 = row4(/^Docked \| Structure/);
+ok('a dock request at a structure goes into the dock\'s row', dk4 && dk4.raw.length === 2 && /structureDocking::Dock/.test(dk4.raw[0].line), lines4(dk4));
+const ud4 = row4(/^Undocked \| Structure/);
+ok('a structure undock request goes into the undock\'s row', ud4 && ud4.raw.length === 2 && /structureDocking::Undock/.test(ud4.raw[0].line), lines4(ud4));
+const same = A.build([LOGS.split('\r\n')[0], SC('10:05:00', "'structureid': (1039339381281L, None)")].join('\n'), [M2('10:05:00', REM('structureDocking::Undock'), 900)].join('\n')).rows.filter((r) => r.cat !== 'mark');
+ok('...a request written in the same second as the undock (sorted after its line) too', same.length === 1 && same[0].a === 'Undocked' && same[0].raw.length === 2, same.map((r) => r.a).join(' / '));
+const sdock = (between) => A.build([LOGS.split('\r\n')[0]].concat(between, [SC('10:05:00', "'structureid': (1039339381281L, None)")]).join('\n'),
+    [M2('10:00:00', REM('structureDocking::Dock'), 900)].join('\n')).rows.filter((r) => r.cat !== 'mark');
+const sd1 = sdock([]), sd2 = sdock([L('10:01:00', 'svc::space', 'notice', 'StopWarpIndication  autopilot = 0')]);
+ok('a structure dock (the client logs no line for it) is known from the undock from that structure that follows, its hover says so',
+    sd1[0].a === 'Docked' && sd1[0].x === 'Structure 1039339381281' && /10:05:00/.test(sd1[0].hint) && sd1[1].a === 'Undocked', sd1.map((r) => r.a + ' ' + r.x).join(' / '));
+ok('...not when the ship moved on before that undock', sd2[0].a === 'Asked to dock' && sd2[0].x === 'No dock was logged after it', sd2.map((r) => r.a + ' ' + r.x).join(' / '));
+const bd4 = row4(/^Boarded a ship/);
+ok('boarding: the boarding line, the fitting\'s lines and the ego line are one row', bd4 && bd4.raw.length === 4 && /Boarding ship/.test(bd4.raw[0].line) && /Changing ego/.test(bd4.raw[3].line), lines4(bd4));
+const sd4 = row4(/^Self-destructed/);
+ok('a ship change two minutes after a self-destruct started is that self-destruct', sd4 && /10:17:00/.test(sd4.hint), sd4 && sd4.hint);
+const lost4 = row4(/^Changed ship \| Ship 1000000000005/);
+ok('a ship change in space with nothing before it: most likely the ship was lost, both of its logs in one row', lost4 && lost4.raw.length === 3 && /destroyed/.test(lost4.hint), lost4 && lost4.hint);
+const dkd4 = row4(/^Changed ship \| Ship 1000000000001/);
+ok('a ship change with no ego line was made docked', dkd4 && /^Docked/.test(dkd4.hint) && dkd4.raw.length === 2, dkd4 && dkd4.hint);
+const pod4 = row4(/^Lost the capsule/);
+ok('the capsule\'s death: the clone\'s system and station and the new capsule in its row, no Docked or arrival row of their own', pod4 && pod4.raw.length === 4 &&
+    !rows4.some((r) => /Station 60003760|system 30002718/.test(r) && !/Lost the capsule/.test(r)), lines4(pod4));
+const arr4 = row4(/^Arrived in another system/);
+ok('an arrival with no jump before it says what it can have been', arr4 && /jump clone/.test(arr4.hint), arr4 && arr4.hint);
+const off2 = (why) => A.build([LOGS2.split('\r\n')[0], L('10:00:00', 'svc::autoPilot', 'notice', 'Autopilot Disabled' + why)].join('\n'), '').rows[0];
+ok('why the autopilot went off, in words: docking, no route, a reason not known as the client wrote it, none with a hover that says why',
+    off2(' toggled by Station Entry').x === 'Docked' && off2('   - no destination path set').x === 'No route set' && off2('   - destination not in expected system.').x === 'Not in the system the route expected' &&
+    off2(' Autopilot cannot warp while warp scrambled by bubble.').x === 'Warp scrambled by a bubble' && off2(' something new').x === 'something new' && off2(' ').x === '' && /no reason/.test(off2(' ').hint),
+    [off2(' toggled by Station Entry').x, off2(' something new').x, off2(' ').hint].join(' / '));
+const twice = A.build([LOGS.split('\r\n')[0], L('10:00:00', 'svc::gatejump', 'notice', 'Stargate Jump from 30000001 to 50000001'), L('10:00:00', 'svc::gatejump', 'notice', 'Stargate Jump from 30000001 to 50000001'),
+    SC('10:00:06', "'solarsystemid2': (30000001, 30000002)")].join('\n'), '').rows;
+ok('a stargate jump line the client wrote twice is one jump, not a jump and a jump with no arrival', twice.length === 1 && twice[0].raw.length === 3, twice.map((r) => r.a + ' ' + r.x).join(' / '));
+const apb = A.build([LOGS.split('\r\n')[0], L('10:00:00', 'svc::autoPilot', 'notice', 'Autopilot jumping from 1035000000001 to 1035000000002 ( Hek )'), SC('10:00:06', "'solarsystemid2': (30000001, 30002053)")].join('\n'),
+    [M2('10:00:00', REM('structureJumpBridgeMgr::CmdJumpThroughStructureStargate'), 3000)].join('\n')).rows.find((r) => /^Jumped/.test(r.a));
+ok('the autopilot through a jump bridge is a jump bridge jump, on autopilot', apb && apb.a === 'Jumped through a jump bridge' && apb.x === 'From system 30000001 to Hek (system 30002053), on autopilot', apb && apb.a + ' ' + apb.x);
+const cyw = A.build([LOGS.split('\r\n')[0], L('10:00:00', 'svc::cynoTravel', 'notice', 'Jump To Module Beacon Fleet 90000001 9002326969000201362 30000670'), SC('10:00:08', "'solarsystemid2': (30000001, 30000999)")].join('\n'), '').rows;
+ok('a cyno jump line is not the jump to another system than the one it names', cyw.some((r) => r.a === 'Arrived in another system') && cyw.some((r) => r.a === 'Asked to jump to a cyno'), cyw.map((r) => r.a).join(' / '));
+const cyl = A.build([LOGS.split('\r\n')[0], L('10:00:00', 'svc::cynoTravel', 'notice', 'Jump Through Fleet 2118206372 1052600851469 9002325848000370784 30002110')].join('\n'),
+    [M2('10:00:00', OBJ('CmdJumpThroughFleet'), 300)].join('\n')).rows.filter((r) => /fleet bridge/.test(r.a));
+ok('a cyno jump\'s line and its call with no jump after them: one request, both lines in it', cyl.length === 1 && cyl[0].raw.length === 2 && !cyl[0].n && cyl[0].a === 'Asked to jump through a fleet bridge',
+    cyl.map((r) => r.a + ' ' + r.raw.length + ' ' + r.n).join(' / '));
+const other = A.build([LOGS.split('\r\n')[0], L('10:00:00', 'svc::gatejump', 'notice', 'Stargate Jump from 30000009 to 50000001'), SC('10:00:06', "'solarsystemid2': (30000001, 30000002)")].join('\n'), '').rows;
+ok('a stargate jump line from another system than the one left is not the jump', other.map((r) => r.a).join() === 'Jumped through a stargate,Arrived in another system' && /no arrival logged/.test(other[0].x),
+    other.map((r) => r.a + ' ' + r.x).join(' / '));
+const past = A.build([LOGS.split('\r\n')[0], L('10:00:05', '::General', 'notice', 'Wormhole Jump from 30000001 to 9002322859000261117'), SC('10:00:10', "'solarsystemid2': (30000001, 31000005)"),
+    SC('10:00:40', "'solarsystemid2': (31000005, 30000003)")].join('\n'), [M2('10:00:00', OBJ('CmdStargateJump'), 150)].join('\n')).rows.filter((r) => r.cat !== 'mark');
+ok('a request from before the system before is not the next jump\'s', past.map((r) => r.a).join() === 'Asked to jump through a stargate,Jumped through a wormhole,Arrived in another system',
+    past.map((r) => r.a).join(' / '));
+const nearest = A.build([LOGS.split('\r\n')[0], L('10:00:00', 'svc::menu', 'notice', 'Jump through structure jump bridge 1056285909446'), SC('10:00:55', "'solarsystemid2': (30000001, 30000002)")].join('\n'),
+    [M2('10:00:30', OBJ('CmdStargateJump'), 150), M2('10:00:50', REM('structureJumpBridgeMgr::CmdJumpThroughStructureStargate'), 3000)].join('\n')).rows.filter((r) => r.cat !== 'mark');
+ok('the request nearest the arrival says which jump it was (a jump bridge clicked first, its call last)', nearest.some((r) => r.a === 'Jumped through a jump bridge' && r.raw.length === 3) &&
+    nearest.some((r) => r.a === 'Asked to jump through a stargate'), nearest.map((r) => r.a + ' ' + r.raw.length).join(' / '));
+const bra = A.build([LOGS.split('\r\n')[0], L('10:00:00', 'svc::menu', 'notice', 'Jump through structure jump bridge 1056285909446')].join('\n'),
+    [M2('10:00:30', REM('structureJumpBridgeMgr::CmdJumpThroughStructureStargate'), 3000)].join('\n')).rows.filter((r) => /jump bridge/.test(r.a));
+ok('a jump bridge clicked, its call sent once the ship got close, no jump after them: one request, both lines in it', bra.length === 1 && bra[0].raw.length === 2,
+    bra.map((r) => r.a + ' ' + r.raw.length).join(' / '));
+const brb = A.build([LOGS.split('\r\n')[0], L('10:00:10', 'svc::menu', 'notice', 'Jump through structure jump bridge 1056285909446')].join('\n'),
+    [M2('10:00:00', REM('structureJumpBridgeMgr::CmdJumpThroughStructureStargate'), 3000)].join('\n')).rows.filter((r) => /jump bridge/.test(r.a));
+ok('a jump bridge request before its line is not that line\'s call', brb.length === 2 && brb.every((r) => r.raw.length === 1), brb.map((r) => r.a + ' ' + r.raw.length).join(' / '));
 
 // ---- the view ----
 const text = A.text(b);
