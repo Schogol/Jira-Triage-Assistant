@@ -57,8 +57,8 @@ muts.forEach(([h, name, a, b]) => {
     fs.writeFileSync('mutxt.js', src.replace(a, () => b));
     let out = '', crashed = false;
     try { out = execSync('node ' + h, { env: Object.assign({}, process.env, { JITA_SRC: 'mutxt.js' }), encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 60000 }); }
-    catch (e) { out = e.stdout || ''; crashed = !/FAILURE|passed/.test(out); }
-    if (!/FAILURE|passed/.test(out) && !/  FAIL  /.test(out)) { crashed = true; }
+    catch (e) { out = e.stdout || ''; crashed = !(/FAILURE/.test(out) || require('./finished').finished(out)); }
+    if (!(/FAILURE/.test(out) || require('./finished').finished(out)) && !/  FAIL  /.test(out)) { crashed = true; }
     const fails = out.split('\n').filter((l) => /^  FAIL  /.test(l));
     const red = crashed || fails.length > 0 || /FAILURE/.test(out);
     if (!red) { allRed = false; }

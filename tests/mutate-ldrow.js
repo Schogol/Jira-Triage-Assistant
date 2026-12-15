@@ -118,7 +118,7 @@ muts.forEach(([h, name, a, b]) => {
     fs.writeFileSync('mutl.js', src.replace(a, () => b));
     let out = '', crashed = false;
     try { out = execSync('node ' + h, { env: Object.assign({}, process.env, { JITA_SRC: 'mutl.js' }), encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }); }
-    catch (e) { out = e.stdout || ''; crashed = !/FAILURE|passed/.test(out); }
+    catch (e) { out = e.stdout || ''; crashed = !(/FAILURE/.test(out) || require('./finished').finished(out)); }
     const fails = out.split('\n').filter((l) => /^  FAIL  /.test(l));
     const red = crashed || fails.length > 0 || /FAILURE/.test(out);
     if (!red) { allRed = false; }

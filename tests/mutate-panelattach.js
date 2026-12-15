@@ -76,7 +76,7 @@ muts.forEach(([h, name, a, b]) => {
     fs.writeFileSync('mutf.js', src.replace(a, () => b));
     let out = '', crashed = false;
     try { out = execSync('node ' + h, { env: Object.assign({}, process.env, { JITA_SRC: 'mutf.js' }), encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 60000 }); }
-    catch (e) { out = e.stdout || ''; crashed = !/FAILURE|passed/.test(out); }
+    catch (e) { out = e.stdout || ''; crashed = !(/FAILURE/.test(out) || require('./finished').finished(out)); }
     const fails = out.split('\n').filter((l) => /^  FAIL  /.test(l));
     const red = crashed || fails.length > 0 || /FAILURE/.test(out);
     if (!red) { allRed = false; }

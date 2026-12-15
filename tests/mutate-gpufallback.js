@@ -45,7 +45,7 @@ muts.forEach(([h, name, a, b]) => {
     fs.writeFileSync('mutgf.js', src.replace(a, () => b));
     let out = '', crashed = false;
     try { out = execSync('node ' + h, { env: Object.assign({}, process.env, { JITA_SRC: 'mutgf.js' }), encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 60000 }); }
-    catch (e) { out = e.stdout || ''; crashed = /^CRASH /m.test(out) || !/FAILURE|^GPU fallback checks passed\.$/m.test(out); }   // not any "passed": a check's name says "passed over"
+    catch (e) { out = e.stdout || ''; crashed = !(/FAILURE/.test(out) || require('./finished').finished(out)); }
     const fails = out.split('\n').filter((l) => /^  FAIL  /.test(l));
     const red = crashed || fails.length > 0 || /FAILURE/.test(out);
     if (!red) { allRed = false; }
