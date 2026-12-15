@@ -29,7 +29,7 @@ muts.forEach(([h, name, pairs]) => {
     fs.writeFileSync('mutr.js', out);
     let res = '', crashed = false;
     try { res = execSync('node ' + h, { env: Object.assign({}, process.env, { JITA_SRC: 'mutr.js' }), encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 60000 }); }
-    catch (e) { res = e.stdout || ''; crashed = !/FAILURE|passed/.test(res); }
+    catch (e) { res = e.stdout || ''; crashed = !(/FAILURE/.test(res) || require('./finished').finished(res)); }
     const fails = res.split('\n').filter((l) => /^  FAIL  /.test(l));
     const red = crashed || fails.length > 0 || /FAILURE/.test(res);
     if (!red) { allRed = false; }

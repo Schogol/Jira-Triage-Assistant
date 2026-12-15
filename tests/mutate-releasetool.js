@@ -53,7 +53,7 @@ try {
         fs.writeFileSync(path.join(__dirname, COPY), tool.replace(a, () => b));
         let out = '', crashed = false;
         try { out = execFileSync(process.execPath, [H], { cwd: __dirname, env: Object.assign({}, process.env, { JITA_RELEASE: COPY }), encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }); }
-        catch (e) { out = e.stdout || ''; crashed = !/FAILURE|passed/.test(out); }
+        catch (e) { out = e.stdout || ''; crashed = !(/FAILURE/.test(out) || require('./finished').finished(out)); }
         const fails = out.split('\n').filter((l) => /^  FAIL  /.test(l));
         const red = crashed || fails.length > 0 || /FAILURE/.test(out);
         if (!red) { allRed = false; }

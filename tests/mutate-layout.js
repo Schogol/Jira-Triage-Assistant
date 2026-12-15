@@ -87,7 +87,7 @@ function check(text, views) {
             stdio: ['ignore', 'pipe', 'ignore'], timeout: 240000 });
     } catch (e) { out = e.stdout || ''; }
     const fails = out.split('\n').filter((l) => /^  FAIL  /.test(l));
-    return { out: out, fails: fails, passed: /^layout checks passed\.$/m.test(out), ran: /FAILURE|passed/.test(out), skip: (/^  SKIP  (.*)$/m.exec(out) || [])[1] };
+    return { out: out, fails: fails, passed: /^layout checks passed\.$/m.test(out), ran: /FAILURE/.test(out) || require('./finished').finished(out), skip: (/^  SKIP  (.*)$/m.exec(out) || [])[1] };
 }
 // JITA_BREAK_SHARD=k/n (run-breakages.js splits this suite over several workers) makes only shard k's breakages, each
 // with its anchor check; without it, every breakage. A shard takes whole views, so its control runs only those: the views
