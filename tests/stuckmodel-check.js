@@ -115,7 +115,7 @@ const quiet = { log() {}, warn() {} };
     const P7 = { id: 'P7' }, gotPipes = [], dropArgs = [];
     let tries = 0, storedKeys = [];
     const pass = new Function('loadModel', 'allRecords', 'SH', 'leftOut', 'cfg', 'embedBatch', 'putEmbeddingsMerged', 'dropIndexes', 'dropPipe', 'self', 'setTimeout', 'clearTimeout', 'console',
-        'var embedding = false, embedAgain = false, BATCH = 1, pipe = null, backend = "none", gpuOff = false, gpuBatch = 8;\n' + cut('    function unitVec(v) {', '    // The open report\'s own vector') + cut('    async function embedPass() {', '\n    function openDb() {') + '\nreturn embedPass;')(
+        'var embedding = false, embedAgain = false, BATCH = 1, pipe = null, backend = "none", gpuOff = false, gpuBatch = 8, freshLib = function () {}, note = function () {};\n' + cut('    function unitVec(v) {', '    // The open report\'s own vector') + cut('    async function embedPass() {', '\n    function openDb() {') + '\nreturn embedPass;')(
         () => Promise.resolve(P7), () => Promise.resolve([{ key: 'EDR-1', text: 'one', project: 'EDR' }]),
         { isClosedStatus: () => false, effectiveText: (x) => x.text }, () => false, { MODEL_VERSION: 'm2' },
         (texts, p) => { gotPipes.push(p); return ++tries === 1 ? Promise.reject(new Error('device lost')) : Promise.resolve([uv(texts[0])]); },

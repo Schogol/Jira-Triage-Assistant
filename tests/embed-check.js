@@ -65,7 +65,7 @@ const quiet = { log() {}, warn() {} };
     let recsList = [], batches = [], stored = [], dropped = 0, pipeDrops = 0, failText = null, reads = 0, gate = null;
     const later = [];
     const mkPass = () => new Function('loadModel', 'allRecords', 'SH', 'leftOut', 'cfg', 'embedBatch', 'putEmbeddingsMerged', 'dropIndexes', 'dropPipe', 'self', 'setTimeout', 'clearTimeout', 'console',
-        'var embedding = false, embedAgain = false, BATCH = 1, pipe = null, backend = "none", gpuOff = false, gpuBatch = 8;\n' + cut('    function unitVec(v) {', '    // The open report\'s own vector') + cut('    async function embedPass() {', '\n    function openDb() {') +
+        'var embedding = false, embedAgain = false, BATCH = 1, pipe = null, backend = "none", gpuOff = false, gpuBatch = 8, freshLib = function () {}, note = function () {};\n' + cut('    function unitVec(v) {', '    // The open report\'s own vector') + cut('    async function embedPass() {', '\n    function openDb() {') +
         '\nreturn { embedPass: embedPass, again: function () { return embedAgain; } };')(
         () => Promise.resolve(), () => { reads++; return Promise.resolve(recsList.slice()); },
         { isClosedStatus: () => false, effectiveText: (r) => r.text },   // jitaShared's, stubbed: each record's text as given

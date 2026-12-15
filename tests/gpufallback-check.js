@@ -23,12 +23,18 @@ const cut = (from, to) => {
 const uv = (t) => { let h = 0; for (const c of String(t)) { h = (h * 31 + c.charCodeAt(0)) % 1000; } return [Math.cos(h), Math.sin(h)]; };
 
 // ---- the stand-in library and graphics card ----
-let imports = [], calls = [], runs = [], runPlan = [], gpuLoadFails = false, adapterAsks = 0, warns = [], stored = [], lastOut = null;
+let imports = [], calls = [], runs = [], runPlan = [], gpuLoadFails = false, adapterAsks = 0, warns = [], stored = [], lastOut = null, posts = [], swapHook = null;
 const mods = {};
-const mkPipe = (device) => {
+// A pipeline of a library copy (mod). 'lose' is a PC woken from standby: the copy's graphics device is gone, and every
+// model run in that copy fails from then on, the processor's too, as ONNX Runtime's does. 'swap' is a lookup that failed
+// and loaded the model again while this batch ran.
+const mkPipe = (device, mod) => {
     const p = (input) => {
         const texts = Array.isArray(input) ? input : [input], how = runPlan.shift() || 'ok';
         runs.push(device + ':' + texts.length);
+        if (mod && mod.lost) { return Promise.reject(new Error('releasing data does not exist')); }
+        if (how === 'lose') { mod.lost = true; return Promise.reject(new Error('device lost')); }
+        if (how === 'swap') { return swapHook().then(() => Promise.reject(new Error('device lost'))); }
         if (how === 'throw') { return Promise.reject(new Error('device lost')); }
         if (how === 'stale' && lastOut) { return Promise.resolve(lastOut); }
         const data = new Float32Array(texts.length * 2);
@@ -47,7 +53,7 @@ const lib = (url) => mods[url] || (mods[url] = {
         calls.push(url + ':' + opt.device);
         if (this.poison) { return Promise.reject(this.poison); }   // the module's first session failed: so does every later one
         if (opt.device === 'webgpu' && gpuLoadFails) { this.poison = new Error('[webgpu] Error: Failed to get GPU adapter'); return Promise.reject(this.poison); }
-        return Promise.resolve(mkPipe(opt.device));
+        return Promise.resolve(mkPipe(opt.device, this));
     }
 });
 const A = cut('    function loadModel() {', '    // ---- embed pass'), B = cut('    async function embedBatch(texts, p) {', '    // A bug report the matching lists leave out'),
@@ -56,7 +62,7 @@ const libbed = A.replace('await import(libUrl)', 'await importLib(libUrl)');
 if (libbed === A) { throw new Error('loadModelOnce no longer imports libUrl'); }
 let recs = [];
 const mkWorker = (cfg, self) => {
-    imports = []; calls = []; runs = []; runPlan = []; warns = []; stored = []; lastOut = null; adapterAsks = 0;
+    imports = []; calls = []; runs = []; runPlan = []; warns = []; stored = []; lastOut = null; adapterAsks = 0; posts = [];
     Object.keys(mods).forEach((k) => { delete mods[k]; });
     return new Function('cfg', 'importLib', 'self', 'allRecords', 'SH', 'leftOut', 'putEmbeddingsMerged', 'dropIndexes', 'setTimeout', 'clearTimeout', 'console',
         'var pipe = null, backend = "none", pipeP = null, gpuOff = false, gpuBatch = 8, BATCH = 8, embedding = false, embedAgain = false;\n' + libbed + B + C +
@@ -69,7 +75,7 @@ const mkWorker = (cfg, self) => {
         (fn, ms) => { if (ms !== 45000 && ms !== 7000) { setImmediate(fn); } return 1; }, () => {},
         { log() {}, warn: (m) => { warns.push(String(m)); } });
 };
-const withAdapter = (a) => ({ navigator: { gpu: { requestAdapter: () => { adapterAsks++; return a instanceof Error ? Promise.reject(a) : Promise.resolve(a); } } }, postMessage() {} });
+const withAdapter = (a) => ({ navigator: { gpu: { requestAdapter: () => { adapterAsks++; return a instanceof Error ? Promise.reject(a) : Promise.resolve(a); } } }, postMessage: (m) => { posts.push(m); } });
 
 (async () => {
     // ================= which device =================
@@ -155,6 +161,37 @@ const withAdapter = (a) => ({ navigator: { gpu: { requestAdapter: () => { adapte
     W = mkWorker({ tryGpu: false }, withAdapter({}));
     r = await W.embedPass();
     ok('...nor two whose texts only differ after MAX_CHARS, which the model never sees', J(stored) === J(['A', 'B']), J(stored) + ' ' + J(warns));
+
+    // ================= a PC woken from standby (v3.67.1) =================
+    recs = Array.from({ length: 20 }, (_, i) => ({ key: 'EDR-' + (i + 1), text: 'text number ' + (i + 1), project: 'EDR' }));
+    W = mkWorker({}, withAdapter({}));
+    runPlan = ['lose'];
+    r = await W.embedPass();
+    ok('after standby (the library copy lost its graphics device) the pass loads a fresh copy of the library and goes on on the card',
+        r.embedded === 20 && stored.length === 20 && J(imports.slice(0, 2)) === J(['lib', 'lib?fresh=1']) && calls[1] === 'lib?fresh=1:webgpu' && !W.state().gpuOff &&
+        !runs.some((x, i) => i > 0 && /^wasm/.test(x)), J(imports) + ' ' + J(calls) + ' ' + J(runs.slice(0, 4)));
+    ok('...and says so in the tab\'s log (Copy diagnostics), not only in the worker\'s console', posts.some((m) => m.event === 'workerNote' && /^embed batch failed \(try 1, on the graphics card, now 4 a batch\): device lost$/.test(m.text)),
+        J(posts.filter((m) => m.event === 'workerNote')));
+    W = mkWorker({}, withAdapter({}));
+    runPlan = ['lose', 'throw'];
+    r = await W.embedPass();
+    ok('...a second failure on the fresh copy moves the pass to the processor, on a copy of its own again, which embeds the rest',
+        r.embedded === 20 && W.state().gpuOff === true && W.state().backend === 'wasm/q8' && calls[2] === 'lib?fresh=2:wasm', J(calls) + ' ' + J(W.state()));
+    W = mkWorker({ tryGpu: false }, withAdapter({}));
+    runPlan = ['throw'];
+    r = await W.embedPass();
+    ok('a failure on the processor imports no fresh copy (only the graphics card is lost in standby)', imports.every((u) => u === 'lib') && stored.length === 20, J(imports));
+    W = mkWorker({}, withAdapter({}));
+    swapHook = () => { W.dropPipe(); return W.loadModel(); };
+    runPlan = ['swap'];
+    r = await W.embedPass();
+    ok('a batch that failed on the card while a lookup loaded the model again still counts as the card\'s failure', W.state().gpuBatch === 4 && runs[2] === 'webgpu:4' && stored.length === 20,
+        J(runs.slice(0, 4)) + ' ' + J(W.state()));
+    W = mkWorker({}, withAdapter({}));
+    runPlan = ['lose'];
+    const qv2 = await W.qEmbed('after standby');
+    ok('a lookup the card failed loads a fresh copy of the library for its next try, and logs it to the tab', qv2 && J(imports) === J(['lib', 'lib?fresh=1']) &&
+        posts.some((m) => m.event === 'workerNote' && /^query embed failed \(try 1 of 3, on the graphics card\): device lost$/.test(m.text)), J(imports) + ' ' + J(posts));
 
     console.log('\n' + (fail ? fail + ' FAILURE(S)' : 'GPU fallback checks passed.'));
     process.exit(fail ? 1 : 0);

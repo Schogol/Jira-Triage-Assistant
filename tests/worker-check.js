@@ -234,10 +234,12 @@ const realSpawn = W._spawnWorker;
     W._applyEvent({ event: 'embedPassProgress', done: 50, total: 200 });
     ok('an embed pass shows its progress in the toast, as the embedding', work.length === 1 && work[0] === 'embed: Embedding 50 / 200 (25%)…', JSON.stringify(work));
     W._applyEvent({ event: 'embedPassError', error: 'GPU device lost' });
+    W._applyEvent({ event: 'workerNote', text: 'embed batch failed (try 1, on the graphics card, now 4 a batch): device lost' });
     console.log = log0;
     delete window.console;
     ok('a failed embed pass is logged, and its progress taken out of the toast, saying why', logs.some((l) => /embed pass failed/.test(l) && /GPU device lost/.test(l)) &&
         ended.length === 1 && ended[0] === 'embed: Embedding stopped: GPU device lost', logs.join(' | ') + ' / ' + JSON.stringify(ended));
+    ok('a failure the worker went on from is in the tab\'s log (Copy diagnostics)', logs.some((l) => l === '[JiTA worker] embed batch failed (try 1, on the graphics card, now 4 a batch): device lost'), logs.join(' | '));
     ended.length = 0;
     W._applyEvent({ event: 'embedPassDone', embedded: 0 });
     ok('a pass that embedded nothing still takes its progress out, and leaves the view alone', ended.join() === 'embed' && renders === 0, JSON.stringify(ended) + ' / ' + renders);
