@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name        Jira Triage Assistant
-// @version     3.67.0
+// @version     3.67.1
 // @author      ISD BH Schogol, ISD Tulwar
 // @description Adds a Translate, Assign to GM, Convert to Defect and Close button to Jira, parses Log Files submitted from the EVE client, suggests similar existing defects on bug reports, and (on a defect) lists the open bug reports that best match it, brings back Jira's detail view (the issue list beside the open issue), and reads + translates text you select in screenshot attachments (in-browser OCR)
 // @updateURL   https://github.com/Schogol/Jira-Triage-Assistant/raw/main/JiTA.user.js
@@ -11,8 +11,8 @@
 // @match       https://fenriscreations.atlassian.net/wiki*
 // @match       https://*.cdn.prod.atlassian-dev.net/*
 // @require     https://ajax.googleapis.com/ajax/libs/jquery/3.7.1/jquery.min.js#sha256=/JqT3SQfawRcv/BIHPThkBvs0OEvtFFmqPF/lYI/Cxo=
-// @resource    changelog https://raw.githubusercontent.com/Schogol/Jira-Triage-Assistant/main/CHANGELOG.md?v=3.67.0
-// @resource    settingswindow https://raw.githubusercontent.com/Schogol/Jira-Triage-Assistant/main/settings-window.json?v=3.67.0
+// @resource    changelog https://raw.githubusercontent.com/Schogol/Jira-Triage-Assistant/main/CHANGELOG.md?v=3.67.1
+// @resource    settingswindow https://raw.githubusercontent.com/Schogol/Jira-Triage-Assistant/main/settings-window.json?v=3.67.1
 // @resource    eveplaces https://raw.githubusercontent.com/Schogol/Jira-Triage-Assistant/main/eve-places.json?v=2026-12-06
 // @resource    evetypes https://raw.githubusercontent.com/Schogol/Jira-Triage-Assistant/main/eve-types.json?v=2026-12-06
 // @resource    evemessages https://raw.githubusercontent.com/Schogol/Jira-Triage-Assistant/main/eve-messages.json?v=2026-12-06
@@ -14274,7 +14274,14 @@ function jitaWorkerBody(cfg, SH) {   // SH: jitaShared(), run in the worker (JiT
     // imports the library afresh, under a URL of its own, whose module has no such promise. That downloads it again and
     // runs a second copy in the worker, but only after a failure. (Firefox on a PC whose graphics driver it will not use:
     // embedding stopped with "[webgpu] Failed to get GPU adapter" and never fell back to the processor.)
+    // The same goes for a model the graphics card failed while it ran: the library copy keeps the graphics device it was
+    // given, and a PC woken from standby has taken that device away. Every model built again in that copy failed too, the
+    // processor's as well ("releasing data does not exist"), until the pass stopped. So after such a failure the next load
+    // imports the library afresh too (freshLib), and gets a device of its own.
     var libUrl = cfg.LIB, libGen = 0;
+    function freshLib() { libUrl = cfg.LIB + (cfg.LIB.indexOf('?') < 0 ? '?' : '&') + 'fresh=' + (++libGen); }
+    // A line for the tab's log (Copy diagnostics): the worker's own console is out of sight.
+    function note(text) { try { self.postMessage({ event: 'workerNote', text: String(text) }); } catch (e) { /* only meaningful in a worker */ } }
     // Whether the browser hands out a graphics adapter for WebGPU: Firefox can offer navigator.gpu and still answer null.
     // Asking first keeps a WebGPU attempt that cannot work from failing at all.
     async function gpuAdapterOk() {
@@ -14296,13 +14303,14 @@ function jitaWorkerBody(cfg, SH) {   // SH: jitaShared(), run in the worker (JiT
                 mod.env.useBrowserCache = true;                                   // cache weights in CacheStorage after first download
                 try { mod.env.backends.onnx.wasm.proxy = true; } catch (e) { /* older builds */ }
                 pipe = await mod.pipeline('feature-extraction', cfg.MODEL, attempts[i]);
+                pipe.jitaGpu = attempts[i].device === 'webgpu';   // what it runs on, for a failure seen after another call replaced it
                 backend = attempts[i].device + '/' + attempts[i].dtype;
                 BATCH = attempts[i].device === 'webgpu' ? gpuBatch : 1;   // fp32 GPU batches; WASM one-at-a-time (batched hangs)
                 try { console.log('[JiTA worker] embedding backend: ' + backend); } catch (_e) { /* ignore */ }
                 return pipe;
             } catch (e) {
                 lastErr = e;
-                libUrl = cfg.LIB + (cfg.LIB.indexOf('?') < 0 ? '?' : '&') + 'fresh=' + (++libGen);   // the next attempt's own copy (above)
+                freshLib();   // the next attempt's own copy (above)
                 if (attempts[i].device === 'webgpu') { gpuOff = true; }   // a card that failed to load the model is not asked again
                 // Surface WHY a backend was rejected - especially why WebGPU fell back to CPU. Otherwise the error
                 // is swallowed the moment WASM succeeds, leaving no signal that the GPU path ever failed.
@@ -14346,8 +14354,11 @@ function jitaWorkerBody(cfg, SH) {   // SH: jitaShared(), run in the worker (JiT
                 clearTimeout(wd);
                 err = e;
                 dropPipe(p);
+                if (p && p.jitaGpu) { freshLib(); }   // the copy may hold a lost graphics device (above)
                 if (t === 1) { gpuOff = true; }
-                try { console.warn('[JiTA worker] query embed failed (try ' + (t + 1) + ' of ' + Q_TRIES + '): ' + ((e && e.message) || e)); } catch (_e) { /* ignore */ }
+                var qmsg = 'query embed failed (try ' + (t + 1) + ' of ' + Q_TRIES + (p && p.jitaGpu ? ', on the graphics card' : '') + '): ' + ((e && e.message) || e);
+                try { console.warn('[JiTA worker] ' + qmsg); } catch (_e) { /* ignore */ }
+                note(qmsg);
             }
         }
         throw err;
@@ -14458,8 +14469,9 @@ function jitaWorkerBody(cfg, SH) {   // SH: jitaShared(), run in the worker (JiT
                 if (idx - lastPost >= 50 || idx >= todo.length) { lastPost = idx; postProgress(); }
             } catch (e) {
                 clearTimeout(wd);
-                var onGpu = !!bp && bp === pipe && backend.indexOf('webgpu') === 0;
+                var onGpu = !!(bp && bp.jitaGpu);             // what the batch ran on, though a lookup may have loaded the model again meanwhile
                 dropPipe(bp);                                 // drop the (possibly dead) pipeline and rebuild
+                if (onGpu) { freshLib(); }                    // in a copy of the library of its own (the lost device, above)
                 // A batch the graphics card failed was often too big for its memory: the next is half as big. After two in a
                 // row the card is left alone (gpuOff), as a lookup leaves it (qEmbed), and the pass goes on on the processor:
                 // before, it reloaded the card's model batch after batch until three slices in a row had failed, and stopped.
@@ -14468,7 +14480,9 @@ function jitaWorkerBody(cfg, SH) {   // SH: jitaShared(), run in the worker (JiT
                     if (++gpuFails >= 2) { gpuOff = true; }
                     BATCH = gpuOff ? 1 : gpuBatch;
                 }
-                try { console.warn('[JiTA worker] embed batch failed (try ' + (retries + 1) + (onGpu ? ', on the graphics card' + (gpuOff ? ', now on the processor' : ', now ' + gpuBatch + ' a batch') : '') + '): ' + ((e && e.message) || e)); } catch (_e) { /* ignore */ }
+                var bmsg = 'embed batch failed (try ' + (retries + 1) + (onGpu ? ', on the graphics card' + (gpuOff ? ', now on the processor' : ', now ' + gpuBatch + ' a batch') : '') + '): ' + ((e && e.message) || e);
+                try { console.warn('[JiTA worker] ' + bmsg); } catch (_e) { /* ignore */ }
+                note(bmsg);
                 if (++retries > 3) {
                     // The work is listed in the same order every time, so a slice that always fails used to stop every
                     // pass at the same place. Leave it for a later pass and go on - unless slice after slice fails,
@@ -27537,6 +27551,10 @@ JiTA.worker = {
             return;
         }
         // A failed pass used to be dropped here, so nothing was logged and its last "Embedding N / M" stayed on screen.
+        if (d.event === 'workerNote') {   // a failure the worker went on from (a batch or a lookup retried): into the log, for Copy diagnostics
+            JiTA.log('[JiTA worker] ' + d.text);
+            return;
+        }
         if (d.event === 'embedPassError') {
             JiTA.log('[JiTA worker] embed pass failed:', d.error);
             try { JiTA.ui.workDone('embed', 'Embedding stopped: ' + d.error); } catch (e) { /* ignore */ }

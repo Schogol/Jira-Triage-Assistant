@@ -14,6 +14,12 @@ with JiTA.changelog.parse; tests/changelog-check.js fails the build on any line 
 node tests/release.js patch --fix "..." (or minor --feature "...") does the first three: see tests/README.md.
 -->
 
+## 3.67.1 (2026-12-15)
+
+### Fixed issues
+
+- Embedding no longer stops after the PC wakes from sleep: it reloads its model with a fresh graphics device, or goes on on the processor, and logs each retry to Copy diagnostics.
+
 ## 3.67.0 (2026-12-06)
 
 ### New features
