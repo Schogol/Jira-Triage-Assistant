@@ -8,8 +8,9 @@
 //  - picking the view leaves the reader where they were: the scrolling of every box around the views and the keyboard are
 //    put back, three times within a quarter second, unless the reader scrolled, clicked or typed meanwhile
 //  - Write a comment puts the keyboard into Jira's comment box: its line clicked once, its editor focused, for six seconds
-//  - ...and once that comment is saved (the editor was open and is shut, and Jira lists a comment of a higher number than
-//    any there was), Zendesk Support is picked again and the comments are read anew; one given up leaves the view alone
+//  - ...and once its editor is shut again, Zendesk Support is picked and the comments are read anew: at once for a comment
+//    saved (Jira lists one of a higher number than any there was) or a click on Cancel, else 1.2 seconds later, with one
+//    more reading 5 seconds on
 //  - Reply on a listed comment: that comment's Reply button in Jira's list clicked once, the editor that comes of it
 //    focused (not one that was open before), a comment Jira has not drawn said so
 //  - both switches are off until their user turns them on
@@ -191,6 +192,7 @@ const settle = async (v) => { ensures.forEach((r) => r(v)); await flush(); await
     click({ isTrusted: false, target: El([VIEWS]) });   // JiTA opening the dropdown and clicking its item
     click({ isTrusted: true, target: El([]) });         // the user, somewhere else on the page
     click({ isTrusted: true, target: null });
+    click({ isTrusted: true, target: {} });             // the page itself: nothing to look up from
     Z.sync();
     ok('JiTA\'s own clicks there, and the user\'s clicks elsewhere, are no pick', ensures.length === 1 && Z._chose === '', Z._chose);
     fresh();
@@ -264,8 +266,11 @@ const settle = async (v) => { ensures.forEach((r) => r(v)); await flush(); await
         fresh(); timers = [];
         line = null; editor = null; listed = [];
         delete Z._cache['EBR-1'];
+        delete Z._busy['EBR-1'];
         if (had) { Z._cache['EBR-1'] = { at: now, total: had.length, list: had.map((n) => ({ id: String(n) })) }; }
         Z._write();
+        timers = [];   // the comment box being looked for: checked above
+        asked.length = 0;
     };
     wrote([900, 850]);
     ok('Write a comment remembers the report, and the highest number among the comments it had', J(Z._wrote) === J({ key: 'EBR-1', open: false, last: 900 }), J(Z._wrote));
@@ -285,13 +290,109 @@ const settle = async (v) => { ensures.forEach((r) => r(v)); await flush(); await
     Z.sync();
     editor = null;
     Z.sync();
-    ok('an editor shut with no new comment was given up: the view stays the user\'s, and the way back open', ensures.length === 0 && Z._chose === 'EBR-1' && !!Z._wrote, ensures.length + ' picks');
+    ok('an editor shut with no new comment in Jira\'s list: nothing is picked at once (its comment may still be on its way)', ensures.length === 0 && !!Z._wrote && Z._chose === 'EBR-1' && timers.length === 1, ensures.length + ' picks, ' + timers.length + ' timers');
+    await advance(1100);
+    Z.sync();
+    ok('...nor a second later', ensures.length === 0, ensures.length + ' picks');
+    await advance(150);
+    ok('...but 1.2 seconds after it shut it was given up: Zendesk Support is picked, by a look of its own', ensures.length === 1 && Z._wrote === null && Z._chose === '' && Z._cache['EBR-1'].at === 0, ensures.length + ' picks');
+    await settle(true);
+    await advance(4800);
+    ok('...the comments not asked for by that', asked.length === 0, J(asked));
+    await advance(300);
+    ok('...but once, five seconds on, in case the comment was on its way after all', asked.length === 1 && /\/issue\/EBR-1\/comment\?/.test(asked[0]) && timers.length === 0, J(asked));
+    wrote([900, 850]);
+    listed = ['850', '900']; editor = El();
+    Z.sync();
+    editor = null;
+    Z.sync();
+    await advance(1300);
+    await settle(true);
+    key = 'EBR-2'; shown = true;
+    await advance(6000);
+    ok('...and not once the report is left', asked.length === 0, J(asked));
+    // a click on Cancel says so at once
+    const cancel = (how) => Object.assign({ isTrusted: true, type: 'click', target: El(['button', 'PANEL'], { textContent: ' Cancel ' }) }, how);
+    wrote([900, 850]);
+    listed = ['850', '900']; editor = El();
+    Z.sync();
+    click(cancel());
+    Z.sync();
+    ok('a click on an editor\'s Cancel picks nothing while the editor is open (Jira may ask whether to throw the text away)', ensures.length === 0 && !!Z._wrote && Z._wrote.gaveUp === true, ensures.length + ' picks');
+    editor = null;
+    Z.sync();
+    ok('...the editor shut after it: given up, and Zendesk Support is picked at once', ensures.length === 1 && Z._wrote === null && Z._chose === '', ensures.length + ' picks');
+    await settle(true);
+    Z._cache['EBR-1'].at = now;   // read anew as they were drawn beside Zendesk Support again
+    await advance(5100);
+    ok('...with the second reading as well, though the comments were read a moment ago: a comment on its way was not among them', asked.length === 1, J(asked));
+    for (const [what, ev] of [['a click the page made up', cancel({ isTrusted: false })], ['a Cancel button outside the Activity section', cancel({ target: El(['button'], { textContent: 'Cancel' }) })],
+        ['another button of the editor', cancel({ target: El(['button', 'PANEL'], { textContent: 'Save' }) })], ['a key pressed on it', cancel({ type: 'keydown' })], ['a click on no button', cancel({ target: El(['PANEL'], { textContent: 'Cancel' }) })]]) {
+        wrote([900, 850]);
+        listed = ['900']; editor = El();
+        Z.sync();
+        click(ev);
+        editor = null;
+        Z.sync();
+        ok(what + ' is no Cancel of the user\'s: the moment is waited', ensures.length === 0 && !!Z._wrote && !Z._wrote.gaveUp, ensures.length + ' picks');
+    }
+    fresh(); timers = [];
+    click(cancel());
+    ok('...and with no comment waited for, a click on Cancel is nothing to JiTA', Z._wrote === null);
+    // a comment slow on its way
+    wrote([900, 850]);
+    listed = ['900']; editor = El();
+    Z.sync();
+    editor = null; listed = ['900', 'temp-4', null, ''];
+    Z.sync();
+    ok('a comment still being sent has no number yet: not picked at once', ensures.length === 0 && !!Z._wrote, ensures.length + ' picks');
+    await advance(600);
+    listed = ['900', '931'];
+    Z.sync();
+    ok('...its number there within the moment: saved, and picked then', ensures.length === 1, ensures.length + ' picks');
+    await settle(true);
+    await advance(7000);
+    ok('...with no second reading: the first has it', asked.length === 0 && timers.length === 0, J(asked) + ' ' + timers.length + ' timers');
+    wrote([900, 850]);
+    listed = ['900', 'temp-4']; editor = El();
+    Z.sync();
+    editor = null; listed = ['900', '940'];
+    Z.sync();
+    ok('an entry with no number listed while the editor was open does not spoil the count: the comment saved after it is picked at once', ensures.length === 1, ensures.length + ' picks');
+    await settle(true);
+    // opened again within the moment
+    wrote([900, 850]);
+    listed = ['900']; editor = El();
+    Z.sync();
+    editor = null;
+    Z.sync();
+    await advance(500);
     editor = El();
+    Z.sync();
+    await advance(1000);
+    ok('an editor opened again within the moment is being written in: nothing is picked when the moment is over', ensures.length === 0 && !!Z._wrote, ensures.length + ' picks');
+    editor = null;
+    Z.sync();
+    await advance(1100);
+    ok('...shut again, the moment starts anew', ensures.length === 0, ensures.length + ' picks');
+    await advance(150);
+    ok('...and runs to its end', ensures.length === 1, ensures.length + ' picks');
+    await settle(true);
+    // the Comments view picked by hand
+    wrote([900, 850]);
+    click({ isTrusted: true, type: 'click', target: El([VIEWS], { textContent: ' Comments ' }) });
+    ok('the Comments view picked by the user after Write a comment (a narrow column has them pick it from the dropdown) keeps the way back open', !!Z._wrote && Z._chose === 'EBR-1', J(Z._wrote));
+    click({ isTrusted: true, type: 'click', target: El([VIEWS], { textContent: 'History' }) });
+    ok('...any other view ends it', Z._wrote === null && Z._chose === 'EBR-1', J(Z._wrote));
+    wrote([900, 850]);
+    listed = ['850', '900']; editor = El();
     Z.sync();
     editor = null; listed = ['850', '900', '905'];
     Z.sync();
-    ok('...written after all and saved, Zendesk Support is picked', ensures.length === 1, ensures.length + ' picks');
+    ok('a comment saved is picked at once, as before', ensures.length === 1, ensures.length + ' picks');
     await settle(true);
+    await advance(7000);
+    ok('...with no second reading', asked.length === 0, J(asked));
     wrote([900, 850]);
     listed = ['850', '900']; editor = El();
     Z.sync();
@@ -300,33 +401,23 @@ const settle = async (v) => { ensures.forEach((r) => r(v)); await flush(); await
     ok('a comment someone else saved while the editor is open picks nothing', ensures.length === 0 && Z._wrote.last === 910, ensures.length + ' picks, last ' + (Z._wrote && Z._wrote.last));
     editor = null;
     Z.sync();
-    ok('...nor when the user then gives theirs up: it was not theirs', ensures.length === 0, ensures.length + ' picks');
+    ok('...and the user then giving theirs up is no comment saved: nothing at once', ensures.length === 0 && timers.length === 1, ensures.length + ' picks');
     wrote([900, 850]);
     listed = ['900']; editor = El();
     Z.sync();
     editor = null; listed = ['700', '850', '900'];
     Z.sync();
-    ok('older comments Jira loads into its list later have lower numbers: no new comment', ensures.length === 0, ensures.length + ' picks');
+    ok('older comments Jira loads into its list later have lower numbers: no comment saved, nothing at once', ensures.length === 0 && timers.length === 1, ensures.length + ' picks');
     wrote([900, 850]);
     listed = ['100', '200']; editor = El();   // Jira's list shows the oldest first; the newest the report had are not drawn yet
     Z.sync();
     editor = null; listed = ['100', '200', '850', '900'];
     Z.sync();
-    ok('...nor are the newest the report already had, drawn late: their numbers were known from the comments read', ensures.length === 0, ensures.length + ' picks');
-    wrote([900, 850]);
-    listed = ['900']; editor = El();
-    Z.sync();
-    editor = null; listed = ['900', 'temp-4', null, ''];
-    Z.sync();
-    ok('a comment still being sent has no number yet: waited for', ensures.length === 0 && !!Z._wrote, ensures.length + ' picks');
-    listed = ['900', '931'];
-    Z.sync();
-    ok('...until it has one', ensures.length === 1, ensures.length + ' picks');
-    await settle(true);
+    ok('...nor are the newest the report already had, drawn late: their numbers were known from the comments read', ensures.length === 0 && timers.length === 1, ensures.length + ' picks');
     wrote([900, 850]);
     listed = ['900', '950'];
     Z.sync();
-    ok('a new comment in the list while the editor was never open is not the user\'s', ensures.length === 0, ensures.length + ' picks');
+    ok('a new comment in the list while the editor was never open is not the user\'s: nothing is picked, at once or later', ensures.length === 0 && timers.length === 0, ensures.length + ' picks');
     wrote([900, 850]);
     editor = El();
     Z.sync();

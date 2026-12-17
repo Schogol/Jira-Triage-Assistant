@@ -27995,7 +27995,7 @@ JiTA.declutter = {
  *  - While Zendesk Support is the view shown, the report's comments are listed beside it (above it where the column has
  *    no room for two): read from Jira, and read-only. Writing one is Jira's own Comments view: Write a comment goes
  *    there, into its comment box, Reply on a listed comment into that comment's reply box, and both come back to Zendesk
- *    Support once what was written is saved. (A reply can only be written there: Jira's REST API posts no replies, and
+ *    Support once what was written is saved, or given up. (A reply can only be written there: Jira's REST API posts no replies, and
  *    hands them out as comments like any other, so among the listed ones a reply stands as a comment of its own.)
  * Jira draws the Zendesk panel only while it is the view chosen, so the other way round (the panel beside Jira's own
  * comments) cannot be had. The comments are for the issue page Jira draws since December 2026; picking the view works
@@ -28017,6 +28017,8 @@ JiTA.zdsplit = {
     GAP_PX: 16,                     // between the two
     EDGE_PX: 8,                     // kept free right of the comments: the column's scrollbar lies over the section's edge
     EDITOR_MS: 6000,                // Write a comment looks this long for Jira's comment box
+    GAVE_UP_MS: 1200,               // an editor shut this long with no new comment in Jira's list was given up (not: its comment still on its way)
+    LATE_MS: 5000,                  // ...and the comments are read once more this much later, in case it was on its way after all
     // The Activity section's own controls for its views (its tabs, its dropdowns and their items), on either page.
     VIEWS: '[data-testid^="work-item-activity-feed."], [data-testid^="issue-activity-feed."]',
     CSS: '[data-jita-zdc] { display: flex; row-gap: 12px; }' +
@@ -28082,10 +28084,18 @@ JiTA.zdsplit = {
 
     // A view of the Activity section picked by the user: a click or a key on its row of views or in one of its dropdowns.
     // The report on screen keeps that view. JiTA's own clicks there are not trusted ones, so they are not taken for it.
-    // A view picked after Write a comment means the comment is not waited for any more.
+    // A view picked after Write a comment means the comment is not waited for any more; all but the Comments view itself,
+    // which a narrow column has the user pick from the dropdown Write a comment opened. And a click on the Cancel button
+    // of an editor there, while a comment is waited for, says it was given up (_afterWrite).
     _picked: function (e) {
-        var Z = JiTA.zdsplit;
-        if (e && e.isTrusted && e.target && e.target.closest && e.target.closest(Z.VIEWS)) { Z._chose = jitaCurrentKey(); Z._wrote = null; }
+        var Z = JiTA.zdsplit, at = e && e.isTrusted && e.target && e.target.closest ? e.target : null, view = at ? at.closest(Z.VIEWS) : null;
+        if (view) {
+            Z._chose = jitaCurrentKey();
+            if (!/^comments$/i.test((view.textContent || '').trim())) { Z._wrote = null; }
+            return;
+        }
+        var button = at && Z._wrote && e.type === 'click' ? at.closest('button') : null;
+        if (button && button.closest(SELECTORS.ACTIVITY_PANEL) && /^cancel$/i.test((button.textContent || '').trim())) { Z._wrote.gaveUp = true; }
     },
 
     // ---- a bug report opens on Zendesk Support -----------------------------------------------------------------------
@@ -28205,7 +28215,7 @@ JiTA.zdsplit = {
         again.title = 'Read the comments again';
         again.setAttribute('aria-label', 'Read the comments again');
         again.addEventListener('click', function () { Z._read(key, true); });
-        write.title = 'Opens Jira\'s own Comments view, where a comment is written or edited';
+        write.title = 'Opens the comment box of Jira\'s own Comments view; you come back here once the comment is saved or given up';
         write.addEventListener('click', Z._write);
         head.appendChild(fold);
         head.appendChild(mk('span', 'jzc-sp'));
@@ -28245,23 +28255,31 @@ JiTA.zdsplit = {
     _replyButton: function (id) {
         return /^\d+$/.test(id) ? document.querySelector('[data-testid="issue-comment-base.ui.comment.custom-comment.' + id + '.comment-actions"] ' + SELECTORS.COMMENT_REPLY) : null;
     },
-    // After Write a comment or Reply, once what was written is saved: back to Zendesk Support, where the comments are read
-    // anew and show it. Saved means an editor was open and none is any more, and Jira's list holds a comment of a higher number than any
-    // the report had while the editor was open (a comment's number only ever rises: one loaded later from further up the
-    // list is an older, lower one, and a comment still being sent has no number yet). An editor shut with no such comment
-    // was given up, and the view stays with the user, as does one they pick themselves meanwhile (_picked).
+    // After Write a comment or Reply, once the editor that was opened is shut again: back to Zendesk Support, where the
+    // comments are read anew. Shut with a comment saved, that is at once: saved means Jira's list holds a comment of a
+    // higher number than any the report had while the editor was open (a comment's number only ever rises: one loaded
+    // later from further up the list is an older, lower one, and a comment still being sent has no number yet). Shut with
+    // none, the comment was given up, or is still on its way to Jira: at once after a click on Cancel, else a moment is
+    // waited for its number first (GAVE_UP_MS), and the comments are read once more a little later (LATE_MS), in case it
+    // was on its way after all. A view the user picks themselves meanwhile ends all this (_picked).
     _afterWrite: function (key) {
         var Z = JiTA.zdsplit, w = Z._wrote;
         if (!w || Z._opening) { return; }
         if (w.key !== key) { Z._wrote = null; return; }
         var ids = document.querySelectorAll(SELECTORS.COMMENT_ID), top = 0;
         for (var i = 0; i < ids.length; i++) { top = Math.max(top, +(ids[i].getAttribute('data-pagination-comment-id') || ids[i].getAttribute('data-comment-id')) || 0); }
-        if (Z._editors().length) { w.open = true; w.last = Math.max(w.last, top); }   // still writing: what is listed now is what there was
-        if (!w.open || top <= w.last) { return; }
+        if (Z._editors().length) { w.open = true; w.shutAt = 0; w.last = Math.max(w.last, top); return; }   // still writing: what is listed now is what there was
+        if (!w.open) { return; }
+        var saved = top > w.last;
+        if (!saved && !w.gaveUp) {
+            if (!w.shutAt) { w.shutAt = Date.now(); setTimeout(function () { Z._afterWrite(jitaCurrentKey()); }, Z.GAVE_UP_MS); }
+            if (Date.now() - w.shutAt < Z.GAVE_UP_MS) { return; }
+        }
         Z._wrote = null;
         Z._chose = '';
-        if (Z._cache[key]) { Z._cache[key].at = 0; }   // what is kept lacks the new comment: asked for anew as soon as it is drawn
+        if (Z._cache[key]) { Z._cache[key].at = 0; }   // what is kept may lack a new comment: asked for anew as soon as it is drawn
         Z._pick();
+        if (!saved) { setTimeout(function () { if (jitaCurrentKey() === key) { Z._read(key, true); } }, Z.LATE_MS); }
     },
     // Jira's comment box, opened and given the keyboard: its "Add a comment" line is clicked once, as the user would, and
     // the editor that takes its place is focused where Jira has not done so itself. Looked for for a few seconds (the
@@ -28374,7 +28392,7 @@ JiTA.zdsplit = {
                 reply.type = 'button';
                 reply.className = 'jzc-reply';
                 reply.textContent = 'Reply';
-                reply.title = 'Opens this comment\'s reply box in Jira\'s own Comments view; you come back here once the reply is saved';
+                reply.title = 'Opens this comment\'s reply box in Jira\'s own Comments view; you come back here once the reply is saved or given up';
                 reply.addEventListener('click', function () { Z._reply(one.id); });
                 meta.appendChild(reply);
             }

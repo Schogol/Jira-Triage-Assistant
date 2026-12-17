@@ -1276,8 +1276,8 @@ function issueOldChecks(m) {
 // The new issue page with Jira's part of the Activity section played here (zendeskPage, below): the Apps button draws its
 // menu a moment after a click; an item picked shows that view, shuts the menu and hands the keyboard back to the button,
 // which the browser then scrolls into view; Jira answers for a report's comments. The script does the rest by itself
-// (JiTA.zdsplit, called by its own page watcher). Four views, so a breakage of one does not wait for the others: the view
-// picked on a bug report, the comments drawn beside it, the room each of the two has, and a comment written and saved. Nothing in them waits for what a breakage could keep from
+// (JiTA.zdsplit, called by its own page watcher). Five views, so a breakage of one does not wait for the others: the view
+// picked on a bug report, the comments drawn beside it, the room each of the two has, a comment written and saved, and one given up. Nothing in them waits for what a breakage could keep from
 // happening: each step is given its time, then measured.
 // Runs in the page: the made-up issue page with its left column scrolling on its own and the Activity section below what
 // it shows, as on the real page.
@@ -1641,17 +1641,9 @@ async function zdWriteView(data) {
     q('#jita-zdc .jzc-write').click();
     await sleep(700);
     m.write = { comments: P.clicks.comments, label: P.label.textContent, pane: !!q('#jita-zdc'), mark: region.getAttribute('data-jita-zdc'), kids: region.children.length, line: P.clicks.line, editing: P.editing() };
-    // the comment given up (the editor shut, no new comment in Jira's list): the view stays where the user went
-    let a = P.clicks.apps;
-    if (P.shut) { P.shut(null); }
-    await sleep(450);
-    m.gaveUp = { label: P.label.textContent, apps: P.clicks.apps - a };
-    // written after all: the box opened again by the user, the comment saved. Back to Zendesk Support, the comments read anew
-    const again = q('[data-testid="issue-view-activity-comment.comment-add-editor.textarea"]');
-    if (again) { again.click(); }
-    await sleep(350);
+    // the comment saved: back to Zendesk Support, the comments read anew
     const n = asked.length;
-    a = P.clicks.apps;
+    let a = P.clicks.apps;
     if (P.shut) { P.shut('9100'); }
     await sleep(1000);   // the page watcher's look, the menu drawn, its item picked, the comments drawn and read
     m.saved = { label: P.label.textContent, apps: P.clicks.apps - a, pane: !!q('#jita-zdc'), asked: asked.slice(n), cards: cards(), n: q('#jita-zdc .jzc-n') ? q('#jita-zdc .jzc-n').textContent : null };
@@ -1677,12 +1669,41 @@ function zdWriteChecks(m) {
     if (!m.pane) { return; }
     ok(t + ': Write a comment opens Jira\'s own Comments view, and its comment box with the keyboard in it', m.write.comments === 1 && m.write.label === 'Comments' && m.write.line === 1 && m.write.editing === true, J(m.write));
     ok(t + ': ...and the comments here go with the Zendesk view, as does their mark on the section', m.write.pane === false && m.write.mark === null && m.write.kids === 1, J(m.write));
-    ok(t + ': a comment given up (its editor shut, nothing new in Jira\'s list) leaves the user on Comments', m.gaveUp.label === 'Comments' && m.gaveUp.apps === 0, J(m.gaveUp));
     ok(t + ': a comment saved brings Zendesk Support back by itself, though Zendesk Support first is off', m.saved.label === 'Zendesk Support' && m.saved.apps === 1 && m.saved.pane === true, J(m.saved));
     ok(t + ': ...and the comments are read anew, the new one on top', m.saved.asked.length === 1 && m.saved.n === '4' && m.saved.cards.length === 4 && m.saved.cards[0] === 'ISD Me: My new comment.', J(m.saved));
     ok(t + ': Reply on a listed comment opens Jira\'s Comments view and clicks that very comment\'s Reply button there, once', m.reply.buttons === 4 && m.reply.label === 'Comments' && J(m.reply.clicked) === '["9002"]', J(m.reply));
     ok(t + ': ...the keyboard goes into the reply box that comes of it, not into the comment box at the foot, open with a draft', m.reply.replying === '9002' && m.reply.draft === 2, J(m.reply));
     ok(t + ': the reply saved brings Zendesk Support back, the reply among the comments read anew', m.replied.label === 'Zendesk Support' && m.replied.apps === 1 && m.replied.n === '5' && m.replied.cards[0] === 'ISD Me: My reply.', J(m.replied));
+}
+// ---- Write a comment, and back with none written ----
+// The moment an editor shut with no new comment is waited (JiTA.zdsplit.GAVE_UP_MS, 1.2 s) is the real one here.
+async function zdGaveUpView(data) {
+    GM_setValue('sdZdComments', true);   // Zendesk Support first stays off: the way back is of its own
+    const P = (0, eval)('(' + data.page + ')')(data), q = P.q, qa = P.qa, sleep = P.sleep, asked = P.asked;
+    P.view('Zendesk Support');
+    await sleep(420);
+    const m = { pane: !!q('#jita-zdc') };
+    if (!m.pane) { return m; }
+    q('#jita-zdc .jzc-write').click();
+    await sleep(700);
+    m.write = { label: P.label.textContent, editing: P.editing() };
+    // given up: the editor shut, and no new comment in Jira's list
+    const a = P.clicks.apps, n = asked.length;
+    if (P.shut) { P.shut(null); }
+    await sleep(450);
+    m.soon = { label: P.label.textContent, apps: P.clicks.apps - a };
+    await sleep(1750);   // the rest of the moment, then the menu drawn, its item picked, the comments drawn and read
+    m.then = { label: P.label.textContent, apps: P.clicks.apps - a, pane: !!q('#jita-zdc'), asked: asked.length - n, cards: qa('#jita-zdc .jzc-c').length };
+    return m;
+}
+function zdGaveUpChecks(m) {
+    const t = 'Zendesk given up', J = JSON.stringify;
+    ok(t + ': the comments are drawn beside Zendesk Support, with their Write a comment button', m.pane === true, 'no comments drawn');
+    if (!m.pane) { return; }
+    ok(t + ': Write a comment opens Jira\'s comment box, the keyboard in it', m.write.label === 'Comments' && m.write.editing === true, J(m.write));
+    ok(t + ': the comment given up (its editor shut, nothing new in Jira\'s list): the view is not switched at once, a comment could be on its way', m.soon.label === 'Comments' && m.soon.apps === 0, J(m.soon));
+    ok(t + ': ...a moment later Zendesk Support is back by itself, though Zendesk Support first is off', m.then.label === 'Zendesk Support' && m.then.apps === 1 && m.then.pane === true, J(m.then));
+    ok(t + ': ...its comments beside it, read anew', m.then.asked === 1 && m.then.cards === 3, J(m.then));
 }
 
 const ISSUE_PAGES = require('./issuepage-fixture.js');
@@ -1705,7 +1726,8 @@ const VIEWS = [
     { title: 'Zendesk first', page: zdFirstView, check: zdFirstChecks, data: ZD_PAGE },
     { title: 'Zendesk comments', page: zdCommentsView, check: zdCommentsChecks, data: ZD_PAGE },
     { title: 'Zendesk room', page: zdRoomView, check: zdRoomChecks, data: ZD_PAGE },
-    { title: 'Zendesk write', page: zdWriteView, check: zdWriteChecks, data: ZD_PAGE }
+    { title: 'Zendesk write', page: zdWriteView, check: zdWriteChecks, data: ZD_PAGE },
+    { title: 'Zendesk given up', page: zdGaveUpView, check: zdGaveUpChecks, data: ZD_PAGE }
 ];
 // The files Tampermonkey fetches with the script (@resource), as the page's GM_getResourceText hands them out.
 const RESOURCES = { settingswindow: fs.readFileSync(path.join(__dirname, '..', 'settings-window.json'), 'utf8') };

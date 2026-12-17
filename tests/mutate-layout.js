@@ -17,7 +17,7 @@ const LC = 'layout-check.js';
 // (JITA_LAYOUT_ONLY): run with every view, each breakage took 13 s or more, most of it in views it never touches.
 const MEM = 'Members', QC = 'Quality control', CARDS = 'Cards', SET = 'Settings', LDT = 'Lead duties tabs', SETV = 'Settings window',
     PA = 'Player actions', PCARD = 'Player actions, hover card', PJUMP = 'Player actions, rows to lines', PDRAW = 'Player actions, drawn again',
-    SETVH = 'Settings window, highlighted file', ISSUE = 'Issue page', OLDP = 'Issue page as it was', ZF = 'Zendesk first', ZC = 'Zendesk comments', ZR = 'Zendesk room', ZW = 'Zendesk write';
+    SETVH = 'Settings window, highlighted file', ISSUE = 'Issue page', OLDP = 'Issue page as it was', ZF = 'Zendesk first', ZC = 'Zendesk comments', ZR = 'Zendesk room', ZW = 'Zendesk write', ZG = 'Zendesk given up';
 const NEWPAGE = "function jitaNewIssuePage() { return !!document.querySelector('[data-testid=\"work-item-layout.columns\"]'); }";
 const muts = [
     [MEM, 'the note columns are sized by their notes again (v3.49.0)', "'.jita-leadduty-view .ld-mnote { flex: 1 1 0;", "'.jita-leadduty-view .ld-mnote { flex: 1 1 auto;"],
@@ -182,8 +182,9 @@ const muts = [
     [ZW, "Jira's list of comments is not known", `'[data-testid="issue.activity.comments-list"] [data-pagination-comment-id], [data-testid="issue.activity.comments-list"] [data-comment-id]',`,
         `'[data-testid="issue.activity.comment-list"] [data-pagination-comment-id], [data-testid="issue.activity.comment-list"] [data-comment-id]',`],
     [ZW, 'a comment saved leaves the user on Comments', '        Z._afterWrite(key);\n', ''],
-    [ZW, 'an editor shut is a comment saved', 'if (!w.open || top <= w.last) { return; }', 'if (!w.open) { return; }'],
-    [ZW, 'the comments kept still count as fresh after a comment is saved', "        if (Z._cache[key]) { Z._cache[key].at = 0; }   // what is kept lacks the new comment: asked for anew as soon as it is drawn\n", ''],
+    [ZW, 'the comments kept still count as fresh after a comment is saved', "        if (Z._cache[key]) { Z._cache[key].at = 0; }   // what is kept may lack a new comment: asked for anew as soon as it is drawn\n", ''],
+    [ZG, 'an editor shut is a comment saved: the view is switched at once', 'var saved = top > w.last;', 'var saved = true;'],
+    [ZG, 'a comment given up leaves the user on Comments', 'var saved = top > w.last;\n', 'var saved = top > w.last;\n        if (!saved) { return; }\n'],
     [ZC, 'the Settings switch turned does not look at the page', '                if (!JITA_NO_JIRA_UI) { JiTA.zdsplit.sync(); }\n', ''],
     [ZC, 'no number of comments in the heading', "        pane.querySelector('.jzc-n').textContent = String(c.total);\n", ''],
     [ZC, 'who wrote a comment is not drawn', '            who.textContent = one.who;\n', ''],
@@ -217,7 +218,7 @@ function check(text, views) {
 // go, the costliest first, each to the shard that costs least so far. A view costs a run of it (COST, in seconds, as
 // JITA_LAYOUT_TIMES=1 layout-check.js measured it with Edge, the browser's start included; 3 for a view not in it) for
 // each of its breakages and once for the control.
-const COST = { [MEM]: 1.2, [QC]: 1.2, [CARDS]: 1.1, [SET]: 1.1, [LDT]: 3.3, [SETV]: 2.5, [PA]: 3.2, [PCARD]: 1.5, [PJUMP]: 3.8, [PDRAW]: 6.7, [SETVH]: 1.0, [ISSUE]: 2.4, [OLDP]: 1.4, [ZF]: 4.8, [ZC]: 2.3, [ZR]: 3.4, [ZW]: 5.4 };
+const COST = { [MEM]: 1.2, [QC]: 1.2, [CARDS]: 1.1, [SET]: 1.1, [LDT]: 3.3, [SETV]: 2.5, [PA]: 3.2, [PCARD]: 1.5, [PJUMP]: 3.8, [PDRAW]: 6.7, [SETVH]: 1.0, [ISSUE]: 2.4, [OLDP]: 1.4, [ZF]: 4.8, [ZC]: 2.3, [ZR]: 3.4, [ZW]: 4.3, [ZG]: 3.5 };
 const SHARD = /^(\d+)\/(\d+)$/.exec(process.env.JITA_BREAK_SHARD || '0/1'), K = SHARD ? +SHARD[1] : 0, N = SHARD ? +SHARD[2] : 0;
 if (!SHARD || N < 1 || K >= N) { console.log('JITA_BREAK_SHARD must be k/n with 0 <= k < n, not ' + process.env.JITA_BREAK_SHARD); process.exit(2); }
 const byView = {}, shardOf = {}, load = new Array(N).fill(0);

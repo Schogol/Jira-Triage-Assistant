@@ -171,7 +171,8 @@ until both views pass. Two more play Jira's part of the Activity section on that
 Apps dropdown, the view shown, Jira's answer for a report's comments) and let the script do the rest by itself: "Zendesk
 first" (a bug report put on Zendesk Support once its switch is on, the reader left where they were), "Zendesk comments"
 (the comments drawn beside it, and what a comment's HTML may not bring along), "Zendesk room" (how wide each of the two
-is, and when they go one above the other) and "Zendesk write" (Write a comment, and back once the comment is saved).
+is, and when they go one above the other), "Zendesk write" (Write a comment or Reply, and back once it is saved) and
+"Zendesk given up" (back as well, a moment later, where the comment box is shut with nothing saved).
 They wait a set time for each step and then measure, so a breakage that keeps a step from happening costs no timeout.
 `browser.js` drives the browser over the DevTools
 protocol with Node's own WebSocket (Node 22 or later, no npm package); jQuery comes from the script's `@require`,
