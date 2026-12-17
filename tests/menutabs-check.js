@@ -76,7 +76,7 @@ const never = () => new Promise(() => {});
 global.JiTA = {
     TOP_N: 8, SCRIPT_VERSION: '3.42.0', MODEL_VERSION: 'm', embed: { MODEL: 'x' },
     ui: { mode: () => 'sidebar' }, hidden: { count: () => 0 }, dv: { _takeOn: () => true }, profile: { zipOn: () => true },
-    zdsplit: { FIRST_KEY: 'sdZdFirst', PANE_KEY: 'sdZdComments', sync() {} },   // its two switches under Features
+    zdsplit: { FIRST_KEY: 'sdZdFirst', PANE_KEY: 'sdZdComments', on: () => false, sync() {} },   // its two switches under Features
     db: { countDefectsOnly: never, countEbr: never, getMeta: never },
     worker: { _started: false, usable: () => false, _isLeader: false },
     leadduty: { isLead: () => lead, me: () => ({ handle: 'someone' }), ROSTER: () => ['someone'], OWNER: 'owner', pool: { CACHE_KEY: 'pool' } },

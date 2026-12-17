@@ -10,14 +10,15 @@ const GATE = "if (Z._opening || !key || key.indexOf('EBR') < 0 || Z._chose === k
 const LIMIT = 'if (jitaZendeskShown() || Z._tries >= Z.TRIES || Date.now() - Z._triedAt < Z.TRY_MS) { return; }';
 const WRITING = "if (at && at.closest && (at.isContentEditable || /^(INPUT|TEXTAREA)$/.test(at.tagName)) && at.closest(SELECTORS.ACTIVITY_PANEL)) { Z._chose = key; return; }";
 const ANEW = "if (key !== Z._for) { Z._for = key; Z._tries = 0; Z._triedAt = 0; if (Z._chose !== key) { Z._chose = ''; } }";
-const PICKED = 'if (e && e.isTrusted && e.target && e.target.closest && e.target.closest(Z.VIEWS)) { Z._chose = jitaCurrentKey(); }';
+const PICKED = 'if (e && e.isTrusted && e.target && e.target.closest && e.target.closest(Z.VIEWS)) { Z._chose = jitaCurrentKey(); Z._wrote = null; }';
 const SKIP = 'if (Z._busy[key] || (c && !force && Date.now() - c.at < Z.FRESH_MS)) { return; }';
 const TOTAL = 'total: Math.max(+(d && d.total) || 0, list.length)';
 const REFOCUS = 'if (was && was !== document.body && was.isConnected && was.focus) { was.focus({ preventScroll: true }); } else { at.blur(); }';
 const muts = [
     // ---- a bug report is put on Zendesk Support ----
-    ['Zendesk Support first is off unless switched on', 'firstOn: function () { return !!gmGet(JiTA.zdsplit.FIRST_KEY, true); },', 'firstOn: function () { return !!gmGet(JiTA.zdsplit.FIRST_KEY, false); },'],
-    ['the comments are off unless switched on', 'paneOn: function () { return !!gmGet(JiTA.zdsplit.PANE_KEY, true); },', 'paneOn: function () { return !!gmGet(JiTA.zdsplit.PANE_KEY, false); },'],
+    ['a switch is on unless turned off', 'on: function (flag) { return !!gmGet(flag, false); },', 'on: function (flag) { return !!gmGet(flag, true); },'],
+    ['Zendesk Support first goes by the switch of the comments', 'firstOn: function () { return JiTA.zdsplit.on(JiTA.zdsplit.FIRST_KEY); },', 'firstOn: function () { return JiTA.zdsplit.on(JiTA.zdsplit.PANE_KEY); },'],
+    ['the comments go by the switch of Zendesk Support first', 'paneOn: function () { return JiTA.zdsplit.on(JiTA.zdsplit.PANE_KEY); },', 'paneOn: function () { return JiTA.zdsplit.on(JiTA.zdsplit.FIRST_KEY); },'],
     ['a defect is put on Zendesk Support too', GATE, "if (Z._opening || !key || Z._chose === key || !Z.firstOn()) { return; }"],
     ['the view is picked again while it is being picked', GATE, "if (!key || key.indexOf('EBR') < 0 || Z._chose === key || !Z.firstOn()) { return; }"],
     ['the switch is not asked', GATE, "if (Z._opening || !key || key.indexOf('EBR') < 0 || Z._chose === key) { return; }"],
@@ -25,8 +26,8 @@ const muts = [
     ['a view shown already is picked', LIMIT, 'if (Z._tries >= Z.TRIES || Date.now() - Z._triedAt < Z.TRY_MS) { return; }'],
     ['the view is picked without end', LIMIT, 'if (jitaZendeskShown() || Date.now() - Z._triedAt < Z.TRY_MS) { return; }'],
     ['the view is picked at every look', LIMIT, 'if (jitaZendeskShown() || Z._tries >= Z.TRIES) { return; }'],
-    ['views not drawn yet spend a try', "        if (!opener && jitaNewIssuePage()) { return; }   // its views are not drawn yet: the next look tries again\n", ''],
-    ['the page as it was waits for a dropdown it has not got', 'if (!opener && jitaNewIssuePage()) { return; }', 'if (!opener) { return; }'],
+    ['views not drawn yet spend a try', "        if (!document.querySelector(SELECTORS.ACTIVITY_APPS + ', ' + SELECTORS.ACTIVITY_COMPACT) && jitaNewIssuePage()) { return; }   // its views are not drawn yet: the next look tries again\n", ''],
+    ['the page as it was waits for a dropdown it has not got', "SELECTORS.ACTIVITY_COMPACT) && jitaNewIssuePage()) { return; }   // its views", "SELECTORS.ACTIVITY_COMPACT)) { return; }   // its views"],
     ['a try is not counted', '        Z._tries++;\n', ''],
     ['the time of a try is not kept', '        Z._triedAt = Date.now();\n', ''],
     ['picking is under way for ever', 'var done = function () { Z._opening = false; back(); };', 'var done = function () { back(); };'],
@@ -34,9 +35,9 @@ const muts = [
     ['a pick made on one report holds for the next', ANEW, 'if (key !== Z._for) { Z._for = key; Z._tries = 0; Z._triedAt = 0; }'],
     ['a pick made before the first look is forgotten', ANEW, "if (key !== Z._for) { Z._for = key; Z._tries = 0; Z._triedAt = 0; Z._chose = ''; }"],
     // ---- a view the user picked ----
-    ["JiTA's own clicks count as the user's", PICKED, 'if (e && e.target && e.target.closest && e.target.closest(Z.VIEWS)) { Z._chose = jitaCurrentKey(); }'],
-    ['a click anywhere is a pick', PICKED, 'if (e && e.isTrusted && e.target && e.target.closest) { Z._chose = jitaCurrentKey(); }'],
-    ['a click on nothing breaks the listener', PICKED, 'if (e && e.isTrusted && e.target.closest(Z.VIEWS)) { Z._chose = jitaCurrentKey(); }'],
+    ["JiTA's own clicks count as the user's", PICKED, 'if (e && e.target && e.target.closest && e.target.closest(Z.VIEWS)) { Z._chose = jitaCurrentKey(); Z._wrote = null; }'],
+    ['a click anywhere is a pick', PICKED, 'if (e && e.isTrusted && e.target && e.target.closest) { Z._chose = jitaCurrentKey(); Z._wrote = null; }'],
+    ['a click on nothing breaks the listener', PICKED, 'if (e && e.isTrusted && e.target.closest(Z.VIEWS)) { Z._chose = jitaCurrentKey(); Z._wrote = null; }'],
     ['keys are not listened for', "            document.addEventListener('keydown', Z._picked, true);\n", ''],
     ['the picks are heard after Jira', "document.addEventListener('click', Z._picked, true);", "document.addEventListener('click', Z._picked, false);"],
     ['listened for anew at every look', '        if (!Z._heard) {\n            Z._heard = true;\n', '        if (true) {\n'],
@@ -46,9 +47,9 @@ const muts = [
     ['a button with the keyboard is a pick', WRITING, WRITING.replace('(at.isContentEditable || /^(INPUT|TEXTAREA)$/.test(at.tagName)) && ', '')],
     ['a plain text box is no writing', WRITING, WRITING.replace('/^(INPUT|TEXTAREA)$/', '/^(INPUT)$/')],
     ['an editor is no writing', WRITING, WRITING.replace('(at.isContentEditable || /^(INPUT|TEXTAREA)$/.test(at.tagName))', '(/^(INPUT|TEXTAREA)$/.test(at.tagName))')],
-    ["Write a comment is not the user's pick", '        Z._chose = key;\n        if (to) { to.click(); }', '        if (to) { to.click(); }'],
+    ["Write a comment is not the user's pick", '        Z._chose = key;\n        // The way back is kept open', '        // The way back is kept open'],
     ['Write a comment breaks with nothing to click', '        if (to) { to.click(); }', '        to.click();'],
-    ['Write a comment has no way in a narrow column', 'to = document.querySelector(SELECTORS.ACTIVITY_COMMENTS) || document.querySelector(SELECTORS.ACTIVITY_COMPACT);', 'to = document.querySelector(SELECTORS.ACTIVITY_COMMENTS);'],
+    ['Write a comment has no way in a narrow column', 'to = document.querySelector(SELECTORS.ACTIVITY_COMMENTS) || document.querySelector(SELECTORS.ACTIVITY_COMPACT), c =', 'to = document.querySelector(SELECTORS.ACTIVITY_COMMENTS), c ='],
     ['Write a comment leaves the keyboard where it was', '        Z._toEditor(key);\n', ''],
     ['the Add a comment line is clicked at every look', 'if (line && !clicked) { clicked = true; line.click(); }', 'if (line) { line.click(); }'],
     ['the Add a comment line is never clicked', 'if (line && !clicked) { clicked = true; line.click(); }', 'if (line && !clicked) { clicked = true; }'],
@@ -58,6 +59,26 @@ const muts = [
     ["the next report's comment box is opened", '            if (jitaCurrentKey() !== key) { return; }\n            var editor', '            var editor'],
     ['the comment box is looked for without end', '            if (t >= Z.EDITOR_MS) { return; }\n', ''],
     ['the comment box is looked for for half a second', 'EDITOR_MS: 6000,', 'EDITOR_MS: 500,'],
+    // ---- back to Zendesk Support once the comment is saved ----
+    ['a comment saved leaves the user on Comments', '        Z._afterWrite(key);\n', ''],
+    ['Write a comment does not remember the report', "        Z._wrote = { key: key, open: false, last: (c ? c.list : []).reduce(function (top, one) { return Math.max(top, +one.id || 0); }, 0) };\n", ''],
+    ['the comments the report had are not counted', 'last: (c ? c.list : []).reduce(function (top, one) { return Math.max(top, +one.id || 0); }, 0) };', 'last: 0 };'],
+    ['a report with no comments read breaks Write a comment', 'last: (c ? c.list : []).reduce(', 'last: c.list.reduce('],
+    ['a comment loses its number', "return { id: String(c.id || ''), who:", 'return { who:'],
+    ["someone else's comment while the editor is open is taken for the user's", 'w.open = true; w.last = Math.max(w.last, top); }', 'w.open = true; }'],
+    ['a new comment counts though the editor was never open', 'if (!w.open || top <= w.last) { return; }', 'if (top <= w.last) { return; }'],
+    ['an editor shut is a comment saved', 'if (!w.open || top <= w.last) { return; }', 'if (!w.open) { return; }'],
+    ['the highest number there was counts as new', 'if (!w.open || top <= w.last) { return; }', 'if (!w.open || top < w.last) { return; }'],
+    ['a comment with no number yet counts', "top = Math.max(top, +ids[i].getAttribute('data-pagination-comment-id') || 0);", "top = Math.max(top, +ids[i].getAttribute('data-pagination-comment-id'));"],
+    ['the waiting goes on after the report was left', 'if (w.key !== key) { Z._wrote = null; return; }', 'if (w.key !== key) { return; }'],
+    ['a comment on the report left is waited for on the next', '        if (w.key !== key) { Z._wrote = null; return; }\n', ''],
+    ['a second pick is started beside one under way', 'if (!w || Z._opening) { return; }', 'if (!w) { return; }'],
+    ['after a saved comment the view still counts as picked by the user', "        Z._wrote = null;\n        Z._chose = '';\n", '        Z._wrote = null;\n'],
+    ['after a saved comment the waiting goes on', "        Z._wrote = null;\n        Z._chose = '';\n", "        Z._chose = '';\n"],
+    ['the comments kept still count as fresh after a comment is saved', "        if (Z._cache[key]) { Z._cache[key].at = 0; }   // what is kept lacks the new comment: asked for anew as soon as it is drawn\n", ''],
+    ['a comment saved with none kept breaks', 'if (Z._cache[key]) { Z._cache[key].at = 0; }', 'Z._cache[key].at = 0;'],
+    ['a comment saved, but Zendesk Support is not picked', 'asked for anew as soon as it is drawn\n        Z._pick();\n', 'asked for anew as soon as it is drawn\n'],
+    ['a view picked meanwhile is waited through', '{ Z._chose = jitaCurrentKey(); Z._wrote = null; }', '{ Z._chose = jitaCurrentKey(); }'],
     // ---- the reader is left where they were ----
     ['the scrolling is not put back', '            boxes.forEach(function (b) { if (b[0].scrollTop !== b[1]) { b[0].scrollTop = b[1]; } });\n', ''],
     ['the window is not put back', '            if (window.pageXOffset !== x || window.pageYOffset !== y) { window.scrollTo(x, y); }\n', ''],

@@ -217,6 +217,7 @@ var SELECTORS = {
     ACTIVITY_PANEL:    '[data-testid="activity-feed.activity-panel"]',   // the new page: the whole Activity section
     COMMENT_LINE:      'button[data-testid="issue-view-activity-comment.comment-add-editor.textarea"]',   // ...the "Add a comment" line of its Comments view, which a click turns into the editor
     COMMENT_EDITOR:    '[data-testid="issue.activity.comment"] [contenteditable="true"]',   // ...and that editor, once open
+    COMMENT_ID:        '[data-testid="issue.activity.comments-list"] [data-pagination-comment-id]',   // ...each comment in its list, by its number
     ACTIVITY_REGION:   '[data-testid="activity-feed.activity-panel"] [role="region"]',   // ...and the box under its heading, holding the view shown (the first of its kind in there)
     FIELD_BOX:         '[data-testid$="pinned-fields-section"]',   // the new page: a box of fields (several a page, left and right)
     FIELD_HEADING:     '[data-testid^="issue-field-heading-styled-field-heading"], label[data-testid^="work-item-field."][data-testid$=".label"]',
@@ -12849,15 +12850,15 @@ JiTA.menu = {
         $feat.append(JiTA.menu._toggleRow('Custom Scrollbar', 2));
         $feat.append(JiTA.menu._toggleRow('Extra Buttons', 4));
         // Zendesk Support, the Activity view a reply to the player is written in (JiTA.zdsplit): a bug report opens on it, and
-        // the report's comments are listed beside it. GM flags of their own, read when they are needed, so a switch
-        // turned here takes at once, and in every other tab at its next look.
+        // the report's comments are listed beside it. GM flags of their own, off until turned on, and read when they are
+        // needed, so a switch turned here takes at once, and in every other tab at its next look.
         [[JiTA.zdsplit.FIRST_KEY, 'Zendesk Support first', 'A bug report opens with Zendesk Support as its Activity view, not Comments. A view you pick yourself is kept for that report.'],
             [JiTA.zdsplit.PANE_KEY, 'Comments beside Zendesk Support', 'While Zendesk Support is shown, the report\'s comments are listed next to it, or above it where there is no room for both. Read-only.']].forEach(function (o) {
             var $row = $('<div class="jita-menu-row"></div>'), $sw = $('<div class="jita-sw"><span class="knob"></span></div>');
             $('<span class="lbl"></span>').text(o[1]).append($('<span class="sub"></span>').text(o[2])).appendTo($row);
-            if (gmGet(o[0], true)) { $sw.addClass('on'); }
+            if (JiTA.zdsplit.on(o[0])) { $sw.addClass('on'); }
             $sw.on('click', function () {
-                gmSet(o[0], !gmGet(o[0], true));
+                gmSet(o[0], !JiTA.zdsplit.on(o[0]));
                 if (!JITA_NO_JIRA_UI) { JiTA.zdsplit.sync(); }
                 refreshMenu();
             });
@@ -27985,18 +27986,20 @@ JiTA.declutter = {
 
 /* ---- Zendesk Support first, and the comments beside it (v3.68.0) ------------------------------------------
  * A bug report's Activity section shows one view at a time: the comments, or Zendesk Support (the panel a reply to the
- * player is written in), never both. Two things here, each with a switch of its own in Settings:
+ * player is written in), never both. Two things here, each with a switch of its own in Settings, off until it is turned
+ * on (they change what a report looks like when it opens, so each bug hunter chooses them):
  *  - A bug report opens on Zendesk Support. JiTA picks that view once the Activity section is drawn, and again when Jira
  *    goes back to another by itself; a view the user picks is left alone for as long as that report is on screen.
  *  - While Zendesk Support is the view shown, the report's comments are listed beside it (above it where the column has
- *    no room for two): read from Jira, and read-only. Writing one is Jira's own Comments view, a click away.
+ *    no room for two): read from Jira, and read-only. Writing one is Jira's own Comments view: Write a comment goes
+ *    there, into its comment box, and comes back to Zendesk Support once the comment is saved.
  * Jira draws the Zendesk panel only while it is the view chosen, so the other way round (the panel beside Jira's own
  * comments) cannot be had. The comments are for the issue page Jira draws since December 2026; picking the view works
  * on the page as it was too.
  */
 JiTA.zdsplit = {
-    FIRST_KEY: 'sdZdFirst',         // GM flag: a bug report opens on Zendesk Support (on unless switched off)
-    PANE_KEY: 'sdZdComments',       // GM flag: the comments beside Zendesk Support (on unless switched off)
+    FIRST_KEY: 'sdZdFirst',         // GM flag: a bug report opens on Zendesk Support (off unless switched on)
+    PANE_KEY: 'sdZdComments',       // GM flag: the comments beside Zendesk Support (off unless switched on)
     SHUT_KEY: 'sdZdCommentsShut',   // GM flag: the comments folded to their heading
     MAX: 100,                       // comments read: the newest
     FRESH_MS: 15000,                // comments read this long ago are shown again without asking Jira
@@ -28047,11 +28050,13 @@ JiTA.zdsplit = {
         ' #jita-zdc .jzc-body table { border-collapse: collapse; } #jita-zdc .jzc-body td, #jita-zdc .jzc-body th { padding: 2px 6px; border: 1px solid var(--ds-border, #091e4224); }' +
         ' #jita-zdc .jzc-body ul, #jita-zdc .jzc-body ol { margin: 0 0 6px; padding-left: 20px; }' +
         ' #jita-zdc .jzc-body a { color: var(--ds-link, #0c66e4); }',
-    _for: '', _tries: 0, _triedAt: 0, _chose: '', _opening: false, _heard: false,
+    _for: '', _tries: 0, _triedAt: 0, _chose: '', _opening: false, _heard: false, _wrote: null,
     _cache: {}, _order: [], _busy: {}, _cssDone: false, _sizer: null, _need: 0,
 
-    firstOn: function () { return !!gmGet(JiTA.zdsplit.FIRST_KEY, true); },
-    paneOn: function () { return !!gmGet(JiTA.zdsplit.PANE_KEY, true); },
+    // Whether one of the two switches is on: neither is unless its user turned it on.
+    on: function (flag) { return !!gmGet(flag, false); },
+    firstOn: function () { return JiTA.zdsplit.on(JiTA.zdsplit.FIRST_KEY); },
+    paneOn: function () { return JiTA.zdsplit.on(JiTA.zdsplit.PANE_KEY); },
 
     // Called by the page watcher (debounced, so at most every 200 ms) and when one of the two switches is turned.
     sync: function () {
@@ -28065,14 +28070,16 @@ JiTA.zdsplit = {
         // (the user was quick) is still theirs.
         if (key !== Z._for) { Z._for = key; Z._tries = 0; Z._triedAt = 0; if (Z._chose !== key) { Z._chose = ''; } }
         Z._first(key);
+        Z._afterWrite(key);
         Z._pane(key);
     },
 
     // A view of the Activity section picked by the user: a click or a key on its row of views or in one of its dropdowns.
     // The report on screen keeps that view. JiTA's own clicks there are not trusted ones, so they are not taken for it.
+    // A view picked after Write a comment means the comment is not waited for any more.
     _picked: function (e) {
         var Z = JiTA.zdsplit;
-        if (e && e.isTrusted && e.target && e.target.closest && e.target.closest(Z.VIEWS)) { Z._chose = jitaCurrentKey(); }
+        if (e && e.isTrusted && e.target && e.target.closest && e.target.closest(Z.VIEWS)) { Z._chose = jitaCurrentKey(); Z._wrote = null; }
     },
 
     // ---- a bug report opens on Zendesk Support -----------------------------------------------------------------------
@@ -28083,13 +28090,16 @@ JiTA.zdsplit = {
         var at = document.activeElement;
         if (at && at.closest && (at.isContentEditable || /^(INPUT|TEXTAREA)$/.test(at.tagName)) && at.closest(SELECTORS.ACTIVITY_PANEL)) { Z._chose = key; return; }
         if (jitaZendeskShown() || Z._tries >= Z.TRIES || Date.now() - Z._triedAt < Z.TRY_MS) { return; }
-        var opener = document.querySelector(SELECTORS.ACTIVITY_APPS + ', ' + SELECTORS.ACTIVITY_COMPACT);
-        if (!opener && jitaNewIssuePage()) { return; }   // its views are not drawn yet: the next look tries again
+        if (!document.querySelector(SELECTORS.ACTIVITY_APPS + ', ' + SELECTORS.ACTIVITY_COMPACT) && jitaNewIssuePage()) { return; }   // its views are not drawn yet: the next look tries again
         Z._tries++;
         Z._triedAt = Date.now();
-        Z._opening = true;
-        var back = Z._hold(opener);
+        Z._pick();
+    },
+    // Zendesk Support picked, and the reader left where they were (_hold).
+    _pick: function () {
+        var Z = JiTA.zdsplit, back = Z._hold(document.querySelector(SELECTORS.ACTIVITY_APPS + ', ' + SELECTORS.ACTIVITY_COMPACT));
         var done = function () { Z._opening = false; back(); };
+        Z._opening = true;
         jitaEnsureZendeskTab().then(done, done);
     },
 
@@ -28203,10 +28213,30 @@ JiTA.zdsplit = {
     // views is opened, for the user to pick it there. Their pick either way, so the report keeps the view. Then the
     // keyboard goes into the comment box, as soon as that view has drawn it.
     _write: function () {
-        var Z = JiTA.zdsplit, key = jitaCurrentKey(), to = document.querySelector(SELECTORS.ACTIVITY_COMMENTS) || document.querySelector(SELECTORS.ACTIVITY_COMPACT);
+        var Z = JiTA.zdsplit, key = jitaCurrentKey(), to = document.querySelector(SELECTORS.ACTIVITY_COMMENTS) || document.querySelector(SELECTORS.ACTIVITY_COMPACT), c = Z._cache[key];
         Z._chose = key;
+        // The way back is kept open (_afterWrite): the report, and the highest number among the comments it had.
+        Z._wrote = { key: key, open: false, last: (c ? c.list : []).reduce(function (top, one) { return Math.max(top, +one.id || 0); }, 0) };
         if (to) { to.click(); }
         Z._toEditor(key);
+    },
+    // After Write a comment, once the comment is saved: back to Zendesk Support, where the comments are read anew and show
+    // it. Saved means the editor was open and is shut again, and Jira's list holds a comment of a higher number than any
+    // the report had while the editor was open (a comment's number only ever rises: one loaded later from further up the
+    // list is an older, lower one, and a comment still being sent has no number yet). An editor shut with no such comment
+    // was given up, and the view stays with the user, as does one they pick themselves meanwhile (_picked).
+    _afterWrite: function (key) {
+        var Z = JiTA.zdsplit, w = Z._wrote;
+        if (!w || Z._opening) { return; }
+        if (w.key !== key) { Z._wrote = null; return; }
+        var ids = document.querySelectorAll(SELECTORS.COMMENT_ID), top = 0;
+        for (var i = 0; i < ids.length; i++) { top = Math.max(top, +ids[i].getAttribute('data-pagination-comment-id') || 0); }
+        if (document.querySelector(SELECTORS.COMMENT_EDITOR)) { w.open = true; w.last = Math.max(w.last, top); }   // still writing: what is listed now is what there was
+        if (!w.open || top <= w.last) { return; }
+        Z._wrote = null;
+        Z._chose = '';
+        if (Z._cache[key]) { Z._cache[key].at = 0; }   // what is kept lacks the new comment: asked for anew as soon as it is drawn
+        Z._pick();
     },
     // Jira's comment box, opened and given the keyboard: its "Add a comment" line is clicked once, as the user would, and
     // the editor that takes its place is focused where Jira has not done so itself. Looked for for a few seconds (the
@@ -28252,7 +28282,7 @@ JiTA.zdsplit = {
     },
     _one: function (c) {
         c = c || {};
-        return { who: (c.author && c.author.displayName) || 'Someone', at: c.created || '', edited: !!(c.updated && c.updated !== c.created),
+        return { id: String(c.id || ''), who: (c.author && c.author.displayName) || 'Someone', at: c.created || '', edited: !!(c.updated && c.updated !== c.created),
             html: typeof c.renderedBody === 'string' ? c.renderedBody : '', text: typeof c.body === 'string' ? c.body : '' };
     },
     _when: function (iso) {

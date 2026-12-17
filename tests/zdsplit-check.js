@@ -8,6 +8,9 @@
 //  - picking the view leaves the reader where they were: the scrolling of every box around the views and the keyboard are
 //    put back, three times within a quarter second, unless the reader scrolled, clicked or typed meanwhile
 //  - Write a comment puts the keyboard into Jira's comment box: its line clicked once, its editor focused, for six seconds
+//  - ...and once that comment is saved (the editor was open and is shut, and Jira lists a comment of a higher number than
+//    any there was), Zendesk Support is picked again and the comments are read anew; one given up leaves the view alone
+//  - both switches are off until their user turns them on
 //  - the comments: what Jira is asked, what is kept and for how long, a read under way, a read that fails
 const S = require('./source');
 const src = S.load();
@@ -54,15 +57,17 @@ function El(inside, more) {
 }
 const hears = { document: {}, window: {} }, unheard = [];
 let commentsTab = null, compact = null, scrolled = [], line = null, editor = null;   // line, editor: Jira's comment box, shut and open
+let listed = [];   // the numbers of the comments in Jira's own list (what its Comments view has drawn)
 global.jitaCurrentKey = () => key;
 global.jitaZendeskShown = () => shown;
 global.jitaNewIssuePage = () => newPage;
 global.jitaEnsureZendeskTab = () => new Promise((resolve) => { ensures.push(resolve); });
-global.SELECTORS = { ACTIVITY_APPS: 'APPS', ACTIVITY_COMPACT: 'COMPACT', ACTIVITY_PANEL: 'PANEL', ACTIVITY_REGION: 'REGION', ACTIVITY_COMMENTS: 'COMMENTS', COMMENT_LINE: 'LINE', COMMENT_EDITOR: 'EDITOR' };
+global.SELECTORS = { ACTIVITY_APPS: 'APPS', ACTIVITY_COMPACT: 'COMPACT', ACTIVITY_PANEL: 'PANEL', ACTIVITY_REGION: 'REGION', ACTIVITY_COMMENTS: 'COMMENTS', COMMENT_LINE: 'LINE', COMMENT_EDITOR: 'EDITOR', COMMENT_ID: 'IDS' };
 global.document = {
     body: BODY,
     get activeElement() { return active; },
     querySelector: (sel) => (sel === 'APPS, COMPACT' ? opener : sel === 'COMMENTS' ? commentsTab : sel === 'COMPACT' ? compact : sel === 'LINE' ? line : sel === 'EDITOR' ? editor : null),
+    querySelectorAll: (sel) => { if (sel !== 'IDS') { throw new Error('the page was asked for every ' + sel); } return listed.map((n) => ({ getAttribute: (name) => (name === 'data-pagination-comment-id' ? n : null) })); },
     getElementById: () => null,   // no pane: drawing is the browser's
     addEventListener: (name, fn, capture) => { (hears.document[name] = hears.document[name] || []).push({ fn: fn, capture: capture }); }
 };
@@ -82,13 +87,17 @@ global.$ = { ajax: (o) => {
 global.JiTA = { HOST: 'https://jira.invalid', util: { fmtDate: (iso) => 'on ' + String(iso).slice(0, 10) }, caught: (where) => { caught.push(where); } };
 eval(S.top(src, 'JiTA.zdsplit'));
 const Z = JiTA.zdsplit;
-const fresh = () => { key = 'EBR-1'; shown = false; newPage = true; opener = El(); active = BODY; ensures = []; Z._for = ''; Z._tries = 0; Z._triedAt = 0; Z._chose = ''; Z._opening = false; delete store.sdZdFirst; };
+const fresh = () => { key = 'EBR-1'; shown = false; newPage = true; opener = El(); active = BODY; ensures = []; Z._for = ''; Z._tries = 0; Z._triedAt = 0; Z._chose = ''; Z._opening = false; Z._wrote = null; store.sdZdFirst = true; };   // the switch on, as its user turned it
 const settle = async (v) => { ensures.forEach((r) => r(v)); await flush(); await flush(); };
 
 (async () => {
     // ================= a bug report is put on Zendesk Support =================
-    ok('both switches are on unless turned off', Z.firstOn() === true && Z.paneOn() === true && (store.sdZdFirst = false, Z.firstOn()) === false && (store.sdZdComments = false, Z.paneOn()) === false);
-    delete store.sdZdComments;
+    ok('both switches are off until turned on, each by itself', Z.firstOn() === false && Z.paneOn() === false && (store.sdZdFirst = true, Z.firstOn()) === true && Z.paneOn() === false &&
+        (store.sdZdComments = true, Z.paneOn()) === true && (store.sdZdFirst = false, Z.firstOn()) === false && Z.paneOn() === true);
+    delete store.sdZdComments; delete store.sdZdFirst;
+    key = 'EBR-1'; opener = El(); active = BODY;
+    Z.sync();
+    ok('...so with its switch never touched, a bug report is left on the view Jira gives it', ensures.length === 0, ensures.length + ' picks');
     fresh();
     Z.sync();
     ok('a bug report whose views are drawn, on another view: Zendesk Support is picked', ensures.length === 1 && Z._opening === true, ensures.length + ' picks');
@@ -124,7 +133,7 @@ const settle = async (v) => { ensures.forEach((r) => r(v)); await flush(); await
     store.sdZdFirst = false;
     Z.sync();
     ok('with the switch off nothing is picked', ensures.length === 0);
-    delete store.sdZdFirst;
+    store.sdZdFirst = true;
     Z.sync();
     ok('...and turned on again it is, at the next look', ensures.length === 1);
     fresh();
@@ -237,6 +246,112 @@ const settle = async (v) => { ensures.forEach((r) => r(v)); await flush(); await
     ok('...and no longer', timers.length === 0, timers.length + ' timers');
     line = null; editor = null; commentsTab = null;
 
+    // ---- ...and back to Zendesk Support once the comment is saved ----
+    // The report had comments 850 and 900 when they were read; the user presses Write a comment.
+    const wrote = (had) => {
+        fresh(); timers = [];
+        line = null; editor = null; listed = [];
+        delete Z._cache['EBR-1'];
+        if (had) { Z._cache['EBR-1'] = { at: now, total: had.length, list: had.map((n) => ({ id: String(n) })) }; }
+        Z._write();
+    };
+    wrote([900, 850]);
+    ok('Write a comment remembers the report, and the highest number among the comments it had', J(Z._wrote) === J({ key: 'EBR-1', open: false, last: 900 }), J(Z._wrote));
+    listed = ['850', '900']; editor = El();
+    Z.sync(); Z.sync();
+    ok('while the comment is written (the editor open) nothing is picked', ensures.length === 0 && !!Z._wrote && Z._wrote.open === true, ensures.length + ' picks');
+    editor = null; listed = ['850', '900', '901'];
+    Z.sync();
+    ok('the editor shut again and a comment of a higher number in Jira\'s list: saved, so Zendesk Support is picked', ensures.length === 1 && Z._opening === true, ensures.length + ' picks');
+    ok('...the view is the default one again, and the waiting is over', Z._chose === '' && Z._wrote === null, Z._chose + ' ' + J(Z._wrote));
+    ok('...and what is kept of the comments counts as old, so they are asked for anew when they are drawn', Z._cache['EBR-1'].at === 0 && Z._cache['EBR-1'].list.length === 2, String(Z._cache['EBR-1'].at));
+    Z.sync();
+    ok('...once', ensures.length === 1, ensures.length + ' picks');
+    await settle(true);
+    wrote([900, 850]);
+    listed = ['850', '900']; editor = El();
+    Z.sync();
+    editor = null;
+    Z.sync();
+    ok('an editor shut with no new comment was given up: the view stays the user\'s, and the way back open', ensures.length === 0 && Z._chose === 'EBR-1' && !!Z._wrote, ensures.length + ' picks');
+    editor = El();
+    Z.sync();
+    editor = null; listed = ['850', '900', '905'];
+    Z.sync();
+    ok('...written after all and saved, Zendesk Support is picked', ensures.length === 1, ensures.length + ' picks');
+    await settle(true);
+    wrote([900, 850]);
+    listed = ['850', '900']; editor = El();
+    Z.sync();
+    listed = ['850', '900', '910'];   // someone else's, while this user still writes
+    Z.sync();
+    ok('a comment someone else saved while the editor is open picks nothing', ensures.length === 0 && Z._wrote.last === 910, ensures.length + ' picks, last ' + (Z._wrote && Z._wrote.last));
+    editor = null;
+    Z.sync();
+    ok('...nor when the user then gives theirs up: it was not theirs', ensures.length === 0, ensures.length + ' picks');
+    wrote([900, 850]);
+    listed = ['900']; editor = El();
+    Z.sync();
+    editor = null; listed = ['700', '850', '900'];
+    Z.sync();
+    ok('older comments Jira loads into its list later have lower numbers: no new comment', ensures.length === 0, ensures.length + ' picks');
+    wrote([900, 850]);
+    listed = ['100', '200']; editor = El();   // Jira's list shows the oldest first; the newest the report had are not drawn yet
+    Z.sync();
+    editor = null; listed = ['100', '200', '850', '900'];
+    Z.sync();
+    ok('...nor are the newest the report already had, drawn late: their numbers were known from the comments read', ensures.length === 0, ensures.length + ' picks');
+    wrote([900, 850]);
+    listed = ['900']; editor = El();
+    Z.sync();
+    editor = null; listed = ['900', 'temp-4', null, ''];
+    Z.sync();
+    ok('a comment still being sent has no number yet: waited for', ensures.length === 0 && !!Z._wrote, ensures.length + ' picks');
+    listed = ['900', '931'];
+    Z.sync();
+    ok('...until it has one', ensures.length === 1, ensures.length + ' picks');
+    await settle(true);
+    wrote([900, 850]);
+    listed = ['900', '950'];
+    Z.sync();
+    ok('a new comment in the list while the editor was never open is not the user\'s', ensures.length === 0, ensures.length + ' picks');
+    wrote([900, 850]);
+    editor = El();
+    Z.sync();
+    click({ isTrusted: true, target: El([VIEWS]) });   // the user picks a view themselves
+    editor = null; listed = ['950'];
+    Z.sync();
+    ok('a view the user picks meanwhile ends the waiting: theirs stays', ensures.length === 0 && Z._wrote === null && Z._chose === 'EBR-1', ensures.length + ' picks');
+    wrote([900, 850]);
+    editor = El();
+    Z.sync();
+    key = 'EBR-2'; shown = true;   // another report, already on Zendesk Support
+    editor = null; listed = ['950'];
+    Z.sync();
+    ok('...and so does leaving the report: nothing is picked on the next one for it', ensures.length === 0 && Z._wrote === null, ensures.length + ' picks');
+    wrote(null);
+    ok('with no comments read for the report, the numbers in Jira\'s list while the editor is open are what there was', J(Z._wrote) === J({ key: 'EBR-1', open: false, last: 0 }), J(Z._wrote));
+    listed = ['900']; editor = El();
+    Z.sync();
+    editor = null; listed = ['900', '901'];
+    let broke = null;
+    try { Z.sync(); } catch (e) { broke = e; }
+    ok('...and a comment saved brings Zendesk Support back all the same', broke === null && ensures.length === 1, String(broke) + ' ' + ensures.length + ' picks');
+    await settle(true);
+    wrote([900, 850]);
+    listed = ['900']; editor = El();
+    Z.sync();
+    Z._opening = true;   // a pick under way (the view being opened for another reason)
+    editor = null; listed = ['900', '960'];
+    Z.sync();
+    ok('while a pick is under way no second one is started beside it', ensures.length === 0 && !!Z._wrote, ensures.length + ' picks');
+    Z._opening = false;
+    Z.sync();
+    ok('...it comes after', ensures.length === 1, ensures.length + ' picks');
+    await settle(true);
+    line = null; editor = null; listed = []; timers = [];
+    delete Z._cache['EBR-1'];   // put there by hand above, not by a read
+
     // ================= the reader is left where they were =================
     const trail = () => { const top = El(), mid = El(), low = El(); low.parentElement = mid; mid.parentElement = top; top.scrollTop = 5; mid.scrollTop = 120; return [low, mid, top]; };
     hears.window = {}; unheard.length = 0; scrolled = []; timers = [];
@@ -309,7 +424,7 @@ const settle = async (v) => { ensures.forEach((r) => r(v)); await flush(); await
     answers[0].ok({ total: 250, comments: [comment(3), comment(2, { updated: '2026-12-17T11:00:00.000+0000' }), comment(1, { author: null, renderedBody: null })] });
     const kept = Z._cache['EBR-7'];
     ok('the answer is kept and drawn: how many there are in all, and each comment', drawn.join() === 'EBR-7' && kept.total === 250 && kept.list.length === 3 && kept.at === now, J([drawn, kept && kept.total]));
-    ok('...who wrote it (Someone, for none), when, whether it was edited, its rendering, and its plain text for want of one', J(kept.list[0]) === J({ who: 'ISD 3', at: '2026-12-17T10:15:00.000+0000', edited: false, html: '<p>r3</p>', text: 'b3' }) &&
+    ok('...its number, who wrote it (Someone, for none), when, whether it was edited, its rendering, and its plain text for want of one', J(kept.list[0]) === J({ id: '3', who: 'ISD 3', at: '2026-12-17T10:15:00.000+0000', edited: false, html: '<p>r3</p>', text: 'b3' }) &&
         kept.list[1].edited === true && kept.list[2].who === 'Someone' && kept.list[2].html === '' && kept.list[2].text === 'b1', J(kept.list));
     ok('...a count Jira did not give is the number that came', (reset(), Z._read('EBR-8', false), answers[0].ok({ comments: [comment(1), comment(2)] }), Z._cache['EBR-8'].total) === 2 &&
         (reset(), Z._read('EBR-9', false), answers[0].ok(null), Z._cache['EBR-9'].list.length) === 0);
