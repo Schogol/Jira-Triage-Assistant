@@ -41,6 +41,9 @@ $.trim = (s) => String(s == null ? '' : s).trim();
 const loc = { pathname: '/browse/EBR-1', loads: [] };
 Object.defineProperty(loc, 'href', { get: () => loc.pathname, set: (v) => { loc.loads.push(v); } });
 global.window = { location: loc, dispatchEvent: (e) => { pops.push(e); return true; } };
+global.location = loc;   // jitaPathKey reads the address from it
+(0, eval)(src.split('\n').filter((l) => /^var JITA_ISSUE_PATH = /.test(l))[0].replace(/^var /, 'global.'));
+(0, eval)(require('./source').fn(src, 'jitaPathKey'));
 global.history = { pushState: (state, title, url) => { if (pushThrows) { throw new Error('SecurityError'); } pushed.push(url); loc.pathname = url; } };
 let session = {}, sessionThrows = false;
 global.sessionStorage = {
@@ -172,6 +175,25 @@ open('EDR-81');
 loc.pathname = '/browse/EBR-5';   // the user went somewhere else meanwhile
 advance(60000);
 ok('the user gone somewhere else meanwhile: no page load, the caller told they went away', !loc.loads.length && !timers.length && J(ends) === J(['away@0']), J(loc.loads) + ' ' + J(ends));
+// Jira's router writes an issue's address its own way since December 2026: /browse/KEY pushed, /jira/browse/KEY shown.
+onScreen = 'EBR-1'; loc.pathname = '/browse/EBR-1';
+open('EDR-85');
+loc.pathname = '/jira/browse/EDR-85';
+advance(6000);
+ok('the address Jira rewrote to /jira/browse/KEY is no going away: the issue is still waited for', !ends.length && timers.length === 1 && !loc.loads.length, J(ends) + ' ' + timers.length);
+onScreen = 'EDR-85';
+advance(60000);
+ok('...and said shown when it is there', !loc.loads.length && !timers.length && J(ends) === J(['shown@0']), J(loc.loads) + ' ' + J(ends));
+onScreen = 'EBR-1'; loc.pathname = '/browse/EBR-1';
+open('EDR-86');
+loc.pathname = '/jira/browse/EBR-5';
+advance(60000);
+ok('another issue under /jira/browse is somewhere else', !loc.loads.length && !timers.length && J(ends) === J(['away@0']), J(loc.loads) + ' ' + J(ends));
+onScreen = 'EBR-1'; loc.pathname = '/browse/EBR-1';
+open('EDR-87');
+loc.pathname = '/jira/software/projects/EBR/boards/1';
+advance(60000);
+ok('...and so is a board', !loc.loads.length && !timers.length && J(ends) === J(['away@0']), J(loc.loads) + ' ' + J(ends));
 onScreen = 'EBR-1'; loc.pathname = '/browse/EBR-1';
 pushed = []; pops = []; loc.loads = []; timers = [];
 jitaOpenIssue('EDR-84', () => { throw new Error('the caller broke'); });
@@ -184,6 +206,13 @@ ok('...the caller told so before it', J(ends) === J(['load@0']), J(ends));
 pushThrows = false;
 open('X/1');
 ok('the key goes into the URL encoded', J(pushed) === J(['/browse/X%2F1']), J(pushed));
+advance(6000);
+ok('...and the address pushed is still here, though it reads as no issue', !ends.length && timers.length === 1, J(ends));
+onScreen = 'EBR-1'; loc.pathname = '/browse/EBR-1';
+open('edr-88');
+loc.pathname = '/jira/browse/EDR-88';
+advance(6000);
+ok('a key given in lower case is still here once Jira writes it in capitals', !ends.length && timers.length === 1, J(ends));
 
 // ================= the note is said after the page load =================
 const bs = src.indexOf('// ---- Jira boot: watch the DOM'), bdb = src.indexOf('if (!window.indexedDB) { return; }', bs);

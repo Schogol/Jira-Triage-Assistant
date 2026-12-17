@@ -14,6 +14,16 @@ with JiTA.changelog.parse; tests/changelog-check.js fails the build on any line 
 node tests/release.js patch --fix "..." (or minor --feature "...") does the first three: see tests/README.md.
 -->
 
+## 3.67.2 (2026-12-17)
+
+### Fixed issues
+
+- Jira's new issue page: the Close, Convert to Defect, Assign to GM and Translate buttons are back, in the row of icons under the title.
+- Jira's new issue page: the Triage Assistant, Defect Profile and Defect checklist cards are back in the right column, under Details.
+- The detail view opens on issues again: Jira now writes an issue's address as /jira/browse/KEY, which JiTA did not read.
+- Declutter lists the new issue page's fields and sections again, the plain sections Details, Automation and Apps too.
+- On the new issue page Created and Updated show under the status, and Assign to GM opens the Zendesk Support panel in its new place among the Apps.
+
 ## 3.67.1 (2026-12-15)
 
 ### Fixed issues

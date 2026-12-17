@@ -17,7 +17,8 @@ const LC = 'layout-check.js';
 // (JITA_LAYOUT_ONLY): run with every view, each breakage took 13 s or more, most of it in views it never touches.
 const MEM = 'Members', QC = 'Quality control', CARDS = 'Cards', SET = 'Settings', LDT = 'Lead duties tabs', SETV = 'Settings window',
     PA = 'Player actions', PCARD = 'Player actions, hover card', PJUMP = 'Player actions, rows to lines', PDRAW = 'Player actions, drawn again',
-    SETVH = 'Settings window, highlighted file';
+    SETVH = 'Settings window, highlighted file', ISSUE = 'Issue page', OLDP = 'Issue page as it was';
+const NEWPAGE = "function jitaNewIssuePage() { return !!document.querySelector('[data-testid=\"work-item-layout.columns\"]'); }";
 const muts = [
     [MEM, 'the note columns are sized by their notes again (v3.49.0)', "'.jita-leadduty-view .ld-mnote { flex: 1 1 0;", "'.jita-leadduty-view .ld-mnote { flex: 1 1 auto;"],
     [MEM, 'the month numbers are not right-aligned', '.ld-mnum { flex: 0 0 46px; text-align: right;', '.ld-mnum { flex: 0 0 46px; text-align: left;'],
@@ -75,7 +76,55 @@ const muts = [
     [PJUMP, "the kinds of row hidden are shown again when the list opens again", "        (k.hide || []).forEach(function (c) { $(el).find('.jpa-cat[data-c=\"' + c + '\"]').attr('aria-pressed', 'false'); });\n", ""],
     // ---- the "Defects in log" panel and Player actions (v3.55.2) ----
     [PA, 'the "Defects in log" panel stays up as the Player actions list opens', "        $(lay).find('.jita-acts-entry').addClass('jita-acts-on');\n        A._logPanel();\n", "        $(lay).find('.jita-acts-entry').addClass('jita-acts-on');\n"],
-    [PA, 'the "Defects in log" panel stays away when the Player actions list closes', "        $('.jita-acts-on').removeClass('jita-acts-on');\n        JiTA.acts._logPanel();\n", "        $('.jita-acts-on').removeClass('jita-acts-on');\n"]
+    [PA, 'the "Defects in log" panel stays away when the Player actions list closes', "        $('.jita-acts-on').removeClass('jita-acts-on');\n        JiTA.acts._logPanel();\n", "        $('.jita-acts-on').removeClass('jita-acts-on');\n"],
+    // ---- the issue page, as Jira draws it since December 2026 and as it was (v3.67.2) ----
+    [ISSUE, 'the new issue page is not told from the old', NEWPAGE, 'function jitaNewIssuePage() { return false; }'],
+    [OLDP, 'every issue page is taken for the new one', NEWPAGE, 'function jitaNewIssuePage() { return true; }'],
+    [ISSUE, "an issue's address under /jira is not read", 'var JITA_ISSUE_PATH = /^(?:\\/jira)?\\/browse\\/', 'var JITA_ISSUE_PATH = /^\\/browse\\/'],
+    [ISSUE, 'any address with /browse/ in it is an issue', 'var JITA_ISSUE_PATH = /^(?:\\/jira)?\\/browse\\/', 'var JITA_ISSUE_PATH = /\\/browse\\/'],
+    [ISSUE, 'the new title is not read', ", h1[data-testid='work.item.summary.heading']\",", '",'],
+    [ISSUE, 'the new status box is not read', ", div[data-testid='status-category-actions-container.status-category-actions-container']\",", '",'],
+    // the buttons
+    [ISSUE, "the buttons' row is looked for from the app-actions button alone", 'var first = q(SELECTORS.HEADER_QUICK) || q(SELECTORS.HEADER_ADD) || q(SELECTORS.HEADER_AGENTS);', 'var first = q(SELECTORS.HEADER_QUICK);'],
+    [ISSUE, 'the row need not hold the last icon button there is', 'var last = q(SELECTORS.HEADER_AGENTS) || q(SELECTORS.HEADER_ADD) || first, row', 'var last = q(SELECTORS.HEADER_AGENTS) || first, row'],
+    [ISSUE, 'the row is the first box with two things in it', '(!row.contains(last) || row.children.length < 2)', '(row.children.length < 2)'],
+    [ISSUE, "a lone icon button's own box is taken for the row", '(!row.contains(last) || row.children.length < 2)', '(!row.contains(last))'],
+    [ISSUE, 'the buttons stand in the order they were made', 'holder.insertBefore(b, holder.firstChild);', 'holder.appendChild(b);'],
+    [ISSUE, 'a holder outside the row stays there', 'if (holder.parentNode !== anchor.row) { anchor.row.appendChild(holder); }', 'if (!holder.parentNode) { anchor.row.appendChild(holder); }'],
+    [ISSUE, 'a holder outside the row is not seen', "if ($('#translateButton').length && !astray) { return; }", "if ($('#translateButton').length) { return; }"],
+    [ISSUE, 'the buttons stay on a defect', "        if (key.indexOf('EBR') < 0) { holder.parentNode.removeChild(holder); return; }\n", ''],
+    [ISSUE, 'Convert to Defect keeps the state of the report before', "        holder.setAttribute('data-key', key);\n        jitaConvertButtonState();\n", "        holder.setAttribute('data-key', key);\n"],
+    [ISSUE, 'the holder forgets its issue', "        holder.setAttribute('data-key', key);\n        jitaConvertButtonState();\n", "        jitaConvertButtonState();\n"],
+    [ISSUE, "a button's label may wrap", " cursor: pointer; white-space: nowrap;' +\n    ' border: 1px solid var(--ds-border", " cursor: pointer;' +\n    ' border: 1px solid var(--ds-border"],
+    [ISSUE, 'the buttons are lower than the icon buttons', 'line-height: 1; height: 32px; padding: 0 10px; border-radius: 4px; cursor: pointer;', 'line-height: 1; height: 24px; padding: 0 10px; border-radius: 4px; cursor: pointer;'],
+    [OLDP, 'the old page gets the new holder when it has the icon buttons too', '    if (old) { return { old: old }; }\n    var first = q(SELECTORS.HEADER_QUICK)', '    var first = old || q(SELECTORS.HEADER_QUICK)'],
+    // the dates
+    [ISSUE, 'the dates on the new page are set as in the old bar', 'return top ? { row: top, before: null, flow: true } : null;', 'return top ? { row: top, before: null } : null;'],
+    [ISSUE, 'dates in the flow are positioned all the same', "el.style.cssText = (tgt.flow ? 'margin-top:6px;", "el.style.cssText = (false ? 'margin-top:6px;"],
+    [OLDP, "the old bar's dates are put in the flow", "el.style.cssText = (tgt.flow ? 'margin-top:6px;", "el.style.cssText = (true ? 'margin-top:6px;"],
+    // the cards
+    [ISSUE, 'the card is copied from a Jira group on the new page too', '        if (!jitaNewIssuePage()) {\n            var inners = document.querySelectorAll(', '        if (true) {\n            var inners = document.querySelectorAll('],
+    [ISSUE, "the new page's Details section is no place for the cards", ', [data-testid="work-item-layout.layout-sidebar.reorder-section.details"]\',', "',"],
+    // Declutter
+    [ISSUE, "the new page's fields are not known by their labels", ', label[data-testid^="work-item-field."][data-testid$=".label"]\',', "',"],
+    [ISSUE, 'a field alone in its box of fields takes the box', "            if (el.parentElement.matches && el.parentElement.matches(SELECTORS.FIELD_BOX)) { break; }\n", ''],
+    [ISSUE, 'a group alone in its section is not the section', 'return sec && sec.querySelectorAll(SELECTORS.GROUP_TITLE).length === 1 ? sec : el;', 'return el;'],
+    [ISSUE, 'a group among others is their whole section', 'return sec && sec.querySelectorAll(SELECTORS.GROUP_TITLE).length === 1 ? sec : el;', 'return sec || el;'],
+    [ISSUE, 'the plain sections are not listed', "            add((heads[j].textContent || '').replace(/\\s+/g, ' ').trim(), heads[j].closest(SELECTORS.SIDE_SECTION));\n", ''],
+    [ISSUE, 'a plain section is its heading alone', 'heads[j].closest(SELECTORS.SIDE_SECTION));', 'heads[j]);'],
+    // Assign to GM
+    [ISSUE, 'an open Zendesk Support panel is shut by Assign to GM', "if (head && head.getAttribute('aria-expanded') === 'false') { try { head.click(); }", 'if (head) { try { head.click(); }'],
+    [ISSUE, 'a shut Apps section is left shut', '    if (apps) { try { apps.click(); } catch (e3) { /* ignore */ } }\n', ''],
+    [ISSUE, 'the Apps section is known shut by aria-expanded alone', "(b.getAttribute('aria-expanded') === 'false' || /^expand\\b/i.test(b.getAttribute('aria-label') || ''))", "(b.getAttribute('aria-expanded') === 'false')"],
+    [ISSUE, 'the Apps section is known shut by its label alone', "(b.getAttribute('aria-expanded') === 'false' || /^expand\\b/i.test(b.getAttribute('aria-label') || ''))", "(/^expand\\b/i.test(b.getAttribute('aria-label') || ''))"],
+    [ISSUE, 'Assign to GM does not wait for the groups of an Apps section it opened', 'if (!more && !appsWereShut) { resolve(false); return; }', 'if (!more) { resolve(false); return; }'],
+    [ISSUE, 'whether Apps was shut is read after it was opened', "        var appsWereShut = !!jitaAppsShut();   // read before the click below opens them\n        if (jitaClickZendeskTab()) { resolve(true); return; }\n",
+        "        if (jitaClickZendeskTab()) { resolve(true); return; }\n        var appsWereShut = !!jitaAppsShut();\n"],
+    [ISSUE, 'with nothing to open, Assign to GM waits all the same', '        if (!more && !appsWereShut) { resolve(false); return; }\n', ''],
+    // Close
+    [ISSUE, 'Close clicks every button of the status box', ".find('button').first().click();   // the first:", ".find('button').click();   // the first:"],
+    [ISSUE, 'Close picks the first entry with Closed in it', "return $.trim($(this).text()) === 'Closed'; }).first();", "return $(this).text().indexOf('Closed') >= 0; }).first();"],
+    [ISSUE, "Close knows the old page's status menu alone", 'if (!opt.length) {   // the new page:', 'if (false) {   // the new page:']
 ];
 // The check's output on a copy, run on the views named (every view for none): { out, fails, passed, skip }. Only a check
 // that ran to its end says passed or FAILURE.
@@ -94,7 +143,7 @@ function check(text, views) {
 // go, the costliest first, each to the shard that costs least so far. A view costs a run of it (COST, in seconds, as
 // JITA_LAYOUT_TIMES=1 layout-check.js measured it with Edge, the browser's start included; 3 for a view not in it) for
 // each of its breakages and once for the control.
-const COST = { [MEM]: 1.2, [QC]: 1.2, [CARDS]: 1.1, [SET]: 1.1, [LDT]: 3.3, [SETV]: 2.5, [PA]: 3.2, [PCARD]: 1.5, [PJUMP]: 3.8, [PDRAW]: 6.7, [SETVH]: 1.0 };
+const COST = { [MEM]: 1.2, [QC]: 1.2, [CARDS]: 1.1, [SET]: 1.1, [LDT]: 3.3, [SETV]: 2.5, [PA]: 3.2, [PCARD]: 1.5, [PJUMP]: 3.8, [PDRAW]: 6.7, [SETVH]: 1.0, [ISSUE]: 2.2, [OLDP]: 1.4 };
 const SHARD = /^(\d+)\/(\d+)$/.exec(process.env.JITA_BREAK_SHARD || '0/1'), K = SHARD ? +SHARD[1] : 0, N = SHARD ? +SHARD[2] : 0;
 if (!SHARD || N < 1 || K >= N) { console.log('JITA_BREAK_SHARD must be k/n with 0 <= k < n, not ' + process.env.JITA_BREAK_SHARD); process.exit(2); }
 const byView = {}, shardOf = {}, load = new Array(N).fill(0);

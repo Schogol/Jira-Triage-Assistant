@@ -173,12 +173,15 @@ function LateDeferred() {
     d.promise = () => d;
     return d;
 }
-let now = 0, optAt = 450, statusClicks = 0, picked = 0, alerts = [], cloud = null, invoked = 0;
+let now = 0, optAt = 450, menuAt = Infinity, statusClicks = 0, picked = 0, pickedNew = 0, alerts = [], cloud = null, invoked = 0;
 Date.now = () => now;
 global.alert = (m) => { alerts.push(m); };
 global.SELECTORS = { STATUS_FIELD_WRAP: '#status' };
 global.$ = (sel) => {
-    if (sel === '#status') { return { find: () => ({ click: () => { statusClicks++; } }) }; }
+    // the status box: three buttons on the new issue page (status, watch, more), the status the first of them
+    if (sel === '#status') { return { find: () => ({ click: () => { statusClicks += 3; }, first: () => ({ click: () => { statusClicks++; } }) }) }; }
+    // the new page's status menu, whatever it is made of: its entry reading Closed
+    if (/role="menu"/.test(sel)) { return { find: () => ({ filter: () => ({ first: () => (now >= menuAt ? { length: 1, click: () => { pickedNew++; } } : { length: 0 }) }) }) }; }
     if (/status-lozenge\.3/.test(sel)) { return { children: () => ({ find: () => (now >= optAt ? { length: 1, click: () => { picked++; } } : { length: 0 }) }) }; }
     if (/ajs-cloud-id/.test(sel)) { return { attr: () => cloud }; }
     return { prop() { return this; } };
@@ -194,6 +197,16 @@ optAt = Infinity; picked = 0; now = 0; timers = [];
 closeClick();
 while (timers.length) { now += 100; timers.shift()(); }
 ok('...and says so when it never appears, after three seconds', picked === 0 && alerts.length === 1 && now >= 3000, now + ' ms, ' + alerts.length + ' alerts');
+menuAt = 450; now = 0; timers = []; alerts = []; statusClicks = 0;
+closeClick();
+while (timers.length) { now += 100; timers.shift()(); }
+ok('on the new issue page the Closed entry of its status menu is picked, the status button alone clicked', statusClicks === 1 && pickedNew === 1 && picked === 0 && alerts.length === 0 && now < 3000,
+    statusClicks + ' ' + pickedNew + ' ' + alerts.length + ' at ' + now);
+optAt = 450; now = 0; timers = []; pickedNew = 0;
+closeClick();
+while (timers.length) { now += 100; timers.shift()(); }
+ok('...with both there, the old page\'s entry is the one picked', picked === 1 && pickedNew === 0, picked + ' ' + pickedNew);
+menuAt = Infinity;
 
 // ---- the automation call needs the page's cloud id ----
 const invokeRule = (0, eval)('(' + fnSrc('jitaInvokeAutomationRule') + ')');

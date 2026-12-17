@@ -163,6 +163,11 @@ The harnesses draw into fake DOMs, so a column that shifts from row to row passe
 the real script into a headless Chrome, Chromium or Edge, opens the Lead duties Members and Quality control tabs, the
 sidebar cards, Settings, the settings.yaml window (its tabs, filter, search, Show raw and Copy clicked) and Player
 actions in the igbr.zip viewer (its hover cards, and rows opened at their lines) with fixture data, and measures them.
+Two views are the issue page itself, as Jira draws it since December 2026 and as it was (`issuepage-fixture.js`: made-up
+pages with the elements JiTA looks for, nested as on the real ones): where the buttons, the dates and the cards go, what
+Declutter finds, how Assign to GM and Close find their way. When Jira changes the page again, save the real page (strip
+scripts and styles; never commit it, it holds reports and names), bring the fixture in line with it, and fix the script
+until both views pass.
 `browser.js` drives the browser over the DevTools
 protocol with Node's own WebSocket (Node 22 or later, no npm package); jQuery comes from the script's `@require`,
 checked against its sha256 and kept in the temp folder.

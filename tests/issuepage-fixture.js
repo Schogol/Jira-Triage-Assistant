@@ -1,0 +1,128 @@
+// issuepage-fixture.js - two made-up issue pages for layout-check.js: NEW, the page as Jira draws it since December 2026
+// (its "work item" layout), and OLD, the page as it was. Each has the elements JiTA looks for, nested as on the real
+// page (written down from saved pages), with Jira's own class names left out and every text made up. The style block gives
+// the boxes a layout near the real one: two columns, the title's icon buttons in a row.
+'use strict';
+
+const CSS = '<style>' +
+    '[data-testid="work-item-layout.columns"], .old-columns { display: flex; align-items: flex-start; width: 1300px; }' +
+    '[data-testid="work-item-layout.content-section"], .old-main { flex: 1 1 auto; min-width: 0; padding: 0 24px; }' +
+    '[data-testid="work-item-layout.sidebar-section"], .old-side { flex: 0 0 420px; padding: 0 16px; }' +
+    '.icon-row, .old-toolbar { display: flex; align-items: center; gap: 4px; }' +
+    '.icon-row button[data-testid], .old-toolbar button { height: 32px; min-width: 32px; }' +   // Jira's own buttons, not the ones JiTA adds to the new row
+    '[data-testid="work-item-layout.layout-sidebar.sticky-status-container"] { position: sticky; top: 0; padding: 8px 0; }' +
+    '#jira-issue-header-actions { position: sticky; top: 0; height: 56px; display: flex; justify-content: flex-end; align-items: center; }' +
+    'label { display: block; font-size: 12px; } section { display: block; }' +
+    '</style>';
+
+// ---- the page as it is now ----
+const crumb = (key) => '<a data-testid="issue.views.issue-base.foundation.breadcrumbs.current-issue.item" href="/browse/' + key + '"><span>' + key + '</span></a>';
+// One field: an unnamed box, in it the field with its label, its value and (pinned by an admin) a handle to drag it by.
+const field = (id, pin, label, value) => '<div><div data-testid="work-item-field.' + id + '.' + pin + '-field">' +
+    '<label data-testid="work-item-field.' + id + '.label">' + label + '</label>' +
+    '<div data-testid="work-item-field.' + id + '.value-container"><div data-testid="work-item-field.' + id + '.tag-group">' + value + '</div></div>' +
+    '<div data-testid="work-item-field.' + id + '.trailing-actions"></div>' +
+    (pin === 'admin-pinned' ? '<button type="button" aria-label="Reorder" data-testid="work-item-field.' + id + '.admin-pinned-field.pinned-reorder-drag-handle"></button>' : '') +
+    '</div></div>';
+const rich = (text) => '<div><div role="presentation"><div><div data-component-selector="jira-issue-view-rich-text-inline-edit-view-container">' +
+    '<div role="presentation"><div class="ak-renderer-document"><p>' + text + '</p></div></div></div></div></div></div>';
+const box = (fields) => '<div data-testid="work-item-dynamic-field-mapper.pinned-fields-section">' + fields.join('') + '</div>';
+// A section of the right column that is no group: a heading with a toggle, and what it holds.
+const heading = (testid, inner) => '<div role="heading" aria-level="2" data-context-panel-reorder-heading="true" data-testid="' + testid + '">' + inner + '</div>';
+const section = (name, wrapper, inner) => '<div data-testid="work-item-layout.layout-sidebar.reorder-section.' + name + '"><div><div><div data-testid="' + wrapper + '">' + inner + '</div></div>' +
+    '<div data-testid="work-item-layout.layout-sidebar.reorder-handle-wrap.' + name + '"><button type="button" aria-label="Reorder ' + name + '"></button></div></div></div>';
+// A group: its header in a <section>, its body beside it (empty and inert while shut), the two in one unnamed box. The
+// title sits as deep in the header as on the real page: Declutter climbs from it, and no further than twelve boxes.
+const group = (id, title, sub, open, body) => '<div><section data-testid="issue-view-layout-group.common.ui.collapsible-group-factory.context-group-' + id + '" data-vc="context-group-' + id + '-header">' +
+    '<div data-vc="context-group-' + id + '-header-content"><div><div role="button" tabindex="0" aria-expanded="' + (open ? 'true' : 'false') + '"><div><div><div><div>' +
+    '<h2 data-component-selector="jira-issue-view-layout-group-common-ui-title-styled" data-testid="issue-view-layout-group.common.ui.collapsible-group-factory.title">' +
+    '<div data-testid="issue-view-layout-group.context-panel-app-title"><span>' + title + '</span></div></h2>' +
+    (sub ? '<span data-component-selector="jira-issue-view-layout-group-common-ui-sub-title-styled" aria-hidden="true"><div><div>' + sub + '</div></div></span>' : '') +
+    '</div></div></div></div><span data-vc="issue-view-group-chevron"></span></div></div></div></section>' +
+    '<div data-testid="issue-view-layout-group.animated-body">' + (open ? body : '<div aria-hidden="true" inert=""></div>') + '</div></div>';
+
+const NEW = CSS + '<div id="jira-page-layout-main" data-testid="page-layout.main" role="main"><div><div data-testid="work-item-layout.columns">' +
+    '<div data-testid="work-item-layout.content-section"><div id="jira-issue-header">' +
+        '<div data-component-selector="breadcrumbs-wrapper"><div role="list"><div role="listitem">' + crumb('EBR-1001') + '</div></div></div>' +
+        '<div><div data-testid="work-item-layout.layout-header.summary-field-wrapper"><h1 data-testid="work.item.summary.heading">A made-up report about a drone bay</h1></div>' +
+        '<div><div><div class="icon-row">' +
+            '<div role="presentation"><button type="button" aria-label="View app actions" data-testid="work-item-layout.layout-header.content-panel-quick-action--trigger"><span></span></button></div>' +
+            '<div><button type="button" aria-label="Add to work item" data-testid="work-item-quick-add.dropdown--trigger"><span></span></button></div>' +
+            '<button type="button" aria-label="Agents" data-testid="work-item-agents-button.button"><span></span></button>' +
+        '</div></div></div></div>' +
+    '</div>' +
+    '<div data-testid="work-item.description-field-section"><div>' +
+        '<div data-testid="work-item-layout.description-field-section.section-heading-title"><span role="heading" aria-level="2" data-testid="issue.views.common.collapsible-section.DESCRIPTION.title">Key details</span></div>' +
+        box([field('rich-text.description', 'unpinned', 'Description', rich('The drone bay shows no drones after a jump.')),
+            field('rich-text.customfield_11007', 'unpinned', 'Reproduction Steps', rich('Undock, jump, open the drone bay.')),
+            field('single-line-text.customfield_11662', 'unpinned', 'EVE Server', '<span>Tranquility</span>'),
+            field('rich-text.customfield_11661', 'unpinned', 'Computer Info', '<span>None</span>')]) +
+    '</div></div>' +
+    '<div data-testid="activity-feed.activity-panel"><p>Activity</p></div>' +
+    '</div>' +
+    '<div data-testid="flex-resizer.ui.handle.resizer"></div>' +
+    '<div data-testid="work-item-layout.sidebar-section">' +
+        '<div data-testid="work-item-layout.layout-sidebar.sticky-status-container"><div data-testid="status-category-actions-container.status-category-actions-container"><div><div>' +
+            '<div data-work-item-actions-toolbar="status"><button type="button" aria-expanded="false" aria-haspopup="true" aria-label="Open - Change status" data-testid="issue.fields.status.common.ui.status-lozenge.2"><div>' +
+                '<span data-testid="issue.fields.status.common.ui.status-lozenge.2--icon" aria-hidden="true"><svg viewBox="0 0 16 16" role="presentation"><path d="M0 0h1v1z"></path></svg></span>' +
+                '<span data-testid="issue.fields.status.common.ui.status-lozenge.2--text">Open</span>' +
+                '<span data-testid="issue.fields.status.common.ui.status-lozenge.2--chevron" aria-hidden="true"><svg viewBox="0 0 16 16" role="presentation"><path d="M0 0h1v1z"></path></svg></span>' +
+            '</div></button></div><div data-work-item-actions-toolbar="resolution"></div></div>' +
+            '<div><button type="button" aria-label="Watch options" data-testid="issue.watchers.action-button.root"><span>1</span></button>' +
+            '<button type="button" aria-haspopup="true" data-testid="issue-meatball-menu.ui.dropdown-trigger.button"><span>More actions</span></button></div>' +
+        '</div></div></div>' +
+        '<div><div>' +
+            section('details', 'work-item-layout.details-section-wrapper',
+                heading('work-item-layout.details-section-collapsible-section', '<div><button type="button" aria-expanded="true" data-testid="issue.views.common.collapsible-section.WORK_ITEM_OVERVIEW_DETAILS.toggle">' +
+                    '<div><span>Details</span><span><span aria-hidden="true"><svg viewBox="0 0 16 16" role="presentation"></svg></span></span></div></button></div>') +
+                '<div>' + box([field('assignee', 'admin-pinned', 'Assignee', '<span>Unassigned</span>'), field('user.reporter', 'admin-pinned', 'Reporter', '<span>A Reporter</span>'),
+                    field('labels.labels', 'admin-pinned', 'Labels', '<span>Russian</span>'), field('date.duedate', 'admin-pinned', 'Due date', '<span>None</span>')]) +
+                box([field('priority.priority', 'unpinned', 'Priority', '<span>Medium</span>')]) + '</div>') +
+            '<div data-testid="work-item-layout.layout-sidebar.reorder-section.dev"><div><div><div>' +
+                '<div data-vc="issue-view-context-group-development-context-panel"><div data-vc="issue-view-context-group-development-context-panel-inner">' +
+                group('development', 'Development', '', true, '<div data-vc="development-context-panel-body"><span>Create branch</span></div>').replace(/^<div>|<\/div>$/g, '') +
+                '</div></div></div>' +
+                '<div data-testid="work-item-layout.layout-sidebar.reorder-handle-wrap.dev"><button type="button" aria-label="Reorder dev"></button></div></div></div></div>' +
+            section('automation', 'work-item-layout.automation-section-wrapper',
+                heading('work-item-layout.automation-section-collapsible-section', '<div><button type="button" aria-label="Expand Automation" data-testid="issue.views.common.collapsible-section.WORK_ITEM_AUTOMATION.toggle">' +
+                    '<div><span>Automation</span><span><span aria-hidden="true"><svg viewBox="0 0 16 16" role="presentation"></svg></span></span></div></button></div>') + '<div></div>') +
+            section('apps', 'work-item-layout.layout-sidebar.ecosystem-apps-wrapper',
+                heading('work-item-layout.layout-sidebar.ecosystem-apps-collapsible-section', '<div tabindex="-1"><div><span>Apps</span><span>' +
+                    '<button type="button" aria-expanded="true" aria-label="Collapse Apps" data-testid="issue.views.common.collapsible-section.ECOSYSTEM_CONTEXT_PANELS.toggle">' +
+                    '<span aria-hidden="true"><svg viewBox="0 0 16 16" role="presentation"></svg></span></button></span></div></div>') +
+                '<div role="region" aria-label="Apps section"><div>' +
+                    group('sentry', 'Sentry', 'Linked Issues', false, '') +
+                    group('zendesk-support-issue-context', 'Zendesk Support', 'Linked Tickets', false, '') +
+                '</div></div>') +
+        '</div>' +
+        '<div><div data-testid="created-date.ui.read.meta-date"><span>Created 3 days ago</span></div><div data-testid="updated-date.ui.read.meta-date"><span>Updated yesterday</span></div></div>' +
+        '</div>' +
+    '</div>' +
+    '</div></div></div>';
+
+// ---- the page as it was ----
+const oldField = (key, label, value) => '<div><div data-testid="issue-field-heading-styled-field-heading.' + key + '"><h3 data-component-selector="jira-issue-field-heading-field-heading-title">' + label + '</h3></div>' +
+    '<div data-testid="issue.views.field.' + key + '"><span>' + value + '</span></div></div>';
+const oldGroup = (name, title, sub, body) => '<div data-vc="issue-view-context-group-' + name + '"><div data-vc="issue-view-context-group-' + name + '-inner"><section>' +
+    '<div role="button" tabindex="0" aria-expanded="true"><h2 data-testid="issue-view-layout-group.common.ui.collapsible-group-factory.title">' + title +
+    (sub ? '<span data-component-selector="jira-issue-view-layout-group-common-ui-sub-title-styled">' + sub + '</span>' : '') + '</h2><span data-vc="issue-view-group-chevron"></span></div>' +
+    '<div data-vc="' + name + '-body">' + body + '</div></section></div></div>';
+
+const OLD = CSS + '<div id="jira-page-layout-main" role="main"><div class="old-columns">' +
+    '<div class="old-main"><div id="jira-issue-header"><div role="list"><div role="listitem">' + crumb('EBR-1001') + '</div></div></div>' +
+        '<h1 data-testid="issue.views.issue-base.foundation.summary.heading">A made-up report about a drone bay</h1>' +
+        '<div class="old-toolbar"><div><button type="button" class="css-trigger" data-testid="issue-view-foundation.quick-add.quick-add-items-compact.apps-button-dropdown--trigger"><span class="css-inner"></span></button></div></div>' +
+        '<div data-component-selector="jira-issue-view-rich-text-inline-edit-view-container"><div><p>The drone bay shows no drones after a jump.</p></div><div><p>Undock, jump, open the drone bay.</p></div></div>' +
+        '<div role="tablist"><button type="button" role="tab" aria-selected="true">Comments</button><button type="button" role="tab" aria-selected="false">Zendesk Support</button></div>' +
+    '</div>' +
+    '<div class="old-side"><div id="jira-issue-header-actions"><button type="button" aria-label="Watch options"><span>1</span></button></div>' +
+        '<div data-testid="issue.views.issue-base.foundation.status.status-field-wrapper"><button type="button" aria-expanded="false"><span>Open</span></button></div>' +
+        '<div data-vc="issue-view-context-items-details-panel-slot">' + oldGroup('details-group', 'Details', '',
+            oldField('assignee', 'Assignee', 'Unassigned') + oldField('labels', 'Labels', 'Russian') + oldField('duedate', 'Due date', 'None')) + '</div>' +
+        oldGroup('development-context-panel', 'Development', '', '<span>Create branch</span>') +
+        oldGroup('more-fields', 'More fields', 'Environment, Original estimate', oldField('environment', 'Environment', 'None')) +
+        '<div><div data-testid="created-date.ui.read.meta-date"><span>Created 3 days ago</span></div><div data-testid="updated-date.ui.read.meta-date"><span>Updated yesterday</span></div></div>' +
+    '</div>' +
+    '</div></div>';
+
+module.exports = { NEW: NEW, OLD: OLD };
