@@ -158,9 +158,13 @@ const OLD = CSS + '<div id="jira-page-layout-main" role="main"><div class="old-c
     '</div>' +
     '</div></div>';
 
-// What Jira draws into that box once Zendesk Support is the view: the panel with the composer.
+// What Jira draws into that box once Zendesk Support is the view: the panel with the composer. Its first row is three
+// selects that do not shrink, 220 px each: Zendesk's two, and JiTA's canned responses, which the script puts beside them
+// on the real page (here it stands in the fixture: the script waits for a real select before it adds its own).
+const zdSelect = (id, label, more) => '<div ' + (more || '') + 'style="flex: 0 0 220px; ' + (more ? 'margin-left: 4px;' : '') + '"><label' + (id ? ' for="' + id + '"' : '') + '>' + label + '</label><div style="height: 32px;"></div></div>';
 const ZENDESK_PANEL = '<div><div><span hidden id="forge-ui-renderer"></span><div id="forge-ui-height-observer-wrapper"><div><div>' +
-    '<label for="subdomain-select">Select Zendesk subdomain</label><label for="ticket-select">Select Zendesk Ticket</label>' +
+    '<div style="display: flex; gap: 8px;">' + zdSelect('subdomain-select', 'Select Zendesk subdomain') + zdSelect('ticket-select', 'Select Zendesk Ticket') +
+        zdSelect('', 'Insert default response', 'data-lc="responses" ') + '</div>' +
     '<div role="tablist"><button type="button" role="tab" aria-selected="true">Add internal note</button><button type="button" role="tab" aria-selected="false">Add public reply</button></div>' +
     '<div style="min-height: 320px"><p>What the player and the GMs wrote.</p></div><button type="button" data-testid="add-comment-button">Add</button>' +
     '</div></div></div></div></div>';
@@ -178,4 +182,10 @@ const COMMENTS = { startAt: 0, maxResults: 100, total: 3, comments: [
     { id: '9001', author: null, created: '2026-12-15T08:00:00.000+0000', updated: '2026-12-15T08:00:00.000+0000', body: 'Only the plain text of this one came.', renderedBody: '' }
 ] };
 
-module.exports = { NEW: NEW, OLD: OLD, ACTIVITY_NARROW: ACTIVITY_NARROW, APPS_MENU: APPS_MENU, ZENDESK_PANEL: ZENDESK_PANEL, COMMENTS: COMMENTS };
+// What Jira draws there for its own Comments view: the comments, and under them the line that a click turns into the
+// editor a comment is written in.
+const COMMENTS_VIEW = '<div><span><div data-testid="issue.activity.comments-list"><p>A comment.</p></div><span><div data-testid="sticky-wrapper"><div data-testid="editor-wrapper">' +
+    '<div data-testid="issue.activity.comment"><div><button type="button" data-testid="issue-view-activity-comment.comment-add-editor.textarea"><span>Add a comment or press <span aria-hidden="true">M</span></span></button></div></div>' +
+    '</div></div></span></span></div>';
+
+module.exports = { NEW: NEW, OLD: OLD, ACTIVITY_NARROW: ACTIVITY_NARROW, APPS_MENU: APPS_MENU, ZENDESK_PANEL: ZENDESK_PANEL, COMMENTS: COMMENTS, COMMENTS_VIEW: COMMENTS_VIEW };

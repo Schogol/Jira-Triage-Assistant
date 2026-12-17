@@ -215,6 +215,8 @@ var SELECTORS = {
     ACTIVITY_SHOWN:    '[data-testid="activity-feed.selected-tab-label"]',   // ...in a wide one: the name of the view shown, beside the heading
     ACTIVITY_COMMENTS: 'button[data-testid="work-item-activity-feed.ui.buttons.Comments"]',   // ...and the tab of Jira's own Comments view
     ACTIVITY_PANEL:    '[data-testid="activity-feed.activity-panel"]',   // the new page: the whole Activity section
+    COMMENT_LINE:      'button[data-testid="issue-view-activity-comment.comment-add-editor.textarea"]',   // ...the "Add a comment" line of its Comments view, which a click turns into the editor
+    COMMENT_EDITOR:    '[data-testid="issue.activity.comment"] [contenteditable="true"]',   // ...and that editor, once open
     ACTIVITY_REGION:   '[data-testid="activity-feed.activity-panel"] [role="region"]',   // ...and the box under its heading, holding the view shown (the first of its kind in there)
     FIELD_BOX:         '[data-testid$="pinned-fields-section"]',   // the new page: a box of fields (several a page, left and right)
     FIELD_HEADING:     '[data-testid^="issue-field-heading-styled-field-heading"], label[data-testid^="work-item-field."][data-testid$=".label"]',
@@ -12850,7 +12852,7 @@ JiTA.menu = {
         // the report's comments are listed beside it. GM flags of their own, read when they are needed, so a switch
         // turned here takes at once, and in every other tab at its next look.
         [[JiTA.zdsplit.FIRST_KEY, 'Zendesk Support first', 'A bug report opens with Zendesk Support as its Activity view, not Comments. A view you pick yourself is kept for that report.'],
-            [JiTA.zdsplit.PANE_KEY, 'Comments beside Zendesk Support', 'While Zendesk Support is shown, the report\'s comments are listed next to it, or above it in a narrow column. Read-only.']].forEach(function (o) {
+            [JiTA.zdsplit.PANE_KEY, 'Comments beside Zendesk Support', 'While Zendesk Support is shown, the report\'s comments are listed next to it, or above it where there is no room for both. Read-only.']].forEach(function (o) {
             var $row = $('<div class="jita-menu-row"></div>'), $sw = $('<div class="jita-sw"><span class="knob"></span></div>');
             $('<span class="lbl"></span>').text(o[1]).append($('<span class="sub"></span>').text(o[2])).appendTo($row);
             if (gmGet(o[0], true)) { $sw.addClass('on'); }
@@ -28000,13 +28002,20 @@ JiTA.zdsplit = {
     FRESH_MS: 15000,                // comments read this long ago are shown again without asking Jira
     KEPT: 20,                       // reports whose comments are remembered
     TRIES: 4, TRY_MS: 1500,         // the view is picked at most this often for one visit to a report, this far apart
-    ROW_PX: 840,                    // an Activity section this wide has room for the two side by side
+    // Side by side, Zendesk Support keeps the room its content takes, and never less than its row of selects: they do
+    // not shrink (its two and JiTA's canned responses beside them, 220 px each, with their gaps), and in less room the
+    // third lay over the comments. The comments want this much at least; a section with no room for both has them one
+    // above the other.
+    ZD_PX: 680, PANE_PX: 320,
+    GAP_PX: 16,                     // between the two
+    EDGE_PX: 8,                     // kept free right of the comments: the column's scrollbar lies over the section's edge
+    EDITOR_MS: 6000,                // Write a comment looks this long for Jira's comment box
     // The Activity section's own controls for its views (its tabs, its dropdowns and their items), on either page.
     VIEWS: '[data-testid^="work-item-activity-feed."], [data-testid^="issue-activity-feed."]',
-    CSS: '[data-jita-zdc] { display: flex; gap: 12px 16px; }' +
+    CSS: '[data-jita-zdc] { display: flex; row-gap: 12px; }' +
         ' [data-jita-zdc="row"] { flex-direction: row; align-items: flex-start; }' +
         ' [data-jita-zdc="stack"] { flex-direction: column-reverse; }' +
-        ' [data-jita-zdc="row"] > :not(#jita-zdc) { flex: 3 1 0; min-width: 0; }' +
+        ' [data-jita-zdc="row"] > :not(#jita-zdc) { flex: 3 1 0; min-width: var(--jita-zdc-need); }' +
         ' #jita-zdc { box-sizing: border-box; min-width: 0; display: flex; flex-direction: column; font-size: 13px; line-height: 1.45;' +
         ' color: var(--ds-text, #172b4d); border: 1px solid var(--ds-border, #091e4224); border-radius: 8px; }' +
         ' [data-jita-zdc="row"] > #jita-zdc { flex: 2 1 0; position: sticky; top: 8px; max-height: min(70vh, 640px); }' +
@@ -28039,7 +28048,7 @@ JiTA.zdsplit = {
         ' #jita-zdc .jzc-body ul, #jita-zdc .jzc-body ol { margin: 0 0 6px; padding-left: 20px; }' +
         ' #jita-zdc .jzc-body a { color: var(--ds-link, #0c66e4); }',
     _for: '', _tries: 0, _triedAt: 0, _chose: '', _opening: false, _heard: false,
-    _cache: {}, _order: [], _busy: {}, _cssDone: false, _sizer: null,
+    _cache: {}, _order: [], _busy: {}, _cssDone: false, _sizer: null, _need: 0,
 
     firstOn: function () { return !!gmGet(JiTA.zdsplit.FIRST_KEY, true); },
     paneOn: function () { return !!gmGet(JiTA.zdsplit.PANE_KEY, true); },
@@ -28124,9 +28133,11 @@ JiTA.zdsplit = {
         var Z = JiTA.zdsplit, pane = document.getElementById('jita-zdc');
         var region = key && Z.paneOn() && jitaZendeskShown() ? document.querySelector(SELECTORS.ACTIVITY_REGION) : null;
         if (pane && (pane.parentNode !== region || pane.getAttribute('data-key') !== key)) { Z._unpane(pane); pane = null; }
-        if (!region || pane) { return; }
-        if (!Z._cssDone) { Z._cssDone = true; GM_addStyle(Z.CSS); }
+        if (pane) { Z._measure(region); return; }   // the panel beside it may have grown since the last look
+        if (!region) { return; }
+        if (!Z._cssDone) { Z._cssDone = true; GM_addStyle(Z.CSS + ' [data-jita-zdc] { column-gap: ' + Z.GAP_PX + 'px; } #jita-zdc { margin-right: ' + Z.EDGE_PX + 'px; }'); }
         region.appendChild(Z._build(key));
+        Z._need = Z.ZD_PX;
         Z._measure(region);
         if (Z._sizer) { Z._sizer.disconnect(); }
         Z._sizer = typeof ResizeObserver === 'function' ? new ResizeObserver(function () { Z._measure(region); }) : null;
@@ -28136,12 +28147,20 @@ JiTA.zdsplit = {
     _unpane: function (pane) {
         var Z = JiTA.zdsplit, region = pane.parentNode;
         if (Z._sizer) { Z._sizer.disconnect(); Z._sizer = null; }
-        if (region) { region.removeAttribute('data-jita-zdc'); region.removeChild(pane); }
+        if (region) { region.removeAttribute('data-jita-zdc'); region.style.removeProperty('--jita-zdc-need'); region.removeChild(pane); }
     },
-    // Side by side where the Activity section has room for two, else one above the other, the comments on top.
+    // Side by side where the Activity section has room for both, else one above the other, the comments on top. The room
+    // Zendesk Support needs starts as that of its row of selects (known before the panel has loaded, so the two never
+    // stand side by side first and jump apart once it has); once its content is seen wider than its box (a wide
+    // picture in a ticket), it is that width, for as long as these comments stand: forgotten at once, the two would swap
+    // places back and forth, the panel having room again as soon as it stood alone.
     _measure: function (region) {
-        var how = region.clientWidth >= JiTA.zdsplit.ROW_PX ? 'row' : 'stack';
-        if (document.getElementById('jita-zdc') && region.getAttribute('data-jita-zdc') !== how) { region.setAttribute('data-jita-zdc', how); }
+        var Z = JiTA.zdsplit, pane = document.getElementById('jita-zdc'), panel = pane && pane.parentNode === region ? pane.previousElementSibling : null;
+        if (!panel) { return; }
+        if (region.getAttribute('data-jita-zdc') === 'row' && panel.scrollWidth > panel.clientWidth + 1) { Z._need = Math.max(Z._need, panel.scrollWidth); }
+        var how = region.clientWidth >= Z._need + Z.GAP_PX + Z.PANE_PX + Z.EDGE_PX ? 'row' : 'stack', need = Z._need + 'px';
+        if (region.getAttribute('data-jita-zdc') !== how) { region.setAttribute('data-jita-zdc', how); }
+        if (region.style.getPropertyValue('--jita-zdc-need') !== need) { region.style.setProperty('--jita-zdc-need', need); }
     },
     _build: function (key) {
         var Z = JiTA.zdsplit;
@@ -28181,11 +28200,32 @@ JiTA.zdsplit = {
         return pane;
     },
     // Jira's own Comments view, where a comment is written: its tab in a wide column; in a narrow one the dropdown of
-    // views is opened, for the user to pick it there. Their pick either way, so the report keeps the view.
+    // views is opened, for the user to pick it there. Their pick either way, so the report keeps the view. Then the
+    // keyboard goes into the comment box, as soon as that view has drawn it.
     _write: function () {
-        var Z = JiTA.zdsplit, to = document.querySelector(SELECTORS.ACTIVITY_COMMENTS) || document.querySelector(SELECTORS.ACTIVITY_COMPACT);
-        Z._chose = jitaCurrentKey();
+        var Z = JiTA.zdsplit, key = jitaCurrentKey(), to = document.querySelector(SELECTORS.ACTIVITY_COMMENTS) || document.querySelector(SELECTORS.ACTIVITY_COMPACT);
+        Z._chose = key;
         if (to) { to.click(); }
+        Z._toEditor(key);
+    },
+    // Jira's comment box, opened and given the keyboard: its "Add a comment" line is clicked once, as the user would, and
+    // the editor that takes its place is focused where Jira has not done so itself. Looked for for a few seconds (the
+    // view is drawn a moment after its tab is clicked; in a narrow column the user picks it first), and no longer once
+    // the report is left.
+    _toEditor: function (key) {
+        var Z = JiTA.zdsplit, t = 0, clicked = false;
+        (function step() {
+            if (jitaCurrentKey() !== key) { return; }
+            var editor = document.querySelector(SELECTORS.COMMENT_EDITOR), line = document.querySelector(SELECTORS.COMMENT_LINE);
+            if (editor) {
+                if (!editor.contains(document.activeElement)) { editor.focus(); }
+                return;
+            }
+            if (line && !clicked) { clicked = true; line.click(); }
+            if (t >= Z.EDITOR_MS) { return; }
+            t += 150;
+            setTimeout(step, 150);
+        })();
     },
 
     // The report's comments, the newest first: what was read before is shown at once, and Jira is asked again unless that

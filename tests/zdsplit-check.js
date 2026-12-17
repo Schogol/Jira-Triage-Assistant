@@ -7,6 +7,7 @@
 //    writing in the section; JiTA's own clicks, and clicks elsewhere, are not that
 //  - picking the view leaves the reader where they were: the scrolling of every box around the views and the keyboard are
 //    put back, three times within a quarter second, unless the reader scrolled, clicked or typed meanwhile
+//  - Write a comment puts the keyboard into Jira's comment box: its line clicked once, its editor focused, for six seconds
 //  - the comments: what Jira is asked, what is kept and for how long, a read under way, a read that fails
 const S = require('./source');
 const src = S.load();
@@ -48,19 +49,20 @@ function El(inside, more) {
     el.focus = (o) => { el.focused.push(o || null); };
     el.blur = () => { el.blurred++; };
     el.click = () => { el.clicks++; };
+    el.contains = (x) => x === el || (el.kids || []).indexOf(x) >= 0;
     return el;
 }
 const hears = { document: {}, window: {} }, unheard = [];
-let commentsTab = null, compact = null, scrolled = [];
+let commentsTab = null, compact = null, scrolled = [], line = null, editor = null;   // line, editor: Jira's comment box, shut and open
 global.jitaCurrentKey = () => key;
 global.jitaZendeskShown = () => shown;
 global.jitaNewIssuePage = () => newPage;
 global.jitaEnsureZendeskTab = () => new Promise((resolve) => { ensures.push(resolve); });
-global.SELECTORS = { ACTIVITY_APPS: 'APPS', ACTIVITY_COMPACT: 'COMPACT', ACTIVITY_PANEL: 'PANEL', ACTIVITY_REGION: 'REGION', ACTIVITY_COMMENTS: 'COMMENTS' };
+global.SELECTORS = { ACTIVITY_APPS: 'APPS', ACTIVITY_COMPACT: 'COMPACT', ACTIVITY_PANEL: 'PANEL', ACTIVITY_REGION: 'REGION', ACTIVITY_COMMENTS: 'COMMENTS', COMMENT_LINE: 'LINE', COMMENT_EDITOR: 'EDITOR' };
 global.document = {
     body: BODY,
     get activeElement() { return active; },
-    querySelector: (sel) => (sel === 'APPS, COMPACT' ? opener : sel === 'COMMENTS' ? commentsTab : sel === 'COMPACT' ? compact : null),
+    querySelector: (sel) => (sel === 'APPS, COMPACT' ? opener : sel === 'COMMENTS' ? commentsTab : sel === 'COMPACT' ? compact : sel === 'LINE' ? line : sel === 'EDITOR' ? editor : null),
     getElementById: () => null,   // no pane: drawing is the browser's
     addEventListener: (name, fn, capture) => { (hears.document[name] = hears.document[name] || []).push({ fn: fn, capture: capture }); }
 };
@@ -198,6 +200,42 @@ const settle = async (v) => { ensures.forEach((r) => r(v)); await flush(); await
     let threw = null;
     try { Z._write(); } catch (e) { threw = e; }
     ok('...and with neither it does nothing', threw === null, String(threw));
+
+    // ---- ...and the keyboard goes into Jira's comment box ----
+    fresh(); timers = [];
+    commentsTab = El();
+    Z._write();
+    await advance(300);
+    ok('Write a comment: while Jira draws its Comments view, the comment box is looked for', timers.length === 1 && commentsTab.clicks === 1, timers.length + ' timers');
+    line = El();
+    await advance(600);
+    ok('...its Add a comment line is clicked, once, however long the editor takes to open', line.clicks === 1 && timers.length === 1, line.clicks + ' clicks');
+    editor = El();
+    await advance(200);
+    ok('...and the editor that takes its place is given the keyboard, then left alone', editor.focused.length === 1 && line.clicks === 1 && timers.length === 0, editor.focused.length + ' times, ' + timers.length + ' timers');
+    fresh(); timers = [];
+    line = null; editor = El();
+    const caret = El();
+    editor.kids = [caret];
+    active = caret;
+    Z._write();
+    await advance(200);
+    ok('an editor Jira gave the keyboard itself is not given it again', editor.focused.length === 0 && timers.length === 0, editor.focused.length + ' times');
+    fresh(); timers = [];
+    line = null; editor = null;
+    Z._write();
+    await advance(200);
+    key = 'EBR-2'; line = El();
+    await advance(1000);
+    ok('the report left meanwhile: the next report\'s comment box is not opened', line.clicks === 0 && timers.length === 0, line.clicks + ' clicks, ' + timers.length + ' timers');
+    fresh(); timers = [];
+    line = null; editor = null;
+    Z._write();
+    await advance(5900);
+    ok('a comment box that is never drawn is looked for for six seconds', timers.length === 1, timers.length + ' timers');
+    await advance(300);
+    ok('...and no longer', timers.length === 0, timers.length + ' timers');
+    line = null; editor = null; commentsTab = null;
 
     // ================= the reader is left where they were =================
     const trail = () => { const top = El(), mid = El(), low = El(); low.parentElement = mid; mid.parentElement = top; top.scrollTop = 5; mid.scrollTop = 120; return [low, mid, top]; };

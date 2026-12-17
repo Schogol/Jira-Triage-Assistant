@@ -140,12 +140,24 @@ const muts = [
     [ZC, "the last report's comments stay", "if (pane && (pane.parentNode !== region || pane.getAttribute('data-key') !== key)) { Z._unpane(pane); pane = null; }", 'if (pane && pane.parentNode !== region) { Z._unpane(pane); pane = null; }'],
     [ZC, 'the comments stay when the Zendesk view goes', "if (pane && (pane.parentNode !== region || pane.getAttribute('data-key') !== key)) { Z._unpane(pane); pane = null; }",
         "if (pane && pane.getAttribute('data-key') !== key) { Z._unpane(pane); pane = null; }"],
-    [ZC, 'the mark stays when the comments go', "if (region) { region.removeAttribute('data-jita-zdc'); region.removeChild(pane); }", 'if (region) { region.removeChild(pane); }'],
+    [ZC, 'the mark stays when the comments go', "if (region) { region.removeAttribute('data-jita-zdc'); region.style.removeProperty(", 'if (region) { region.style.removeProperty('],
+    [ZC, 'the room needed stays on the section when the comments go', " region.style.removeProperty('--jita-zdc-need'); region.removeChild(pane); }", ' region.removeChild(pane); }'],
     [ZC, 'the comments go in before the view shown', '        region.appendChild(Z._build(key));\n', '        region.insertBefore(Z._build(key), region.firstChild);\n'],
-    [ZC, 'a narrow column keeps the two side by side', "var how = region.clientWidth >= JiTA.zdsplit.ROW_PX ? 'row' : 'stack';", "var how = 'row';"],
+    [ZC, 'a narrow column keeps the two side by side', "var how = region.clientWidth >= Z._need + Z.GAP_PX + Z.PANE_PX + Z.EDGE_PX ? 'row' : 'stack', need = Z._need + 'px';", "var how = 'row', need = Z._need + 'px';"],
     [ZC, 'the room is measured once only', '        if (Z._sizer) { Z._sizer.observe(region); }\n', ''],
-    [ZC, 'side by side from 400 px on', 'ROW_PX: 840,', 'ROW_PX: 400,'],
-    [ZC, 'side by side from 2000 px on', 'ROW_PX: 840,', 'ROW_PX: 2000,'],
+    [ZC, 'side by side with no room left for the comments', "Z._need + Z.GAP_PX + Z.PANE_PX + Z.EDGE_PX ? 'row' : 'stack',", "Z._need ? 'row' : 'stack',"],
+    [ZC, 'side by side 8 px too early', "Z._need + Z.GAP_PX + Z.PANE_PX + Z.EDGE_PX ? 'row' : 'stack',", "Z._need + Z.GAP_PX + Z.PANE_PX ? 'row' : 'stack',"],
+    [ZC, 'the comments ask for more room than there is', 'ZD_PX: 680, PANE_PX: 320,', 'ZD_PX: 680, PANE_PX: 900,'],
+    [ZC, 'Zendesk Support is squeezed under its row of selects, which then lies over the comments', 'flex: 3 1 0; min-width: var(--jita-zdc-need); }', 'flex: 3 1 0; min-width: 0; }'],
+    [ZC, 'content wider than the panel lies over the comments', "        if (region.getAttribute('data-jita-zdc') === 'row' && panel.scrollWidth > panel.clientWidth + 1) { Z._need = Math.max(Z._need, panel.scrollWidth); }\n", ''],
+    [ZC, 'the room is not looked at again when the panel grows', '        if (pane) { Z._measure(region); return; }   // the panel beside it may have grown since the last look\n        if (!region) { return; }', '        if (!region || pane) { return; }'],
+    [ZC, 'the room one panel needed is kept for the next comments', '        Z._need = Z.ZD_PX;\n        Z._measure(region);', '        Z._need = Math.max(Z._need, Z.ZD_PX);\n        Z._measure(region);'],
+    [ZC, 'the room needed is not told to the page', "        if (region.style.getPropertyValue('--jita-zdc-need') !== need) { region.style.setProperty('--jita-zdc-need', need); }\n", ''],
+    [ZC, 'Zendesk Support is given 600 px', 'ZD_PX: 680, PANE_PX: 320,', 'ZD_PX: 600, PANE_PX: 320,'],
+    [ZC, 'nothing between Zendesk Support and the comments', `' [data-jita-zdc] { column-gap: ' + Z.GAP_PX + 'px; }`, `' [data-jita-zdc] { }`],
+    [ZC, 'the comments run under the scrollbar at the edge', `#jita-zdc { margin-right: ' + Z.EDGE_PX + 'px; }`, '#jita-zdc { }'],
+    [ZC, "Jira's Add a comment line is not known", `'button[data-testid="issue-view-activity-comment.comment-add-editor.textarea"]',`, `'button[data-testid="issue-view-activity-comment.comment-add-editor"]',`],
+    [ZC, "Jira's comment editor is not known", `'[data-testid="issue.activity.comment"] [contenteditable="true"]',`, `'[data-testid="issue.activity.comments"] [contenteditable="true"]',`],
     [ZC, 'in a narrow column the comments go under Zendesk Support', '[data-jita-zdc="stack"] { flex-direction: column-reverse; }', '[data-jita-zdc="stack"] { flex-direction: column; }'],
     [ZC, 'the comments are as wide as Zendesk Support', '[data-jita-zdc="row"] > #jita-zdc { flex: 2 1 0;', '[data-jita-zdc="row"] > #jita-zdc { flex: 3 1 0;'],
     [ZC, 'a long list is as high as it is long', 'position: sticky; top: 8px; max-height: min(70vh, 640px); }', 'position: sticky; top: 8px; }'],
@@ -191,7 +203,7 @@ function check(text, views) {
 // go, the costliest first, each to the shard that costs least so far. A view costs a run of it (COST, in seconds, as
 // JITA_LAYOUT_TIMES=1 layout-check.js measured it with Edge, the browser's start included; 3 for a view not in it) for
 // each of its breakages and once for the control.
-const COST = { [MEM]: 1.2, [QC]: 1.2, [CARDS]: 1.1, [SET]: 1.1, [LDT]: 3.3, [SETV]: 2.5, [PA]: 3.2, [PCARD]: 1.5, [PJUMP]: 3.8, [PDRAW]: 6.7, [SETVH]: 1.0, [ISSUE]: 2.4, [OLDP]: 1.4, [ZF]: 4.2, [ZC]: 3.1 };
+const COST = { [MEM]: 1.2, [QC]: 1.2, [CARDS]: 1.1, [SET]: 1.1, [LDT]: 3.3, [SETV]: 2.5, [PA]: 3.2, [PCARD]: 1.5, [PJUMP]: 3.8, [PDRAW]: 6.7, [SETVH]: 1.0, [ISSUE]: 2.4, [OLDP]: 1.4, [ZF]: 4.3, [ZC]: 4.7 };
 const SHARD = /^(\d+)\/(\d+)$/.exec(process.env.JITA_BREAK_SHARD || '0/1'), K = SHARD ? +SHARD[1] : 0, N = SHARD ? +SHARD[2] : 0;
 if (!SHARD || N < 1 || K >= N) { console.log('JITA_BREAK_SHARD must be k/n with 0 <= k < n, not ' + process.env.JITA_BREAK_SHARD); process.exit(2); }
 const byView = {}, shardOf = {}, load = new Array(N).fill(0);
