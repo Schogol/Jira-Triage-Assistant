@@ -5,6 +5,8 @@ const { execSync } = require('child_process');
 const src = fs.readFileSync((process.env.JITA_SRC || require('path').join(__dirname, '..', 'JiTA.user.js')), 'utf8').replace(/\r\n/g, '\n');
 const muts = [
     ['other sites taken', "if (u.origin !== location.origin || ", "if ("],
+    ['an issue link in the address Jira writes since December 2026 is taken', "|| /^(?:\\/jira)?\\/browse\\//i.test(u.pathname)) { return null; }", "|| /^\\/browse\\//i.test(u.pathname)) { return null; }"],
+    ['an issue link is taken', "|| /^(?:\\/jira)?\\/browse\\//i.test(u.pathname)) { return null; }", ") { return null; }"],
     ['raw jql loses to the saved id', "if (jql) { return { jql: jql }; }", "/* mutated */"],
     ['modified clicks taken', "e.defaultPrevented || e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) { return; }", "e.defaultPrevented || e.button !== 0) { return; }"],
     ['already-handled clicks taken', "|| e.defaultPrevented || e.button !== 0 || e.ctrlKey", "|| e.button !== 0 || e.ctrlKey"],

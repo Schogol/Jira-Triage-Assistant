@@ -1,4 +1,5 @@
-// mutate-boot.js - breaks the start-up on a bug report opened from a link (v3.40.1) and requires boot-check to go red.
+// mutate-boot.js - breaks the start-up on a bug report opened from a link (v3.40.1), on the issue page as it was and as
+// Jira draws it since December 2026, and requires boot-check to go red.
 // A mutation is a list of [find, replace] pairs, applied in order. A crashed harness counts as red.
 const fs = require('fs');
 const { execSync } = require('child_process');
@@ -9,13 +10,22 @@ const CATCH = "catch (e) {\n                    try {\n                        i
 const TRY = "try { cancelFound = actionFunction(jThis); }\n                " + CATCH;
 const muts = [
     [H, 'the busy map is declared below the first issue check again', [
-        ['var jitaConvertBusy = {};\n\n// waitForKeyElements waits', '\n// waitForKeyElements waits'],
+        ["var jitaConvertBusy = {};\n// The buttons' look on the new issue page", "// The buttons' look on the new issue page"],
         ['// The Convert to Defect button reflects the report on screen', 'var jitaConvertBusy = {};\n// The Convert to Defect button reflects the report on screen']]],
     [H, 'a callback that throws escapes waitForKeyElements', [[TRY, 'cancelFound = actionFunction(jThis);']]],
     [H, 'a failed callback is retried every poll', [[CATCH, CATCH.replace('catch (e) {', 'catch (e) { cancelFound = true;')]]],
     [H, 'a failed callback is swallowed in silence', [[CATCH, 'catch (e) { /* ignore */ }']]],
     [H, 'a failed callback is not said before JiTA exists', [["                        else { console.error('[JiTA] could not handle ' + selectorTxt + ':', e); }\n", '']]],
-    [H, 'the start-up stops on a throwing callback after all', [[TRY, TRY.replace('catch (e) {', 'catch (e) { if (selectorTxt.indexOf("current-issue") >= 0) { throw e; }')], ['var jitaConvertBusy = {};\n\n// waitForKeyElements waits', 'var jitaConvertBusy;\n\n// waitForKeyElements waits']]]
+    [H, 'the start-up stops on a throwing callback after all', [[TRY, TRY.replace('catch (e) {', 'catch (e) { if (selectorTxt.indexOf("current-issue") >= 0) { throw e; }')], ["var jitaConvertBusy = {};\n// The buttons' look on the new issue page", "var jitaConvertBusy;\n// The buttons' look on the new issue page"]]],
+    // ---- the issue page as Jira draws it since December 2026 (v3.67.2) ----
+    [H, "the new page's button style is declared below the first issue check", [
+        ["var JITA_HBTN_CSS = '#jita-hbtns {", "var JITA_HBTN_CSS_LATE = '#jita-hbtns {"],
+        ['// The Convert to Defect button reflects the report on screen', 'var JITA_HBTN_CSS = JITA_HBTN_CSS_LATE;\n// The Convert to Defect button reflects the report on screen']]],
+    [H, "the new page's buttons are made without their style", [['try { GM_addStyle(JITA_HBTN_CSS); } catch (eCss)', 'try { /* none */ } catch (eCss)']]],
+    [H, 'on the new page the buttons are put after a quick-add button that is not there', [['        if (holder) {   // its label in a span', '        if (false) {   // its label in a span']]],
+    [H, "a new page's button has its label as bare text", [['            b.appendChild(s);\n            holder.insertBefore', '            b.textContent = label;\n            holder.insertBefore']]],
+    [H, 'the buttons are added to a place that is not there yet', [['    if (!anchor) { return; }\n    // The new page: one holder', '    // The new page: one holder']]],
+    [H, 'the holder is put in front of the icon buttons', [['if (holder.parentNode !== anchor.row) { anchor.row.appendChild(holder); }', 'if (holder.parentNode !== anchor.row) { anchor.row.insertBefore(holder, anchor.row.firstChild); }']]]
 ];
 let allRed = true;
 muts.forEach(([h, name, pairs]) => {

@@ -2,7 +2,8 @@
 // duties Members tab's columns, the result cards in the Triage Assistant's sidebar grid, Settings keeping its size on
 // every tab, the Quality control rows keeping their columns once checked, and the Lead duties window keeping its size and
 // its tabs' places on every tab (the Applications list filling it), the Settings window of a settings.yaml, and Player
-// actions in the igbr.zip viewer (its hover cards, and a row opened at its line). The other harnesses stub GM_addStyle and
+// actions in the igbr.zip viewer (its hover cards, and a row opened at its line), and the issue page itself, as Jira draws
+// it now and as it was: where the buttons, the dates and the cards go, what Declutter finds. The other harnesses stub GM_addStyle and
 // draw into fake DOMs, so a column that shifted per row (the Members tab's note columns before v3.49.1) passed them all.
 //
 // Each view gets a page of its own with the REAL userscript in it: jQuery from the script's own @require (checked against
@@ -983,6 +984,262 @@ function setvHlChecks(m) {
 }
 
 const SETV_FIXTURE = fs.readFileSync(path.join(__dirname, 'settings-fixture.yaml'), 'utf8').replace(/\r\n/g, '\n');
+// ================= 12. The issue page =================
+// The page JiTA draws into, in its two makes (tests/issuepage-fixture.js): as Jira draws it since December 2026, and as it
+// was. Jira is rolling the new one out, so both are kept working. The script finds the made-up page as it finds a real
+// one: the buttons go in by themselves (the issue check and the page watcher), the rest is asked for here.
+async function issueView(data) {
+    const { box, waitFor } = window.__lc;
+    const q = (s, root) => (root || document).querySelector(s), qa = (s, root) => Array.prototype.slice.call((root || document).querySelectorAll(s));
+    const tid = (el) => (el ? (el.getAttribute('data-testid') || el.getAttribute('data-vc') || el.id || el.className || el.tagName.toLowerCase()) : null);
+    const shown = (el) => !!el && el.getClientRects().length > 0;
+    const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+    const alerts = [];
+    window.alert = (t) => { alerts.push(String(t)); };
+    document.body.insertAdjacentHTML('beforeend', data.html);
+    const m = { newPage: jitaNewIssuePage(), key: jitaCurrentKey(), status: jitaStatusText(), alerts: alerts, title: $(SELECTORS.SUMMARY_HEADING).text(),
+        texts: $(SELECTORS.DESC_CONTAINER).children().map(function () { return $(this).text(); }).get() };
+    m.paths = ['/jira/browse/EBR-1001', '/browse/edr-8030', '/jira/browse/EBR-1/comments', '/jira/boards/5', '/jira/browse/EBR', '/jira/software/browse/EBR-1'].map((p) => jitaPathKey(p));
+
+    // ---- the buttons: added by the script itself, added once, and back after Jira draws their row again ----
+    await waitFor(() => document.getElementById('translateButton'), 'the buttons');
+    const trigger = q(SELECTORS.QUICK_ADD_TRIGGER), holder = q('#jita-hbtns'), row = q('.icon-row') || q('.old-toolbar');
+    const ids = ['closeButton', 'convertToDefectButton', 'GMButton', 'translateButton'];
+    const buttons = () => ids.map((id) => {
+        const b = document.getElementById(id), last = b && b.lastElementChild;
+        return b ? { id: id, text: b.textContent, cls: b.className, label: last && last.tagName === 'SPAN' ? last.textContent : null, box: box(b), cut: b.scrollWidth > b.clientWidth + 1, parent: tid(b.parentElement) } : null;
+    });
+    const order = () => qa('#closeButton, #convertToDefectButton, #GMButton, #translateButton').map((b) => b.id);
+    m.buttons = { list: buttons(), order: order(), row: box(row), holders: qa('#jita-hbtns').length, holderLast: !!holder && holder.parentElement === row && row.lastElementChild === holder,
+        afterTrigger: !!trigger && trigger.nextElementSibling === document.getElementById('closeButton'), agents: box(q(SELECTORS.HEADER_AGENTS) || trigger) };
+    const convertCss = getComputedStyle(document.getElementById('convertToDefectButton'));
+    m.buttons.look = { cursor: convertCss.cursor, nowrap: convertCss.whiteSpace };
+    addButtons(); addButtons();
+    m.buttons.again = { holders: qa('#jita-hbtns').length, buttons: order().length };
+    if (holder) { holder.remove(); } else { ids.forEach((id) => { document.getElementById(id).remove(); }); }
+    ensureButtonsPresent();
+    m.buttons.back = { order: order(), holders: qa('#jita-hbtns').length };
+    if (holder) {
+        const h = () => q('#jita-hbtns'), crumbText = q(issueItem + ' span'), convert = () => document.getElementById('convertToDefectButton');
+        // The row is found with any of its three icon buttons there: each taken out in turn (with the box of its own, if it has one).
+        const homes = [SELECTORS.HEADER_QUICK, SELECTORS.HEADER_ADD, SELECTORS.HEADER_AGENTS].map((sel) => { const b = q(sel); return b.parentElement === row ? b : b.parentElement; });
+        const without = (gone) => {
+            const marks = gone.map((i) => { const mark = document.createComment(''); homes[i].replaceWith(mark); return [mark, homes[i]]; });
+            const a = jitaButtonAnchor();
+            marks.forEach(([mark, el]) => { mark.replaceWith(el); });
+            return !!a && a.row === row;
+        };
+        m.buttons.rows = [without([]), without([0]), without([2]), without([0, 2]), without([0, 1]), without([1, 2])];
+        // ...and when the first button's own box holds more than the button (a tooltip, say), with and without Agents
+        const extra = homes[0].appendChild(document.createElement('span'));
+        m.buttons.rows.push(without([]), without([2]));
+        extra.remove();
+        // A holder put in a box around the row (the row had not all its buttons yet) is moved into the row.
+        document.body.appendChild(h());
+        ensureButtonsPresent();
+        m.buttons.moved = { holders: qa('#jita-hbtns').length, last: row.lastElementChild === h(), order: order() };
+        // Jira keeps the row from one issue to the next: another bug report (converted already), a defect, and back.
+        jitaConvertBusy['EBR-1002'] = 'EDR-5';
+        crumbText.textContent = 'EBR-1002';
+        ensureButtonsPresent();
+        m.buttons.next = { key: h() && h().getAttribute('data-key'), disabled: convert().disabled, title: convert().getAttribute('title') };
+        crumbText.textContent = 'EDR-77';
+        ensureButtonsPresent();
+        m.buttons.defect = { holders: qa('#jita-hbtns').length, buttons: order().length };
+        crumbText.textContent = 'EBR-1001';
+        ensureButtonsPresent();
+        m.buttons.home = { order: order(), disabled: convert().disabled, last: row.lastElementChild === h() };
+    }
+
+    // ---- the dates ----
+    const tgt = jitaDatesTarget(), dates = tgt ? jitaNewDatesEl(m.key, tgt) : null, statusBox = q(SELECTORS.STATUS_FIELD_WRAP);
+    m.dates = tgt ? { row: tid(tgt.row), flow: !!tgt.flow, last: tgt.row.lastElementChild === dates, pos: getComputedStyle(dates).position, box: box(dates), rowBox: box(tgt.row), status: box(statusBox) } : null;
+    if (dates) { dates.remove(); }
+    jitaHideNativeDates();
+    m.nativeDates = qa('[data-testid$="meta-date"]').map(shown);
+
+    // ---- the status, read and patched by hand ----
+    m.patched = JiTA.ui.softRefreshStatus('Attached');
+    m.statusAfter = { text: jitaStatusText(), icons: qa('svg', statusBox).length, buttons: qa('button', statusBox).map((b) => b.textContent.trim()) };
+    JiTA.ui.softRefreshStatus('Open');
+
+    // ---- the cards of the right column ----
+    const made = JiTA.ui._ensureSidebar(), g = q('#jita-side-group'), anchor = JiTA.checklist._anchor();
+    m.side = { made: made, cls: g ? g.className : '', prev: tid(g && g.previousElementSibling), next: tid(g && g.nextElementSibling), list: !!q('#jita-sd-list'),
+        carried: g ? qa('[data-testid], [data-vc], [inert]', g).length : -1, box: box(g), anchor: tid(anchor), anchorBox: box(anchor) };
+    if (g) {
+        const head = q('[role="button"]', g), body = q('[data-jita-body]', g);
+        head.click();
+        m.side.shut = { cls: g.classList.contains('collapsed'), body: shown(body), said: head.getAttribute('aria-expanded') };
+        head.click();
+        m.side.open = { cls: g.classList.contains('collapsed'), body: shown(body), said: head.getAttribute('aria-expanded') };
+    }
+
+    // ---- Declutter: what it lists, and what hiding does ----
+    const D = JiTA.declutter, labels = () => D._fieldRows().map((f) => f.label);
+    m.fields = D._fieldRows().map((f) => ({ label: f.label, el: tid(f.el), parent: tid(f.el.parentElement), heads: qa(SELECTORS.FIELD_HEADING, f.el).length }));
+    m.sections = D._sections().map((s) => ({ name: s.name, el: tid(s.el), titles: qa(SELECTORS.GROUP_TITLE, s.el).length, heads: qa(SELECTORS.SECTION_HEADING, s.el).length }));
+    const visible = () => ({ fields: D._fieldRows().filter((f) => shown(f.el)).map((f) => f.label), sections: D._sections().filter((s) => shown(s.el)).map((s) => s.name),
+        handles: qa('[data-testid^="work-item-layout.layout-sidebar.reorder-handle-wrap."]').filter(shown).map((h) => tid(h).split('.').pop()), marked: qa('[data-jita-declutter]').length });
+    GM_setValue('sdHide_ebr', { fields: ['due date', 'Priority'], sections: data.hide });
+    D.apply();
+    m.hidden = visible();
+    GM_setValue('sdHide_ebr', { fields: [], sections: [] });
+    D.apply();
+    m.unhidden = visible();
+    m.allLabels = labels();
+
+    // ---- Assign to GM: the Zendesk Support panel opened ----
+    const zTitle = qa(SELECTORS.GROUP_TITLE).filter((t) => /zendesk/i.test(t.textContent))[0], zHead = zTitle ? zTitle.closest('[role="button"]') : qa('[role="tab"]').filter((t) => /zendesk/i.test(t.textContent))[0];
+    const apps = q(SELECTORS.APPS_TOGGLE), clicks = { z: 0, apps: 0 }, said = zHead.hasAttribute('aria-expanded') ? 'aria-expanded' : 'aria-selected';
+    zHead.addEventListener('click', () => { clicks.z++; zHead.setAttribute(said, zHead.getAttribute(said) === 'true' ? 'false' : 'true'); });
+    m.zd = { first: [jitaClickZendeskTab(), clicks.z, zHead.getAttribute(said)], second: [jitaClickZendeskTab(), clicks.z, zHead.getAttribute(said)] };
+    if (apps) {
+        // Apps shut: its groups are not drawn until it is opened, and a moment after
+        const zGroup = zTitle.closest('section').parentElement, home = zGroup.parentElement;
+        // said shut in aria-expanded with a label that names no verb, or in the label alone
+        const shut = (how) => {
+            if (how === 'label') { apps.removeAttribute('aria-expanded'); apps.setAttribute('aria-label', 'Expand Apps'); } else { apps.setAttribute('aria-expanded', 'false'); apps.setAttribute('aria-label', 'Apps'); }
+            zGroup.remove(); zHead.setAttribute('aria-expanded', 'false');
+        };
+        apps.addEventListener('click', () => { clicks.apps++; apps.setAttribute('aria-expanded', 'true'); apps.setAttribute('aria-label', 'Collapse Apps'); setTimeout(() => { home.appendChild(zGroup); }, 250); });
+        m.zd.openApps = !!jitaAppsShut();
+        shut('aria'); m.zd.shutAria = !!jitaAppsShut();
+        clicks.z = 0;
+        m.zd.ensured = [await jitaEnsureZendeskTab(), clicks.apps, clicks.z, zHead.getAttribute('aria-expanded')];
+        shut('label'); m.zd.shutLabel = !!jitaAppsShut();
+        clicks.z = 0; clicks.apps = 0;
+        m.zd.ensuredLabel = [await jitaEnsureZendeskTab(), clicks.apps, clicks.z];
+        // no panel at all, and nothing to open: said at once, not after a wait
+        zGroup.remove();
+        clicks.apps = 0;
+        const t0 = Date.now();
+        m.zd.none = [await jitaEnsureZendeskTab(), Date.now() - t0 < 1000, clicks.apps];
+        home.appendChild(zGroup);
+    }
+
+    // ---- Close: the status menu opened, its Closed entry picked ----
+    const sBtn = q('button', statusBox), picked = [], other = { n: 0 };
+    qa('button', statusBox).slice(1).forEach((b) => { b.addEventListener('click', () => { other.n++; }); });
+    let sClicks = 0;
+    sBtn.addEventListener('click', () => {
+        sClicks++;
+        setTimeout(() => {   // the menu is drawn a moment after the click
+            const menu = document.createElement('div');
+            if (data.oldMenu) {
+                menu.setAttribute('data-testid', 'issue.fields.status.common.ui.status-lozenge.3');
+                menu.innerHTML = '<div><span>Attached</span></div><div><span>Closed</span></div>';
+                qa('span', menu).forEach((s) => { s.addEventListener('click', () => { picked.push(s.textContent); }); });
+            } else {
+                menu.setAttribute('role', 'menu');
+                ['Attached', 'Closed as a duplicate', 'Closed'].forEach((t) => {
+                    const b = document.createElement('button');
+                    b.setAttribute('role', 'menuitem');
+                    b.innerHTML = '<span><span>' + t + '</span></span>';
+                    b.addEventListener('click', () => { picked.push(t); });
+                    menu.appendChild(b);
+                });
+            }
+            document.body.appendChild(menu);
+        }, 250);
+    });
+    jitaCloseClick();
+    await waitFor(() => picked.length || alerts.length, 'the Closed entry picked');
+    await sleep(250);   // a second pick would come now
+    m.close = { status: sClicks, others: other.n, picked: picked };
+
+    // ---- the detail view: the box it sets beside its list ----
+    const host = JiTA.dv._findHost(), crumbEl = q(issueItem), detailsEl = q(SELECTORS.VC_DETAILS_GROUP);
+    m.dv = host ? { el: tid(host), crumb: host.contains(crumbEl), details: host.contains(detailsEl), box: box(host), cols: box(q('[data-testid="work-item-layout.columns"], .old-columns')) } : null;
+    return m;
+}
+const BUTTON_IDS = ['closeButton', 'convertToDefectButton', 'GMButton', 'translateButton'];
+const BUTTON_TEXT = ['Close', 'Convert to Defect', 'Assign to GM', 'Translate'];
+// What both makes of the page share.
+function issueShared(t, m) {
+    ok(t + ': the issue and its status are read off the page', m.key === 'EBR-1001' && m.status === 'Open', m.key + ' / ' + m.status);
+    ok(t + ': Translate and the search read the title, the description and the steps', m.title === 'A made-up report about a drone bay' &&
+        m.texts.join('|') === 'The drone bay shows no drones after a jump.|Undock, jump, open the drone bay.', m.title + ' / ' + m.texts.join('|'));
+    ok(t + ': an issue\'s address is read with or without /jira before it, and no other page\'s is', JSON.stringify(m.paths) === JSON.stringify(['EBR-1001', 'EDR-8030', 'EBR-1', null, null, null]), JSON.stringify(m.paths));
+    const b = m.buttons, list = b.list.filter(Boolean);
+    ok(t + ': the four buttons are added by the script itself, in their order', list.length === 4 && b.order.join() === BUTTON_IDS.join() && list.map((x) => x.text).join('|') === BUTTON_TEXT.join('|'),
+        b.order.join() + ' / ' + list.map((x) => x.text).join('|'));
+    if (list.length !== 4) { return false; }
+    ok(t + ': each button\'s label is its last child, a span (the Convert spinner is drawn before it)', list.every((x, i) => x.label === BUTTON_TEXT[i]), list.map((x) => x.label).join('|'));
+    ok(t + ': adding them again adds nothing', b.again.buttons === 4 && b.again.holders === b.holders, JSON.stringify(b.again));
+    ok(t + ': taken out by Jira drawing their row again, they are put back', b.back.order.join() === BUTTON_IDS.join() && b.back.holders === b.holders, JSON.stringify(b.back));
+    ok(t + ': Jira\'s own Created and Updated at the foot of the column are hidden', m.nativeDates.length === 2 && m.nativeDates.every((s) => s === false), JSON.stringify(m.nativeDates));
+    ok(t + ': the status patched by hand changes its text and nothing else', m.patched === true && m.statusAfter.text === 'Attached', JSON.stringify(m.statusAfter));
+    const s = m.side;
+    ok(t + ': the Triage Assistant card is put in the right column, with its list', s.made === true && s.list && /\bjita-side-card\b/.test(s.cls), JSON.stringify({ made: s.made, list: s.list, cls: s.cls }));
+    ok(t + ': the card shuts and opens at a click on its header', !!s.shut && s.shut.cls === true && s.shut.body === false && s.shut.said === 'false' && s.open.cls === false && s.open.body === true && s.open.said === 'true',
+        JSON.stringify([s.shut, s.open]));
+    ok(t + ': Declutter hides the fields and sections chosen, and only those', m.hidden.fields.indexOf('Due date') < 0 && m.hidden.fields.length === m.allLabels.length - (m.allLabels.indexOf('Priority') >= 0 ? 2 : 1),
+        'still shown: ' + m.hidden.fields.join(', '));
+    ok(t + ': ...and shows them again once they are not chosen', m.unhidden.fields.join() === m.allLabels.join() && m.unhidden.sections.length === m.sections.length && m.unhidden.marked === 0, JSON.stringify(m.unhidden));
+    ok(t + ': Assign to GM opens the Zendesk Support panel, and leaves an open one open', JSON.stringify(m.zd.first) === '[true,1,"true"]' && JSON.stringify(m.zd.second) === '[true,1,"true"]', JSON.stringify([m.zd.first, m.zd.second]));
+    ok(t + ': Close opens the status menu and picks its Closed entry, once', m.close.status === 1 && m.close.others === 0 && m.close.picked.join() === 'Closed' && m.alerts.length === 0,
+        JSON.stringify(m.close) + ' ' + m.alerts.join(' | '));
+    ok(t + ': the detail view finds the box holding both columns', !!m.dv && m.dv.crumb && m.dv.details, JSON.stringify(m.dv));
+    return true;
+}
+function issueChecks(m) {
+    const t = 'Issue page';
+    ok(t + ': the page is known as the new make', m.newPage === true, String(m.newPage));
+    if (!issueShared(t, m)) { return; }
+    const b = m.buttons, list = b.list;
+    ok(t + ': the buttons stand in one holder, the last thing in the title\'s row of icon buttons', b.holders === 1 && b.holderLast && list.every((x) => x.parent === 'jita-hbtns'), JSON.stringify({ holders: b.holders, last: b.holderLast }));
+    ok(t + ': they are text buttons of their own make, their labels whole', list.every((x) => x.cls === 'jita-hbtn' && !x.cut && x.box.w > 40), list.map((x) => x.cls + ' ' + r1(x.box.w) + (x.cut ? ' cut' : '')).join(', '));
+    ok(t + ': the row is found with any of its icon buttons there, one alone too', b.rows.length === 8 && b.rows.every(Boolean), JSON.stringify(b.rows));
+    ok(t + ': a holder standing in a box around the row is moved into it, buttons and all', b.moved.holders === 1 && b.moved.last && b.moved.order.join() === BUTTON_IDS.join(), JSON.stringify(b.moved));
+    ok(t + ': on another bug report in the same row, Convert to Defect is set for that report', b.next.key === 'EBR-1002' && b.next.disabled === true && /EDR-5/.test(b.next.title || ''), JSON.stringify(b.next));
+    ok(t + ': on a defect the buttons go', b.defect.holders === 0 && b.defect.buttons === 0, JSON.stringify(b.defect));
+    ok(t + ': ...and are there again on a bug report, Convert to Defect free', b.home.order.join() === BUTTON_IDS.join() && b.home.disabled === false && b.home.last, JSON.stringify(b.home));
+    ok(t + ': the buttons take a click and keep their label on one line', b.look.cursor === 'pointer' && b.look.nowrap === 'nowrap', JSON.stringify(b.look));
+    ok(t + ': ...as high as the icon buttons and on their line, to their right, none over another',
+        list.every((x) => near(x.box.h, b.agents.h) && near(x.box.t, b.agents.t)) && list.every((x, i) => x.box.l >= (i ? list[i - 1].box.r : b.agents.r) - PX),
+        'icons at y ' + r1(b.agents.t) + ', ' + r1(b.agents.h) + ' high, to x ' + r1(b.agents.r) + '; buttons ' + list.map((x) => r1(x.box.l) + '-' + r1(x.box.r) + ' y ' + r1(x.box.t) + ' h ' + r1(x.box.h)).join(', '));
+    const d = m.dates;
+    ok(t + ': the dates go on top of the right column, the last thing in the box of the status', !!d && d.row === 'work-item-layout.layout-sidebar.sticky-status-container' && d.flow && d.last, JSON.stringify(d && { row: d.row, flow: d.flow, last: d.last }));
+    ok(t + ': ...under the status, in the flow of the page, inside that box', !!d && d.pos === 'static' && d.box.t >= d.status.b - PX && d.box.l >= d.rowBox.l - PX && d.box.r <= d.rowBox.r + PX && d.box.b <= d.rowBox.b + PX,
+        d ? d.pos + ', dates y ' + r1(d.box.t) + '-' + r1(d.box.b) + ', status to ' + r1(d.status.b) + ', box to ' + r1(d.rowBox.b) : 'no target');
+    ok(t + ': the status patched by hand keeps its two icons, and the buttons beside it', m.statusAfter.icons === 2 && m.statusAfter.buttons.join('|') === 'Attached|1|More actions', JSON.stringify(m.statusAfter));
+    const s = m.side;
+    ok(t + ': the card stands between Details and Development', /reorder-section\.details$/.test(s.prev) && /reorder-section\.dev$/.test(s.next) && /reorder-section\.details$/.test(s.anchor), s.prev + ' / ' + s.next + ' / ' + s.anchor);
+    ok(t + ': ...built by hand, nothing of a Jira group copied into it', /\bjita-ta-manual\b/.test(s.cls) && s.carried === 0, s.cls + ', ' + s.carried + ' of Jira\'s marks');
+    ok(t + ': ...as wide as the section above it', near(s.box.l, s.anchorBox.l) && near(s.box.w, s.anchorBox.w), r1(s.box.l) + ' ' + r1(s.box.w) + ' / ' + r1(s.anchorBox.l) + ' ' + r1(s.anchorBox.w));
+    ok(t + ': Declutter lists every field by its label, left column and right', m.fields.map((f) => f.label).join('|') === 'Description|Reproduction Steps|EVE Server|Computer Info|Assignee|Reporter|Labels|Due date|Priority',
+        m.fields.map((f) => f.label).join('|'));
+    ok(t + ': a field\'s row is its own box and no other field\'s, a field alone in its box of fields too',
+        m.fields.every((f) => f.heads === 1 && f.parent === 'work-item-dynamic-field-mapper.pinned-fields-section'), m.fields.filter((f) => f.heads !== 1 || !/pinned-fields-section$/.test(f.parent)).map((f) => f.label + ' in ' + f.parent).join('; '));
+    ok(t + ': it lists the groups and the plain sections of the right column', m.sections.map((x) => x.name).join('|') === 'Development|Sentry|Zendesk Support|Details|Automation|Apps', m.sections.map((x) => x.name).join('|'));
+    const sec = (n) => m.sections.filter((x) => x.name === n)[0] || {};
+    ok(t + ': Development is its whole section, an app only itself, a plain section itself', /reorder-section\.dev$/.test(sec('Development').el) && sec('Sentry').titles === 1 && sec('Zendesk Support').titles === 1 &&
+        !/reorder-section/.test(sec('Sentry').el) && /reorder-section\.automation$/.test(sec('Automation').el) && /reorder-section\.apps$/.test(sec('Apps').el) && sec('Apps').titles === 2,
+        m.sections.map((x) => x.name + ' = ' + x.el + ' (' + x.titles + ')').join('; '));
+    ok(t + ': hidden sections go with their handles, the others stay', m.hidden.sections.join('|') === 'Zendesk Support|Details|Apps' && m.hidden.handles.join('|') === 'details|apps', JSON.stringify(m.hidden));
+    const z = m.zd;
+    ok(t + ': the Apps section is known shut by its aria-expanded, or by its label alone', z.openApps === false && z.shutAria === true && z.shutLabel === true, JSON.stringify([z.openApps, z.shutAria, z.shutLabel]));
+    ok(t + ': Assign to GM opens a shut Apps section, then the panel drawn a moment later', JSON.stringify(z.ensured) === '[true,1,1,"true"]' && JSON.stringify(z.ensuredLabel) === '[true,1,1]', JSON.stringify([z.ensured, z.ensuredLabel]));
+    ok(t + ': ...and with no panel and nothing to open, says so at once', JSON.stringify(z.none) === '[false,true,0]', JSON.stringify(z.none));
+    ok(t + ': the detail view takes the two columns, or a box around them of the same place and width', near(m.dv.box.l, m.dv.cols.l) && near(m.dv.box.w, m.dv.cols.w) && near(m.dv.box.t, m.dv.cols.t), JSON.stringify([m.dv.el, m.dv.box, m.dv.cols]));
+}
+function issueOldChecks(m) {
+    const t = 'Issue page as it was';
+    ok(t + ': the page is not taken for the new make', m.newPage === false, String(m.newPage));
+    if (!issueShared(t, m)) { return; }
+    const b = m.buttons, list = b.list;
+    ok(t + ': the buttons follow the quick-add button, in its look, with no holder', b.holders === 0 && b.afterTrigger && list.every((x) => x.cls === 'css-trigger' && x.parent !== 'jita-hbtns'), JSON.stringify({ holders: b.holders, after: b.afterTrigger, cls: list.map((x) => x.cls) }));
+    const d = m.dates;
+    ok(t + ': the dates go in the bar of the action icons, set at its left', !!d && d.row === 'jira-issue-header-actions' && !d.flow && d.pos === 'absolute', JSON.stringify(d && { row: d.row, flow: d.flow, pos: d.pos }));
+    const s = m.side;
+    ok(t + ': the card follows the Details slot, copied from a Jira group', s.prev === 'issue-view-context-items-details-panel-slot' && /\bjita-ta-native\b/.test(s.cls), s.prev + ' / ' + s.cls);
+    ok(t + ': Declutter lists the fields and the groups, a group\'s name without its sub-title', m.fields.map((f) => f.label).join('|') === 'Assignee|Labels|Due date|Environment' && m.sections.map((x) => x.name).join('|') === 'Details|Development|More fields',
+        m.fields.map((f) => f.label).join('|') + ' / ' + m.sections.map((x) => x.name).join('|'));
+    ok(t + ': hidden groups go, the others stay', m.hidden.sections.join('|') === 'Details|More fields', JSON.stringify(m.hidden));
+}
+
+const ISSUE_PAGES = require('./issuepage-fixture.js');
 const VIEWS = [
     { title: 'Members', page: membersView, check: membersChecks },
     { title: 'Cards', page: cardsView, check: cardsChecks },
@@ -994,7 +1251,9 @@ const VIEWS = [
     { title: 'Player actions', page: actsView, check: actsChecks, data: ACTS_FILES },
     { title: 'Player actions, hover card', page: actsJumpView, check: actsCardChecks, data: { files: JUMP_FILES, part: 'card' } },
     { title: 'Player actions, rows to lines', page: actsJumpView, check: actsJumpChecks, data: { files: JUMP_FILES, part: 'jump' } },
-    { title: 'Player actions, drawn again', page: actsJumpView, check: actsRedrawChecks, data: { files: JUMP_FILES, part: 'redraw' } }
+    { title: 'Player actions, drawn again', page: actsJumpView, check: actsRedrawChecks, data: { files: JUMP_FILES, part: 'redraw' } },
+    { title: 'Issue page', page: issueView, check: issueChecks, data: { html: ISSUE_PAGES.NEW, hide: ['Sentry', 'Automation', 'Development'] } },
+    { title: 'Issue page as it was', page: issueView, check: issueOldChecks, data: { html: ISSUE_PAGES.OLD, hide: ['Development'], oldMenu: true } }
 ];
 // The files Tampermonkey fetches with the script (@resource), as the page's GM_getResourceText hands them out.
 const RESOURCES = { settingswindow: fs.readFileSync(path.join(__dirname, '..', 'settings-window.json'), 'utf8') };

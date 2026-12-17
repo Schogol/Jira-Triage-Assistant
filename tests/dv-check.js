@@ -22,6 +22,9 @@ global.JITA_NO_JIRA_UI = false;
 global.issueItem = 'CRUMB';
 global.SELECTORS = { VC_DETAILS_GROUP: 'DETAILS_GROUP' };
 global.GM_addStyle = () => {};
+// An issue's address as the script reads it: /browse/KEY, and /jira/browse/KEY as Jira writes it since December 2026.
+(0, eval)(src.split('\n').filter((l) => /^var JITA_ISSUE_PATH = /.test(l))[0].replace(/^var /, 'global.'));
+(0, eval)(require('./source').fn(src, 'jitaPathKey'));
 
 let pushed = [], pops = [], assigned = [];
 global.location = { pathname: '/browse/EBR-1', assign: (p) => { assigned.push(p); } };
@@ -430,6 +433,15 @@ const issues = (keys) => keys.map((k) => ({ key: k, fields: { summary: 'S ' + k 
     ok(D._locKey() === 'EBR-12', 'lower case and a trailing slash still read as the key');
     location.pathname = '/jira/your-work';
     ok(D._locKey() === null, 'off /browse/ there is no key (and ensure() unmounts)');
+    location.pathname = '/jira/browse/EBR-74878';
+    ok(D._locKey() === 'EBR-74878', 'the key is read from /jira/browse/<KEY> too, the address Jira writes since December 2026');
+    location.pathname = '/jira/browse/ebr-12/';
+    ok(D._locKey() === 'EBR-12', '...lower case and a trailing slash as well');
+    location.pathname = '/jira/software/projects/EBR/boards/1';
+    ok(D._locKey() === null, 'a board under /jira is no issue');
+    location.pathname = '/jira/browse/EBR';
+    ok(D._locKey() === null, 'nor is /jira/browse/ with no issue number after it');
+    location.pathname = '/jira/your-work';
 
     // ---- 11. the page chain ----------------------------------------------------------------------------------------
     section('11. the page chain');
@@ -730,6 +742,7 @@ const issues = (keys) => keys.map((k) => ({ key: k, fields: { summary: 'S ' + k 
     eq(FL('/issues/?filter=10404&jql=status%3DOpen'), { jql: 'status=Open' }, 'an edited filter (id + jql) runs what the link shows, not the saved query');
     eq(FL('https://elsewhere.invalid/issues/?filter=1'), null, 'another site\'s link is never taken');
     eq(FL('/browse/EBR-9?filter=1'), null, 'an issue link is never taken, whatever its query says');
+    eq(FL('/jira/browse/EBR-9?filter=1'), null, '...nor one in the address Jira writes now');
     eq(FL('/jira/filters'), null, '"View all filters" (no query) keeps going to Jira');
     eq(FL('/issues/'), null, '"Search work items" (no query) keeps going to Jira');
     eq(FL('/issues/?filter=abc'), null, 'a non-numeric filter id is not a filter');

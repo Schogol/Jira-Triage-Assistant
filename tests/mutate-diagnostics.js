@@ -19,6 +19,10 @@ const muts = [
     [H, "a Chrome stack keeps its header", "        return lines.slice(at < 0 ? 0 : at).filter(function (s) { return !!s.trim(); }).slice(0, JiTA.CAUGHT_FRAMES).join('\\n');", "        return lines.filter(function (s) { return !!s.trim(); }).slice(0, JiTA.CAUGHT_FRAMES).join('\\n');"],
     [H, "a Chrome header over two lines keeps its second", "        return lines.slice(at < 0 ? 0 : at).filter(function (s) { return !!s.trim(); }).slice(0, JiTA.CAUGHT_FRAMES).join('\\n');", "        return lines.slice(at < 0 ? 0 : 1).filter(function (s) { return !!s.trim(); }).slice(0, JiTA.CAUGHT_FRAMES).join('\\n');"],
     [H, "the report drops the frame that threw", "            x.stack.split('\\n').forEach(function (s) { if (s.trim()) { out.push('        ' + s.trim()); } });", "            x.stack.split('\\n').slice(1).forEach(function (s) { if (s.trim()) { out.push('        ' + s.trim()); } });"],
+    // ---- the kind of page (v3.67.2) ----
+    [H, 'an issue under /jira/browse is taken for a board', "issue = /^(?:\\/jira)?\\/browse\\/([A-Z][A-Z0-9_]*)-\\d+/.exec(p);", "issue = /^\\/browse\\/([A-Z][A-Z0-9_]*)-\\d+/.exec(p);"],
+    [H, 'the new issue page is not said', " + (jitaNewIssuePage() ? ', on the new issue page' : '')", ''],
+    [H, 'every issue page is said to be the new one', " + (jitaNewIssuePage() ? ', on the new issue page' : '')", " + ', on the new issue page'"],
     // ---- the catches ----
     [H, 'a catch drops its error again', "catch (e4) { JiTA.caught('dv.ensure', e4); }", 'catch (e4) { /* swallow */ }'],
     [H, 'a catch names another call', "catch (e2) { JiTA.caught('ui.updateVisibility', e2); }", "catch (e2) { JiTA.caught('ui.ensure', e2); }"],

@@ -168,6 +168,7 @@ global.alert = (m) => { alerts.push(m); };
 global.jitaConvertButtonState = () => {};
 global.jitaConvertClick = () => {};
 global.jitaCloseClick = () => {};   // the Close button's handler once v3.38.16 is in
+global.jitaButtonAnchor = () => ({ old: {} });   // the page as it was: the buttons follow the quick-add trigger (the new page: layout-check.js)
 global.flagOn = () => false;
 require('./logstub')(JiTA);   // the translate handler logs its failure through JiTA.log
 (0, eval)(cut('\nfunction addButtons(', '\n};\n') + '\n};');

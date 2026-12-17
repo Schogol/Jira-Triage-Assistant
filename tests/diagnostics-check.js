@@ -29,6 +29,8 @@ console.warn = (...a) => { warned.push(a); };
 console.error = (...a) => { errored.push(a); };
 global.JITA_IS_FORGE_FRAME = false; global.JITA_IS_SUBFRAME = false;
 global.location = { pathname: '/browse/EDR-41291' };
+let newPage = false;
+global.jitaNewIssuePage = () => newPage;   // the issue page as Jira draws it since December 2026, or as it was
 Object.defineProperty(global, 'navigator', { value: { userAgent: 'Mozilla/5.0 TestBrowser/1.0' }, configurable: true, writable: true });   // Node has one of its own
 global.GM_info = { scriptHandler: 'Tampermonkey', version: '5.3.3' };
 global.JiTA = eval(S.members(src, 'var JiTA', ['log', 'warn', 'error', 'dlog', '_out', 'LOG_MAX', '_logLines', '_fmtArgs', '_fmtEl', 'caught', 'CAUGHT_MAX', '_caughtList', 'CAUGHT_FRAMES', '_frames']));
@@ -247,6 +249,12 @@ const reset = () => { JiTA._caughtList.length = 0; JiTA._logLines.length = 0; lo
         page('/jira/software/c/projects/EDR/boards/1') === 'a Jira board, list or issue view' && page('/', true, true) === 'a Forge frame (the Zendesk panel), inside a frame' && page('/secure/Dashboard.jspa') === 'another page',
         [page('/wiki/x'), page('/issues/'), page('/jira/x'), page('/', true, true), page('/x')].join(' | '));
     global.JITA_IS_FORGE_FRAME = false; global.JITA_IS_SUBFRAME = false;
+    ok('...an issue by its project, under /browse/ and under /jira/browse/ as Jira writes it since December 2026', page('/browse/EBR-12') === 'an issue in EBR' && page('/jira/browse/EDR-8030') === 'an issue in EDR' &&
+        page('/jira/browse/EDR-8030', false, true) === 'an issue in EDR, inside a frame', [page('/browse/EBR-12'), page('/jira/browse/EDR-8030'), page('/jira/browse/EDR-8030', false, true)].join(' | '));
+    newPage = true;
+    ok('...saying when it is drawn the new way, an issue only', page('/jira/browse/EBR-12') === 'an issue in EBR, on the new issue page' && page('/jira/software/c/projects/EDR/boards/1') === 'a Jira board, list or issue view',
+        [page('/jira/browse/EBR-12'), page('/jira/software/c/projects/EDR/boards/1')].join(' | '));
+    newPage = false;
     const gi = global.GM_info;
     delete global.GM_info;
     ok('no GM_info: the version stands alone', D._manager() === '');

@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name        Jira Triage Assistant
-// @version     3.67.1
+// @version     3.67.2
 // @author      ISD BH Schogol, ISD Tulwar
 // @description Adds a Translate, Assign to GM, Convert to Defect and Close button to Jira, parses Log Files submitted from the EVE client, suggests similar existing defects on bug reports, and (on a defect) lists the open bug reports that best match it, brings back Jira's detail view (the issue list beside the open issue), and reads + translates text you select in screenshot attachments (in-browser OCR)
 // @updateURL   https://github.com/Schogol/Jira-Triage-Assistant/raw/main/JiTA.user.js
@@ -11,8 +11,8 @@
 // @match       https://fenriscreations.atlassian.net/wiki*
 // @match       https://*.cdn.prod.atlassian-dev.net/*
 // @require     https://ajax.googleapis.com/ajax/libs/jquery/3.7.1/jquery.min.js#sha256=/JqT3SQfawRcv/BIHPThkBvs0OEvtFFmqPF/lYI/Cxo=
-// @resource    changelog https://raw.githubusercontent.com/Schogol/Jira-Triage-Assistant/main/CHANGELOG.md?v=3.67.1
-// @resource    settingswindow https://raw.githubusercontent.com/Schogol/Jira-Triage-Assistant/main/settings-window.json?v=3.67.1
+// @resource    changelog https://raw.githubusercontent.com/Schogol/Jira-Triage-Assistant/main/CHANGELOG.md?v=3.67.2
+// @resource    settingswindow https://raw.githubusercontent.com/Schogol/Jira-Triage-Assistant/main/settings-window.json?v=3.67.2
 // @resource    eveplaces https://raw.githubusercontent.com/Schogol/Jira-Triage-Assistant/main/eve-places.json?v=2026-12-06
 // @resource    evetypes https://raw.githubusercontent.com/Schogol/Jira-Triage-Assistant/main/eve-types.json?v=2026-12-06
 // @resource    evemessages https://raw.githubusercontent.com/Schogol/Jira-Triage-Assistant/main/eve-messages.json?v=2026-12-06
@@ -186,25 +186,49 @@ function setFlag(name, val) {
 // header strings stay inline (content, not selectors); CODE_BLOCK is spliced with ':contains(<header>)' there.
 // The one CSS-in-<style> copy of code-block (search "keep in sync with SELECTORS.CODE_BLOCK") and the worker
 // string's '.cm-content' are intentionally left inline - they run in contexts where this const isn't visible.
+// Jira rebuilt the issue page in December 2026 (its "work item" layout): the action bar beside "+" is gone, the title has
+// a row of three icon buttons under it, status and watch sit on top of the right column, and that column is made of
+// sections (Details, Development, Automation, Apps) with fields of a new make. Where a selector below names two elements,
+// the first is the page as it was and the second the page as it is now; both are kept, a rollout reaching people at
+// different times.
 var SELECTORS = {
     FEEDBACK_BTN:      'button[data-testid="issue-navigator.common.ui.feedback.feedback-button"]',
     QUICK_ADD_TRIGGER: 'button[data-testid="issue-view-foundation.quick-add.quick-add-items-compact.apps-button-dropdown--trigger"]',
+    HEADER_QUICK:      'button[data-testid="work-item-layout.layout-header.content-panel-quick-action--trigger"]',   // the new page: first of the icon buttons under the title
+    HEADER_ADD:        'button[data-testid="work-item-quick-add.dropdown--trigger"]',                                // ...the second ("Add to work item")
+    HEADER_AGENTS:     'button[data-testid="work-item-agents-button.button"]',                                       // ...and the last of them
     STICKY_HEADER:     '[data-testid="issue-view-sticky-header-container.sticky-header"]',
     HEADER_ACTIONS_ID: 'jira-issue-header-actions',   // element id: used bare (getElementById) and as '#' + id (closest)
     ADD_COMMENT_BTN:   'button[data-testid="add-comment-button"]',
-    SUMMARY_HEADING:   "h1[data-testid='issue.views.issue-base.foundation.summary.heading']",
+    SUMMARY_HEADING:   "h1[data-testid='issue.views.issue-base.foundation.summary.heading'], h1[data-testid='work.item.summary.heading']",
     DESC_CONTAINER:    "div[data-component-selector='jira-issue-view-rich-text-inline-edit-view-container']",
-    STATUS_FIELD_WRAP: "div[data-testid='issue.views.issue-base.foundation.status.status-field-wrapper']",
+    STATUS_FIELD_WRAP: "div[data-testid='issue.views.issue-base.foundation.status.status-field-wrapper'], div[data-testid='status-category-actions-container.status-category-actions-container']",
     CODE_BLOCK:        "[data-testid='code-block']",   // <span> (small files) OR <code> (large files use a different Jira layout, same testid); also spliced as CODE_BLOCK + ':contains(<header>)' by the parser
     CM_LINE:           '.cm-line',                          // CodeMirror line wrapper (igbr.zip / new editor layout)
     GROUP_TITLE:       '[data-testid$="collapsible-group-factory.title"]',
-    FIELD_HEADING:     '[data-testid^="issue-field-heading-styled-field-heading"]',
-    VC_DETAILS_GROUP:  '[data-vc="issue-view-context-group-details-group"]',
+    SECTION_HEADING:   '[data-context-panel-reorder-heading="true"]',   // the new page: the heading of a right-column section that is no group (Details, Automation, Apps)
+    SIDE_SECTION:      '[data-testid^="work-item-layout.layout-sidebar.reorder-section."]',   // ...and the section itself
+    APPS_TOGGLE:       'button[data-testid="issue.views.common.collapsible-section.ECOSYSTEM_CONTEXT_PANELS.toggle"]',   // the new page: opens and shuts the right column's Apps
+    FIELD_BOX:         '[data-testid$="pinned-fields-section"]',   // the new page: a box of fields (several a page, left and right)
+    FIELD_HEADING:     '[data-testid^="issue-field-heading-styled-field-heading"], label[data-testid^="work-item-field."][data-testid$=".label"]',
+    VC_DETAILS_GROUP:  '[data-vc="issue-view-context-group-details-group"], [data-testid="work-item-layout.layout-sidebar.reorder-section.details"]',
     ROLE_TAB:          '[role="tab"]',
     RS_SINGLE_VALUE:   '[id$="-single-value"]',
     ZD_TICKET_INPUT:   'input[id$="ticket-select"]',   // the Zendesk panel's ticket combobox
     ZD_SUBDOMAIN_LABEL: 'label[for="subdomain-select"]'   // the panel's header; the canned-response dropdown sits beside it
 };
+
+// An issue's page was /browse/KEY and is /jira/browse/KEY now (December 2026). Jira's own links still say /browse/KEY and
+// its router writes the new form into the address, so both are read as an issue's address, and a switch made here keeps
+// writing /browse/KEY.
+var JITA_ISSUE_PATH = /^(?:\/jira)?\/browse\/([A-Za-z][A-Za-z0-9_]*-\d+)(?:\/|$)/;
+// Whether the issue on screen is drawn the new way (see SELECTORS): its two columns are named so.
+function jitaNewIssuePage() { return !!document.querySelector('[data-testid="work-item-layout.columns"]'); }
+// The key of the issue a path names (the address's own when none is given), in capitals, or null.
+function jitaPathKey(path) {
+    var m = JITA_ISSUE_PATH.exec(String(path == null ? (location.pathname || '') : path));
+    return m ? m[1].toUpperCase() : null;
+}
 
 
 // Custom-scrollbar CSS, injected on load (when enabled) and by the scrollbar change-listener below. The
@@ -356,6 +380,14 @@ function removeFeedbackButton() {
 // the buttons on the spot, and adding them reads this. Declared further down, it was still undefined then, and the
 // error stopped the whole script from loading on a bug report opened from a link or a reload.
 var jitaConvertBusy = {};
+// The buttons' look on the new issue page, text buttons of their own (an icon button's classes leave a label no room).
+// Here for the same reason: adding the buttons at load reads both.
+var JITA_HBTN_CSS = '#jita-hbtns { display: inline-flex; align-items: center; gap: 6px; margin-left: 8px; flex-wrap: wrap; }' +
+    ' .jita-hbtn { font: inherit; font-size: 13px; font-weight: 500; line-height: 1; height: 32px; padding: 0 10px; border-radius: 4px; cursor: pointer; white-space: nowrap;' +
+    ' border: 1px solid var(--ds-border, #738496); background: transparent; color: var(--ds-text-subtle, #9fadbc); }' +
+    ' .jita-hbtn:hover { background: var(--ds-background-neutral-subtle-hovered, rgba(161, 189, 217, 0.08)); color: var(--ds-text, #b6c2cf); }' +
+    ' .jita-hbtn:disabled { opacity: 0.55; cursor: default; }';
+var jitaHbtnCssDone = false;
 
 // waitForKeyElements waits until the page is loaded and then runs the checkIssueType function.
 var issueItem = 'a[data-testid="issue.views.issue-base.foundation.breadcrumbs.current-issue.item"]';
@@ -386,10 +418,37 @@ function checkIssueType() {
 // to. The guard below early-exits in microseconds, so watching broadly is cheap.
 function ensureButtonsPresent() {
     if (!flagOn('buttons')) { return; }                                    // user toggled the buttons off
-    if ($('#translateButton').length) { return; }                            // already present, nothing to do
+    // The new issue page keeps the title's row from one issue to the next, and the buttons' holder with it (the old page
+    // drew its action bar anew, which took the buttons along). So the holder remembers its issue: on another one that is
+    // no bug report it goes, and on another bug report Convert to Defect is set for that report.
+    var holder = document.getElementById('jita-hbtns'), key = jitaCurrentKey();
+    if (holder && key && holder.getAttribute('data-key') !== key) {
+        if (key.indexOf('EBR') < 0) { holder.parentNode.removeChild(holder); return; }
+        holder.setAttribute('data-key', key);
+        jitaConvertButtonState();
+    }
+    var anchor = jitaButtonAnchor();
+    if (!anchor) { return; } // action bar not ready yet
+    // ...and a holder put in while the row had not all its icon buttons stands in a box around the row: it is moved.
+    var astray = !!(holder && anchor.row && holder.parentNode !== anchor.row);
+    if ($('#translateButton').length && !astray) { return; }                // already present, nothing to do
     if (!$(issueItem + ':contains("EBR")').length) { return; } // not a bug report
-    if (!$(SELECTORS.QUICK_ADD_TRIGGER).length) { return; } // action bar not ready yet
     addButtons();
+}
+
+// Where the buttons go: { old: the quick-add trigger } on the issue page as it was (they copy its look and follow it), or
+// { row } on the page as it is now: the row of icon buttons under the title (app actions, Add to work item, Agents; the
+// three are not siblings, so the row is the lowest box holding the first and the last of those there are, and more than
+// one thing). Null while neither is drawn.
+function jitaButtonAnchor() {
+    var q = function (sel) { return document.querySelector(sel); };
+    var old = q(SELECTORS.QUICK_ADD_TRIGGER);
+    if (old) { return { old: old }; }
+    var first = q(SELECTORS.HEADER_QUICK) || q(SELECTORS.HEADER_ADD) || q(SELECTORS.HEADER_AGENTS);
+    if (!first) { return null; }
+    var last = q(SELECTORS.HEADER_AGENTS) || q(SELECTORS.HEADER_ADD) || first, row = first.parentElement;
+    while (row && row !== document.body && (!row.contains(last) || row.children.length < 2)) { row = row.parentElement; }
+    return row && row !== document.body ? { row: row } : null;
 }
 
 // ---- JiTA's corner pills: the ISD credits badge, the Lead-duties chip, the "What's new" pill and the credits progress toast ----
@@ -508,8 +567,11 @@ var JITA_DATES_TTL_MS = 60 * 1000;   // refetch dates this old (an edit moves Up
 function jitaDatesTarget() {
     var bar = document.getElementById(SELECTORS.HEADER_ACTIONS_ID)
         || document.querySelector(SELECTORS.STICKY_HEADER);
-    if (!bar) { return null; }
-    return { row: bar, before: null };   // before:null -> append; the element is absolutely positioned at left:0
+    if (bar) { return { row: bar, before: null }; }   // before:null -> append; the element is absolutely positioned at left:0
+    // The new issue page has no such bar: status and watch sit on top of the right column, in a box that stays in view
+    // as the column scrolls. The dates go in as its last child, under the status, in the ordinary flow (flow).
+    var top = document.querySelector('[data-testid="work-item-layout.layout-sidebar.sticky-status-container"]');
+    return top ? { row: top, before: null, flow: true } : null;
 }
 
 function jitaShowIssueDates() {
@@ -584,7 +646,7 @@ function jitaNewDatesEl(key, tgt) {
     // centered with the icons. A small left inset (not 0) clears the bar's left clip/overflow so the first
     // characters aren't cut off. Two stacked rows; each row is a flex with the LABEL left and the DATE pushed
     // to the right (margin-left:auto), and the rows stretch to the same width so the dates line up right-bound.
-    el.style.cssText = 'position:absolute; left:24px; top:50%; transform:translateY(-50%);' +
+    el.style.cssText = (tgt.flow ? 'margin-top:6px; width:fit-content; min-width:190px;' : 'position:absolute; left:24px; top:50%; transform:translateY(-50%);') +
         ' display:flex; flex-direction:column; gap:1px;' +
         ' font-size:12px; line-height:1.35; color:var(--ds-text-subtle,#8c9bab); white-space:nowrap; user-select:none;';
     el.textContent = '…';
@@ -825,7 +887,27 @@ function jitaClickZendeskTab() {
             return true;
         }
     }
+    // The new issue page (December 2026) has the panel as a group among the right column's apps, shut until its header is
+    // clicked: the header of the group titled so, opened when it is shut. The Apps section itself is opened first: shut,
+    // it shows none of its groups.
+    var apps = jitaAppsShut();
+    if (apps) { try { apps.click(); } catch (e3) { /* ignore */ } }
+    var titles = document.querySelectorAll(SELECTORS.GROUP_TITLE);
+    for (var j = 0; j < titles.length; j++) {
+        if (/^zendesk support$/i.test((titles[j].textContent || '').replace(/\s+/g, ' ').trim())) {
+            var head = titles[j].closest ? titles[j].closest('[role="button"]') : null;
+            if (head && head.getAttribute('aria-expanded') === 'false') { try { head.click(); } catch (e2) { /* ignore */ } }
+            return true;
+        }
+    }
     return false;
+}
+
+// The toggle of the new page's Apps section when that section is shut, else null. Shut, it says so in aria-expanded, or
+// only in its label ("Expand Apps": the Automation toggle of the same make has no aria-expanded while shut).
+function jitaAppsShut() {
+    var b = document.querySelector(SELECTORS.APPS_TOGGLE);
+    return b && (b.getAttribute('aria-expanded') === 'false' || /^expand\b/i.test(b.getAttribute('aria-label') || '')) ? b : null;
 }
 
 // Make "Zendesk Support" the active Activity tab so its composer (in the Forge iframe) exists - the panel is lazy:
@@ -835,10 +917,12 @@ function jitaClickZendeskTab() {
 // stops matching.)
 function jitaEnsureZendeskTab() {
     return new Promise(function (resolve) {
+        var appsWereShut = !!jitaAppsShut();   // read before the click below opens them
         if (jitaClickZendeskTab()) { resolve(true); return; }
         var more = document.querySelector('button[data-testid="issue-activity-feed.ui.buttons-with-dropdown.dropdown-menu-stateless--trigger"]');
-        if (!more) { resolve(false); return; }
-        if (more.getAttribute('aria-expanded') !== 'true') { try { more.click(); } catch (e) { /* ignore */ } }
+        // Neither the old page's "More" nor a new page's Apps section just opened (its groups are drawn a moment later).
+        if (!more && !appsWereShut) { resolve(false); return; }
+        if (more && more.getAttribute('aria-expanded') !== 'true') { try { more.click(); } catch (e) { /* ignore */ } }
         var t = 0;
         (function step() {
             if (jitaClickZendeskTab()) { resolve(true); return; }   // clicking the item also closes the dropdown
@@ -955,7 +1039,8 @@ function jitaOpenIssue(key, done) {
         window.dispatchEvent(new PopStateEvent('popstate', { state: null }));
     } catch (e) { end('load'); window.location.href = path; return; }
     (function check() {
-        if (window.location.pathname !== path) { end('away'); return; }   // gone somewhere else meanwhile
+        // gone somewhere else meanwhile (Jira's router rewrites /browse/KEY to /jira/browse/KEY: that is still here)
+        if (window.location.pathname !== path && jitaPathKey() !== String(key).toUpperCase()) { end('away'); return; }
         var on = jitaCurrentKey(), waited = Date.now() - t0;
         if (on && on !== from) { end('shown'); return; }                    // the router took it (a moved issue shows its new key)
         if (waited < (on ? JITA_NAV_MS : JITA_NAV_GIVEUP_MS)) { setTimeout(check, 1000); return; }
@@ -1208,10 +1293,14 @@ function jitaGiveBack(key) {
 // The Close button: open the status menu and pick "Closed" once Jira has rendered it. It clicked after a fixed
 // 100 ms; on a slow page the option was not there yet, and the menu stayed open with nothing said.
 function jitaCloseClick() {
-    $(SELECTORS.STATUS_FIELD_WRAP).find('button').click();
+    $(SELECTORS.STATUS_FIELD_WRAP).find('button').first().click();   // the first: the new page's box holds watch and the menu too
     var t0 = Date.now();
     (function pick() {
         var opt = $("div[data-testid='issue.fields.status.common.ui.status-lozenge.3']").children().find('span:contains(Closed)');
+        if (!opt.length) {   // the new page: the entry of the open status menu that reads Closed, whatever the menu is made of
+            opt = $('[role="menu"], [role="listbox"], [role="dialog"]').find('[role="menuitem"], [role="menuitemradio"], [role="option"], button')
+                .filter(function () { return $.trim($(this).text()) === 'Closed'; }).first();
+        }
         if (opt.length) { opt.click(); return; }
         if (Date.now() - t0 >= 3000) { alert('The Closed option did not appear in the status menu - set the status by hand. Report issues to Schogol :).'); return; }
         setTimeout(pick, 100);
@@ -1225,12 +1314,31 @@ function addButtons() {
     var TRIGGER_SEL = SELECTORS.QUICK_ADD_TRIGGER;
     var buttonClass = $(TRIGGER_SEL).attr('class');
     var innerSpanClass = $(TRIGGER_SEL).find('span').eq(0).attr('class');
+    var anchor = jitaButtonAnchor();
+    if (!anchor) { return; }
+    // The new page: one holder at the end of the title's row of icon buttons, each button put in at its front, so they
+    // stand in the order they had after the old trigger (Close, Convert to Defect, Assign to GM, Translate).
+    var holder = null;
+    if (anchor.row) {
+        if (!jitaHbtnCssDone) { jitaHbtnCssDone = true; try { GM_addStyle(JITA_HBTN_CSS); } catch (eCss) { /* the buttons still work unstyled */ } }
+        holder = document.getElementById('jita-hbtns');
+        if (!holder) { holder = document.createElement('span'); holder.id = 'jita-hbtns'; }
+        if (holder.parentNode !== anchor.row) { anchor.row.appendChild(holder); }   // new, or moved from a box around the row
+    }
 
     // Build one command-bar button (styled to match the trigger) and insert it after the trigger, unless it's
     // already present. A native <button> is keyboard-focusable in natural DOM order and takes its accessible
     // name from the visible label, so no tabindex / aria-label is needed. Click handlers are wired below.
     function addActionButton(id, label) {
         if ($('#' + id).length) { return; }
+        if (holder) {   // its label in a span, the last child: the Convert spinner is drawn before it
+            var b = document.createElement('button'), s = document.createElement('span');
+            b.id = id; b.type = 'button'; b.className = 'jita-hbtn';
+            s.textContent = label;
+            b.appendChild(s);
+            holder.insertBefore(b, holder.firstChild);
+            return;
+        }
         var $btn = $(
             '<button id="' + id + '" type="button" class="' + buttonClass + '" ' +
             'style="margin-left: 8px; width: fit-content; padding: 6px 8px 6px 3px; white-space: nowrap; display: inline-flex; align-items: center;">' +
@@ -10908,15 +11016,20 @@ JiTA.ui = {
         // collapsed - the body content just sits in a hidden div), gut the body, drop our content in, strip the
         // clone's identifying attributes, point the chevron the right way, and re-wire the collapse toggle (the
         // clone is static DOM with no React handlers). Marked with [data-jita-body] / [data-jita-chevron].
+        // Not on the new issue page (December 2026): a group there keeps its body beside its header, gone while the group
+        // is shut, so a copy was to be had on one issue and not on the next. The card built by hand below has a look and
+        // a collapse of its own, so it is the one used there, every time.
         var tmpl = null;
-        var inners = document.querySelectorAll('[data-vc^="issue-view-context-group-"][data-vc$="-inner"]');
-        for (var ti = 0; ti < inners.length; ti++) {
-            if (!/details/i.test(inners[ti].getAttribute('data-vc') || '')) { tmpl = inners[ti]; break; }
-        }
-        if (!tmpl) {
-            // No other group present (rare) -> fall back to the Details group's inner, then its container.
-            tmpl = document.querySelector('[data-vc="issue-view-context-group-details-group-inner"]')
-                || document.querySelector(SELECTORS.VC_DETAILS_GROUP);
+        if (!jitaNewIssuePage()) {
+            var inners = document.querySelectorAll('[data-vc^="issue-view-context-group-"][data-vc$="-inner"]');
+            for (var ti = 0; ti < inners.length; ti++) {
+                if (!/details/i.test(inners[ti].getAttribute('data-vc') || '')) { tmpl = inners[ti]; break; }
+            }
+            if (!tmpl) {
+                // No other group present (rare) -> fall back to the Details group's inner, then its container.
+                tmpl = document.querySelector('[data-vc="issue-view-context-group-details-group-inner"]')
+                    || document.querySelector(SELECTORS.VC_DETAILS_GROUP);
+            }
         }
         if (tmpl) {
             try {
@@ -20152,10 +20265,7 @@ JiTA.dv = {
     // ---- where we are -----------------------------------------------------------------------------------------
     // The page as its address names it, path and query: a board, the search page and an issue each differ.
     _here: function () { return String(location.pathname || '') + String(location.search || ''); },
-    _locKey: function () {
-        var m = /^\/browse\/([A-Za-z][A-Za-z0-9_]*-\d+)(?:\/|$)/.exec(location.pathname || '');
-        return m ? m[1].toUpperCase() : null;
-    },
+    _locKey: function () { return jitaPathKey(); },   // /browse/KEY, or /jira/browse/KEY as Jira writes it now
     _crumbKey: function () {
         var a = document.querySelector(issueItem);
         return a ? String(a.textContent || '').trim() : '';
@@ -21237,7 +21347,7 @@ JiTA.dv = {
     _filterLink: function (href) {
         var u;
         try { u = new URL(href, location.href); } catch (e) { return null; }
-        if (u.origin !== location.origin || /^\/browse\//i.test(u.pathname)) { return null; }
+        if (u.origin !== location.origin || /^(?:\/jira)?\/browse\//i.test(u.pathname)) { return null; }
         var jql = String(u.searchParams.get('jql') || '').trim(), id = String(u.searchParams.get('filter') || '');
         if (jql) { return { jql: jql }; }
         if (/^-?\d+$/.test(id)) { return { id: id }; }
@@ -27706,9 +27816,12 @@ JiTA.declutter = {
         // This works for every field type (incl. Team/Labels, whose value wrappers use their own testids like
         // issue-field-team.ui.view--container): stopping at the first ancestor that would span another field's
         // heading is what keeps us from grabbing the entire Details group.
+        // On the new issue page a field can stand alone in its box of fields (Priority did, on a defect): the climb stops
+        // under that box, or it went on to whatever held the next field, a whole column of the page at worst.
         var el = h, up = 0;
         while (el.parentElement && up < 10) {
             if (el.parentElement.querySelectorAll(SELECTORS.FIELD_HEADING).length > 1) { break; }
+            if (el.parentElement.matches && el.parentElement.matches(SELECTORS.FIELD_BOX)) { break; }
             el = el.parentElement; up++;
         }
         return el;
@@ -27717,15 +27830,19 @@ JiTA.declutter = {
     // (Details, Development, More fields, Automation, Sentry, Zendesk Support, ...). Hide the whole enclosing
     // <section>, not just the title, and read the name without its sub-title (e.g. "More fields" alone).
     _sections: function () {
-        var out = [], seen = [];
+        var D = JiTA.declutter, out = [], seen = [];
+        var add = function (name, el) { if (name && name.length <= 40 && el && seen.indexOf(el) === -1) { seen.push(el); out.push({ name: name, el: el }); } };
         var titles = document.querySelectorAll(SELECTORS.GROUP_TITLE);
         for (var i = 0; i < titles.length; i++) {
             var t = titles[i];
-            if (JiTA.declutter._mine(t)) { continue; }
-            var name = JiTA.declutter._sectionName(t);
-            if (!name || name.length > 40) { continue; }
-            var card = JiTA.declutter._sectionCard(t);
-            if (card && seen.indexOf(card) === -1) { seen.push(card); out.push({ name: name, el: card }); }
+            if (D._mine(t)) { continue; }
+            add(D._sectionName(t), D._sectionCard(t));
+        }
+        // The new page's right-column sections that are no groups (Details, Automation, Apps): named by their heading (its
+        // text is the name alone, the toggle's verb being in a label), hidden whole.
+        var heads = document.querySelectorAll(SELECTORS.SECTION_HEADING);
+        for (var j = 0; j < heads.length; j++) {
+            add((heads[j].textContent || '').replace(/\s+/g, ' ').trim(), heads[j].closest(SELECTORS.SIDE_SECTION));
         }
         return out;
     },
@@ -27738,7 +27855,10 @@ JiTA.declutter = {
             if (el.parentElement.querySelectorAll(SELECTORS.GROUP_TITLE).length > 1) { break; }
             el = el.parentElement; up++;
         }
-        return el;
+        // The new issue page: a group alone in its section of the right column (Development) is that whole section, so
+        // its drag handle and spacing go with it.
+        var sec = t.closest ? t.closest(SELECTORS.SIDE_SECTION) : null;
+        return sec && sec.querySelectorAll(SELECTORS.GROUP_TITLE).length === 1 ? sec : el;
     },
     _sectionName: function (t) {
         // Drop the sub-title span (e.g. "More fields  Environment, Original estimate, ...") -> just the name.
@@ -28641,10 +28761,10 @@ JiTA.diag = {
     },
     _page: function () {
         return JiTA.diag._safe(function () {
-            var p = location.pathname || '', issue = /^\/browse\/([A-Z][A-Z0-9_]*)-\d+/.exec(p);
+            var p = location.pathname || '', issue = /^(?:\/jira)?\/browse\/([A-Z][A-Z0-9_]*)-\d+/.exec(p);
             var kind = JITA_IS_FORGE_FRAME ? 'a Forge frame (the Zendesk panel)'
                 : /^\/wiki(\/|$)/.test(p) ? 'Confluence'
-                : issue ? 'an issue in ' + issue[1]
+                : issue ? 'an issue in ' + issue[1] + (jitaNewIssuePage() ? ', on the new issue page' : '')   // which make of the page: Jira is rolling the new one out
                 : /^\/issues(\/|$)/.test(p) ? 'the issue search'
                 : /^\/jira(\/|$)/.test(p) ? 'a Jira board, list or issue view' : 'another page';
             return kind + (JITA_IS_SUBFRAME ? ', inside a frame' : '');
