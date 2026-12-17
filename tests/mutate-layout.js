@@ -112,15 +112,13 @@ const muts = [
     [ISSUE, 'a group among others is their whole section', 'return sec && sec.querySelectorAll(SELECTORS.GROUP_TITLE).length === 1 ? sec : el;', 'return sec || el;'],
     [ISSUE, 'the plain sections are not listed', "            add((heads[j].textContent || '').replace(/\\s+/g, ' ').trim(), heads[j].closest(SELECTORS.SIDE_SECTION));\n", ''],
     [ISSUE, 'a plain section is its heading alone', 'heads[j].closest(SELECTORS.SIDE_SECTION));', 'heads[j]);'],
-    // Assign to GM
-    [ISSUE, 'an open Zendesk Support panel is shut by Assign to GM', "if (head && head.getAttribute('aria-expanded') === 'false') { try { head.click(); }", 'if (head) { try { head.click(); }'],
-    [ISSUE, 'a shut Apps section is left shut', '    if (apps) { try { apps.click(); } catch (e3) { /* ignore */ } }\n', ''],
-    [ISSUE, 'the Apps section is known shut by aria-expanded alone', "(b.getAttribute('aria-expanded') === 'false' || /^expand\\b/i.test(b.getAttribute('aria-label') || ''))", "(b.getAttribute('aria-expanded') === 'false')"],
-    [ISSUE, 'the Apps section is known shut by its label alone', "(b.getAttribute('aria-expanded') === 'false' || /^expand\\b/i.test(b.getAttribute('aria-label') || ''))", "(/^expand\\b/i.test(b.getAttribute('aria-label') || ''))"],
-    [ISSUE, 'Assign to GM does not wait for the groups of an Apps section it opened', 'if (!more && !appsWereShut) { resolve(false); return; }', 'if (!more) { resolve(false); return; }'],
-    [ISSUE, 'whether Apps was shut is read after it was opened', "        var appsWereShut = !!jitaAppsShut();   // read before the click below opens them\n        if (jitaClickZendeskTab()) { resolve(true); return; }\n",
-        "        if (jitaClickZendeskTab()) { resolve(true); return; }\n        var appsWereShut = !!jitaAppsShut();\n"],
-    [ISSUE, 'with nothing to open, Assign to GM waits all the same', '        if (!more && !appsWereShut) { resolve(false); return; }\n', ''],
+    // Assign to GM: the Zendesk Support view of the Activity section (v3.67.3; its waits are zdpanel-check.js's)
+    [ISSUE, "the header of the right column's Zendesk Support group is taken for the panel, as in v3.67.2", 'if (named(el) && !el.querySelector(SELECTORS.GROUP_TITLE)) {', 'if (named(el)) {'],
+    [ISSUE, "the Activity row's Apps button is not known", `'button[data-testid="work-item-activity-feed.ui.buttons.apps"]',`, `'button[data-testid="work-item-activity-feed.ui.buttons.app"]',`],
+    [ISSUE, "the narrow column's dropdown of views is not known", `'button[data-testid="work-item-activity-feed.ui.compact-activity-dropdown--trigger"]',`, `'button[data-testid="work-item-activity-feed.ui.compact-activity-dropdown"]',`],
+    [ISSUE, 'the name of the view shown is not read', `'[data-testid="activity-feed.selected-tab-label"]',`, `'[data-testid="activity-feed.selected-tab"]',`],
+    [ISSUE, 'a view shown already is opened again', '    if (shown && named(shown)) { return true; }\n', ''],
+    [OLDP, 'a selected Zendesk Support tab is clicked again', "if (el.getAttribute('aria-selected') !== 'true' && el.getAttribute('aria-pressed') !== 'true') {", "if (el.getAttribute('aria-pressed') !== 'true') {"],
     // Close
     [ISSUE, 'Close clicks every button of the status box', ".find('button').first().click();   // the first:", ".find('button').click();   // the first:"],
     [ISSUE, 'Close picks the first entry with Closed in it', "return $.trim($(this).text()) === 'Closed'; }).first();", "return $(this).text().indexOf('Closed') >= 0; }).first();"],

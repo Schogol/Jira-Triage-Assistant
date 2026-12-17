@@ -41,6 +41,36 @@ const group = (id, title, sub, open, body) => '<div><section data-testid="issue-
     '</div></div></div></div><span data-vc="issue-view-group-chevron"></span></div></div></div></section>' +
     '<div data-testid="issue-view-layout-group.animated-body">' + (open ? body : '<div aria-hidden="true" inert=""></div>') + '</div></div>';
 
+// The Activity section in a wide column: the name of the view shown beside the heading, the views as tabs, and at their
+// end the Apps button, a dropdown of the views apps bring (Zendesk Support, the one with the composer). The button's
+// label while no app's view is shown was not seen on a saved page; nothing reads it.
+const tab = (name, label, on) => '<button type="button" role="tab" aria-selected="' + (on ? 'true' : 'false') + '" id="work-item-activity-feed-tabpanel-tab-' + name + '" aria-controls="work-item-activity-feed-tabpanel" ' +
+    'data-testid="work-item-activity-feed.ui.buttons.' + name + '"><div>' + (name === 'All' ? '' : '<span aria-hidden="true"><svg viewBox="0 0 16 16" role="presentation"></svg></span>') + '<span>' + label + '</span></div></button>';
+const ACTIVITY = '<div data-testid="activity-feed.activity-panel"><div data-testid="activity-feed.work-item-activity-feed-layout"><div><div>' +
+    '<div data-testid="activity-feed.collapsible-section"><div>' +
+        '<div><div tabindex="-1"><div><span role="heading" aria-level="2" data-testid="issue.views.common.collapsible-section.ACTIVITY.title">Activity</span>' +
+            '<div><span data-testid="activity-feed.selected-tab-label">Comments</span></div></div></div>' +
+            '<span><button aria-expanded="true" aria-label="Activity" type="button" data-testid="issue.views.common.collapsible-section.ACTIVITY.toggle"></button></span></div>' +
+        '<div><div><div><div><div>' +
+            '<div role="tablist" aria-label="Show">' + tab('All', 'All') + tab('Comments', 'Comments', true) + tab('History', 'History') + tab('Worklog', 'Work log') + '<div>' + tab('Approvals', 'Approvals') + '</div></div>' +
+            '<button type="button" aria-label="Apps" aria-expanded="false" aria-haspopup="true" data-testid="work-item-activity-feed.ui.buttons.apps"><div><span aria-hidden="true"><svg viewBox="0 0 16 16" role="presentation"></svg></span><span>Apps</span></div></button>' +
+        '</div></div>' +
+        '<button aria-expanded="false" aria-haspopup="true" type="button" data-testid="activity-feed.overflow-menu-trigger"><span><span>More actions</span></span></button>' +
+        '</div></div></div>' +
+    '</div></div>' +
+    '<div><div><div role="region" aria-label="Activity section"><p>A comment.</p></div></div></div>' +
+    '</div></div></div></div>';
+// ...in a narrow column: the tabs and the Apps button give way to one dropdown, which reads the name of the view shown.
+const ACTIVITY_NARROW = '<div><button aria-expanded="false" aria-haspopup="true" aria-live="polite" aria-label="Show" type="button" data-testid="work-item-activity-feed.ui.compact-activity-dropdown--trigger">' +
+    '<span><div><span>Comments</span></div></span><span><span aria-hidden="true"><svg viewBox="0 0 16 16" role="presentation"></svg></span></span></button></div>';
+// The Apps dropdown once opened, drawn right after its button: one item for each app's view. The narrow column's dropdown
+// was not seen open; the checks give it a menu of the same make.
+const APP_VIEW = 'work-item-activity-feed.tab.ari:cloud:ecosystem::extension/00000000-0000-4000-8000-000000000001/00000000-0000-4000-8000-000000000002/static/zendesk-support-issue-activity';
+const APPS_MENU = '<div data-testid="work-item-activity-feed.ui.buttons.apps-dropdown--content--container"><div><div id="ds--dropdown--1" data-ds--level="1" data-placement="bottom-end" ' +
+    'data-testid="work-item-activity-feed.ui.buttons.apps-dropdown--content" tabindex="0"><div aria-busy="false" data-testid="work-item-activity-feed.ui.buttons.apps-dropdown--menu-wrapper--menu-group" role="menu">' +
+    '<div role="group" data-section="true"><button data-testid="' + APP_VIEW + '" role="menuitem" type="button"><span data-testid="' + APP_VIEW + '--primitive--container"><div>' +
+    '<span data-item-title="true" data-testid="' + APP_VIEW + '--primitive--title"><span>Zendesk Support</span></span></div></span></button></div></div></div></div></div>';
+
 const NEW = CSS + '<div id="jira-page-layout-main" data-testid="page-layout.main" role="main"><div><div data-testid="work-item-layout.columns">' +
     '<div data-testid="work-item-layout.content-section"><div id="jira-issue-header">' +
         '<div data-component-selector="breadcrumbs-wrapper"><div role="list"><div role="listitem">' + crumb('EBR-1001') + '</div></div></div>' +
@@ -58,7 +88,7 @@ const NEW = CSS + '<div id="jira-page-layout-main" data-testid="page-layout.main
             field('single-line-text.customfield_11662', 'unpinned', 'EVE Server', '<span>Tranquility</span>'),
             field('rich-text.customfield_11661', 'unpinned', 'Computer Info', '<span>None</span>')]) +
     '</div></div>' +
-    '<div data-testid="activity-feed.activity-panel"><p>Activity</p></div>' +
+    ACTIVITY +
     '</div>' +
     '<div data-testid="flex-resizer.ui.handle.resizer"></div>' +
     '<div data-testid="work-item-layout.sidebar-section">' +
@@ -92,7 +122,9 @@ const NEW = CSS + '<div id="jira-page-layout-main" data-testid="page-layout.main
                     '<span aria-hidden="true"><svg viewBox="0 0 16 16" role="presentation"></svg></span></button></span></div></div>') +
                 '<div role="region" aria-label="Apps section"><div>' +
                     group('sentry', 'Sentry', 'Linked Issues', false, '') +
-                    group('zendesk-support-issue-context', 'Zendesk Support', 'Linked Tickets', false, '') +
+                    // open, as v3.67.2 left it for whoever clicked Assign to GM: no sub-title then, so the header reads "Zendesk Support"
+                    // alone. It lists the linked tickets; the composer is in the Activity section.
+                    group('zendesk-support-issue-context', 'Zendesk Support', '', true, '<div data-vc="context-group-zendesk-support-issue-context-body"><label for="ticket-list-subdomain">Select Zendesk subdomain</label></div>') +
                 '</div></div>') +
         '</div>' +
         '<div><div data-testid="created-date.ui.read.meta-date"><span>Created 3 days ago</span></div><div data-testid="updated-date.ui.read.meta-date"><span>Updated yesterday</span></div></div>' +
@@ -125,4 +157,4 @@ const OLD = CSS + '<div id="jira-page-layout-main" role="main"><div class="old-c
     '</div>' +
     '</div></div>';
 
-module.exports = { NEW: NEW, OLD: OLD };
+module.exports = { NEW: NEW, OLD: OLD, ACTIVITY_NARROW: ACTIVITY_NARROW, APPS_MENU: APPS_MENU };
