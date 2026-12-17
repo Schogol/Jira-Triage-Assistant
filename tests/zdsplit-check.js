@@ -10,6 +10,8 @@
 //  - Write a comment puts the keyboard into Jira's comment box: its line clicked once, its editor focused, for six seconds
 //  - ...and once that comment is saved (the editor was open and is shut, and Jira lists a comment of a higher number than
 //    any there was), Zendesk Support is picked again and the comments are read anew; one given up leaves the view alone
+//  - Reply on a listed comment: that comment's Reply button in Jira's list clicked once, the editor that comes of it
+//    focused (not one that was open before), a comment Jira has not drawn said so
 //  - both switches are off until their user turns them on
 //  - the comments: what Jira is asked, what is kept and for how long, a read under way, a read that fails
 const S = require('./source');
@@ -57,17 +59,27 @@ function El(inside, more) {
 }
 const hears = { document: {}, window: {} }, unheard = [];
 let commentsTab = null, compact = null, scrolled = [], line = null, editor = null;   // line, editor: Jira's comment box, shut and open
-let listed = [];   // the numbers of the comments in Jira's own list (what its Comments view has drawn)
+let listed = [];   // the numbers of the comments in Jira's own list (what its Comments view has drawn); { reply: n } for one marked as a reply is
+let others = [], replyButtons = {}, askedFor = [];   // editors open besides the comment box; Jira's Reply buttons by comment; the comments a Reply button was looked for
+const toasts = [];
 global.jitaCurrentKey = () => key;
 global.jitaZendeskShown = () => shown;
 global.jitaNewIssuePage = () => newPage;
 global.jitaEnsureZendeskTab = () => new Promise((resolve) => { ensures.push(resolve); });
-global.SELECTORS = { ACTIVITY_APPS: 'APPS', ACTIVITY_COMPACT: 'COMPACT', ACTIVITY_PANEL: 'PANEL', ACTIVITY_REGION: 'REGION', ACTIVITY_COMMENTS: 'COMMENTS', COMMENT_LINE: 'LINE', COMMENT_EDITOR: 'EDITOR', COMMENT_ID: 'IDS' };
+global.SELECTORS = { ACTIVITY_APPS: 'APPS', ACTIVITY_COMPACT: 'COMPACT', ACTIVITY_PANEL: 'PANEL', ACTIVITY_REGION: 'REGION', ACTIVITY_COMMENTS: 'COMMENTS', COMMENT_LINE: 'LINE', COMMENT_EDITOR: 'EDITOR', COMMENT_ID: 'IDS', COMMENT_REPLY: 'REPLY', ANY_EDITOR: 'ANY' };
 global.document = {
     body: BODY,
     get activeElement() { return active; },
-    querySelector: (sel) => (sel === 'APPS, COMPACT' ? opener : sel === 'COMMENTS' ? commentsTab : sel === 'COMPACT' ? compact : sel === 'LINE' ? line : sel === 'EDITOR' ? editor : null),
-    querySelectorAll: (sel) => { if (sel !== 'IDS') { throw new Error('the page was asked for every ' + sel); } return listed.map((n) => ({ getAttribute: (name) => (name === 'data-pagination-comment-id' ? n : null) })); },
+    querySelector: (sel) => {
+        const reply = /^\[data-testid="issue-comment-base\.ui\.comment\.custom-comment\.(.*)\.comment-actions"\] REPLY$/.exec(sel);
+        if (reply) { askedFor.push(reply[1]); return replyButtons[reply[1]] || null; }
+        return sel === 'APPS, COMPACT' ? opener : sel === 'COMMENTS' ? commentsTab : sel === 'COMPACT' ? compact : sel === 'LINE' ? line : sel === 'EDITOR' ? editor : null;
+    },
+    querySelectorAll: (sel) => {
+        if (sel === 'ANY') { return (editor ? [editor] : []).concat(others); }   // every editor in the Activity section
+        if (sel !== 'IDS') { throw new Error('the page was asked for every ' + sel); }
+        return listed.map((n) => ({ getAttribute: (name) => (n && n.reply ? (name === 'data-comment-id' ? n.reply : null) : (name === 'data-pagination-comment-id' ? n : null)) }));
+    },
     getElementById: () => null,   // no pane: drawing is the browser's
     addEventListener: (name, fn, capture) => { (hears.document[name] = hears.document[name] || []).push({ fn: fn, capture: capture }); }
 };
@@ -84,7 +96,7 @@ global.$ = { ajax: (o) => {
     asked.push(o.url); answers.push(r);
     return r;
 } };
-global.JiTA = { HOST: 'https://jira.invalid', util: { fmtDate: (iso) => 'on ' + String(iso).slice(0, 10) }, caught: (where) => { caught.push(where); } };
+global.JiTA = { HOST: 'https://jira.invalid', ui: { toast: (text) => { toasts.push(text); } }, util: { fmtDate: (iso) => 'on ' + String(iso).slice(0, 10) }, caught: (where) => { caught.push(where); } };
 eval(S.top(src, 'JiTA.zdsplit'));
 const Z = JiTA.zdsplit;
 const fresh = () => { key = 'EBR-1'; shown = false; newPage = true; opener = El(); active = BODY; ensures = []; Z._for = ''; Z._tries = 0; Z._triedAt = 0; Z._chose = ''; Z._opening = false; Z._wrote = null; store.sdZdFirst = true; };   // the switch on, as its user turned it
@@ -127,8 +139,8 @@ const settle = async (v) => { ensures.forEach((r) => r(v)); await flush(); await
     await advance(10);
     Z.sync();
     ok('...and so does the first one, come back to', ensures.length === 6, ensures.length + ' picks');
-    const others = ['EDR-5', 'EO-9', ''].map((k) => { fresh(); key = k; Z.sync(); return ensures.length; });
-    ok('a defect, or no issue at all, is left as it is', others.join() === '0,0,0', others.join());
+    const elsewhere = ['EDR-5', 'EO-9', ''].map((k) => { fresh(); key = k; Z.sync(); return ensures.length; });
+    ok('a defect, or no issue at all, is left as it is', elsewhere.join() === '0,0,0', elsewhere.join());
     fresh();
     store.sdZdFirst = false;
     Z.sync();
@@ -349,7 +361,72 @@ const settle = async (v) => { ensures.forEach((r) => r(v)); await flush(); await
     Z.sync();
     ok('...it comes after', ensures.length === 1, ensures.length + ' picks');
     await settle(true);
-    line = null; editor = null; listed = []; timers = [];
+    wrote([900, 850]);
+    listed = ['900']; editor = El();
+    Z.sync();
+    editor = null; listed = ['900', { reply: '905' }];
+    Z.sync();
+    ok('a reply saved counts as well: it has its number, though it is no entry of the list', ensures.length === 1, ensures.length + ' picks');
+    await settle(true);
+    wrote([900, 850]);
+    shown = true;   // the view not switched yet: Zendesk Support's own composer is the one editor in the section
+    others = [El()];
+    Z.sync();
+    shown = false; others = []; listed = ['900', '950'];
+    Z.sync();
+    ok('Zendesk Support\'s own composer, on the page a moment longer, is no editor of Jira\'s views: nobody has written yet', ensures.length === 0 && Z._wrote.open === false, ensures.length + ' picks, open ' + (Z._wrote && Z._wrote.open));
+    line = null; editor = null; listed = []; others = []; timers = [];
+
+    // ---- Reply on a listed comment ----
+    const replying = (id) => { fresh(); timers = []; line = null; editor = null; others = []; replyButtons = {}; askedFor = []; toasts.length = 0; commentsTab = El(); Z._reply(id); };
+    replying('9002');
+    ok('Reply takes the way Write a comment takes: Jira\'s Comments tab clicked, the view the user\'s, the way back kept open', commentsTab.clicks === 1 && Z._chose === 'EBR-1' && !!Z._wrote && Z._wrote.key === 'EBR-1', commentsTab.clicks + ' ' + Z._chose);
+    await advance(300);
+    ok('...while Jira draws its list, that comment\'s Reply button is looked for, by the comment\'s number', timers.length === 1 && askedFor.length >= 2 && askedFor.every((x) => x === '9002'), J(askedFor));
+    replyButtons['9002'] = El(); replyButtons['9003'] = El();
+    await advance(450);
+    ok('...clicked once, however long the reply box takes to open, and no other comment\'s', replyButtons['9002'].clicks === 1 && replyButtons['9003'].clicks === 0 && timers.length === 1, replyButtons['9002'].clicks + ' clicks');
+    let box = El();
+    others = [box];
+    await advance(200);
+    ok('...and the editor that comes of it is given the keyboard, then left alone', box.focused.length === 1 && replyButtons['9002'].clicks === 1 && timers.length === 0 && toasts.length === 0, box.focused.length + ' times, ' + timers.length + ' timers');
+    replying('9002');
+    editor = El();   // Jira's comment box at the foot, open with a draft
+    replyButtons['9002'] = El();
+    await advance(200);
+    box = El();
+    others = [box];
+    await advance(200);
+    ok('an editor open before the click (a draft in the comment box) is not taken for the reply box', replyButtons['9002'].clicks === 1 && box.focused.length === 1 && editor.focused.length === 0, box.focused.length + ' / ' + editor.focused.length);
+    replying('9002');
+    replyButtons['9002'] = El();
+    await advance(200);
+    box = El();
+    const inBox = El();
+    box.kids = [inBox];
+    others = [box];
+    active = inBox;
+    await advance(200);
+    ok('a reply box Jira gave the keyboard itself is not given it again', box.focused.length === 0 && timers.length === 0, box.focused.length + ' times');
+    replying('9002');
+    await advance(5900);
+    ok('a comment Jira has not drawn is looked for for six seconds', timers.length === 1 && toasts.length === 0, timers.length + ' timers');
+    await advance(300);
+    ok('...then said so, once, for the user to reply there by hand', timers.length === 0 && toasts.length === 1 && /not drawn in Jira's Comments view/.test(toasts[0]), J(toasts));
+    replying('9002');
+    replyButtons['9002'] = El();
+    await advance(6300);
+    ok('a Reply button clicked whose box never came is not said to be missing', replyButtons['9002'].clicks === 1 && toasts.length === 0 && timers.length === 0, J(toasts));
+    replying('9002');
+    await advance(200);
+    key = 'EBR-2'; shown = true;
+    replyButtons['9002'] = El();
+    await advance(6300);
+    ok('the report left meanwhile: nothing is clicked on the next one, and nothing said', replyButtons['9002'].clicks === 0 && toasts.length === 0 && timers.length === 0, replyButtons['9002'].clicks + ' clicks');
+    replying('9002"] *, [x="');
+    await advance(6300);
+    ok('a number that is none never reaches the page as a selector', askedFor.length === 0 && toasts.length === 1, J(askedFor));
+    line = null; editor = null; listed = []; others = []; replyButtons = {}; timers = []; commentsTab = null;
     delete Z._cache['EBR-1'];   // put there by hand above, not by a read
 
     // ================= the reader is left where they were =================

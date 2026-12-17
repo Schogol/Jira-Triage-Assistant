@@ -1283,7 +1283,7 @@ function issueOldChecks(m) {
 // it shows, as on the real page.
 function zendeskPage(data) {
     const q = (s, root) => (root || document).querySelector(s), qa = (s, root) => Array.prototype.slice.call((root || document).querySelectorAll(s));
-    const P = { q: q, qa: qa, asked: [], failing: false, clicks: { apps: 0, item: 0, comments: 0, line: 0 } };
+    const P = { q: q, qa: qa, asked: [], failing: false, clicks: { apps: 0, item: 0, comments: 0, line: 0, reply: [] }, draft: false };
     const ajax = $.ajax;
     $.ajax = (o) => {
         if (!/\/comment\?/.test(o.url)) { return ajax(o); }
@@ -1311,27 +1311,53 @@ function zendeskPage(data) {
         arm();
     };
     // ...and P.shut shuts that editor again: with a number, as on a comment saved (it joins Jira's list, and Jira's answer
-    // for the report's comments), with none, as on one given up.
+    // for the report's comments), with none, as on one given up. With P.draft set, the view comes with that box open
+    // already, as Jira brings back a comment left unsaved. A comment's Reply button gives it a reply box of its own a
+    // moment later, which P.shutReply shuts the same way: a reply saved stands under its comment, with a number but not as
+    // an entry of the list.
+    const EDITOR = '<div class="ProseMirror" contenteditable="true" role="textbox"';
+    const answer = (id, text) => {
+        data.comments.comments.unshift({ id: id, author: { displayName: 'ISD Me' }, created: '2026-12-17T12:00:00.000+0000', updated: '2026-12-17T12:00:00.000+0000', body: text, renderedBody: '<p>' + text + '</p>' });
+        data.comments.total++;
+    };
     const arm = () => {
         const line = q('[data-testid="issue-view-activity-comment.comment-add-editor.textarea"]', P.tabpanel);
-        if (!line) { return; }
-        const home = line.parentElement, shutHtml = home.innerHTML;
-        line.addEventListener('click', () => {
-            P.clicks.line++;
-            setTimeout(() => {
-                home.innerHTML = '<div class="ProseMirror" contenteditable="true" role="textbox"></div>';
+        if (line) {
+            const home = line.parentElement, shutHtml = home.innerHTML;
+            const open = () => {
+                home.innerHTML = EDITOR + '></div>';
                 P.shut = (id) => {
                     home.innerHTML = shutHtml;
                     arm();
                     const ul = q('[data-testid="issue.activity.comments-list"] ul', P.tabpanel);
                     if (!id || !ul) { return; }   // given up; or the view is another by now
                     ul.insertAdjacentHTML('beforeend', '<li tabindex="-1" data-pagination-comment-id="' + id + '"><p>My new comment.</p></li>');
-                    data.comments.comments.unshift({ id: id, author: { displayName: 'ISD Me' }, created: '2026-12-17T12:00:00.000+0000', updated: '2026-12-17T12:00:00.000+0000', body: 'My new comment.', renderedBody: '<p>My new comment.</p>' });
-                    data.comments.total++;
+                    answer(id, 'My new comment.');
                 };
-            }, 100);
+            };
+            line.addEventListener('click', () => { P.clicks.line++; setTimeout(open, 100); });
+            if (P.draft) { P.draft = false; open(); }
+        }
+        qa('[data-testid="issue-comment-base.ui.comment.custom-comment.reply-tooltip"]', P.tabpanel).forEach((button) => {
+            if (button.getAttribute('data-lc-armed')) { return; }
+            button.setAttribute('data-lc-armed', '1');
+            const li = button.closest('li'), of = li.getAttribute('data-pagination-comment-id');
+            button.addEventListener('click', () => {
+                P.clicks.reply.push(of);
+                setTimeout(() => {
+                    li.insertAdjacentHTML('beforeend', '<div data-lc="reply-box">' + EDITOR + ' data-lc-reply="' + of + '"></div></div>');
+                    P.shutReply = (id) => {
+                        const box = q('[data-lc="reply-box"]', li);
+                        if (box) { box.remove(); }
+                        if (!id || !li.isConnected) { return; }
+                        li.insertAdjacentHTML('beforeend', '<div><span data-testid="comment-base-item-' + id + '" data-comment-id="' + id + '"><p>My reply.</p></span></div>');
+                        answer(id, 'My reply.');
+                    };
+                }, 100);
+            });
         });
     };
+    P.replying = () => (document.activeElement ? document.activeElement.getAttribute('data-lc-reply') : null);
     P.editing = () => !!document.activeElement && document.activeElement.classList.contains('ProseMirror');
     const shutMenu = () => { P.apps.setAttribute('aria-expanded', 'false'); qa('[data-testid$="apps-dropdown--content--container"]').forEach((n) => { n.remove(); }); };
     P.apps.addEventListener('click', () => {
@@ -1417,7 +1443,7 @@ function zdFirstChecks(m) {
     const t = 'Zendesk first', J = JSON.stringify;
     ok(t + ': the report starts on Comments, its Activity section below what the column shows', m.start.label === 'Comments' && m.start.appsBelow && m.start.scroll === 0, J(m.start));
     ok(t + ': with its switch never touched nothing is picked, and Settings shows the switch off', m.untouched.label === 'Comments' && m.untouched.apps === 0 && m.untouched.pane === false && m.untouched.there && m.untouched.on === false, J(m.untouched));
-    ok(t + ': the switch turned on, the bug report on screen is put on Zendesk Support by itself: the Apps dropdown opened once, its item picked', m.first.label === 'Zendesk Support' && J(m.first.clicks) === '{"apps":1,"item":1,"comments":0,"line":0}', m.first.label + ' ' + J(m.first.clicks));
+    ok(t + ': the switch turned on, the bug report on screen is put on Zendesk Support by itself: the Apps dropdown opened once, its item picked', m.first.label === 'Zendesk Support' && m.first.clicks.apps === 1 && m.first.clicks.item === 1 && m.first.clicks.comments === 0 && m.first.clicks.line === 0, m.first.label + ' ' + J(m.first.clicks));
     ok(t + ': ...and the reader is left where they were: the column not scrolled down to the dropdown, the keyboard not left on it', m.first.scroll === 0 && m.first.focus === 'body', J({ scroll: m.first.scroll, focus: m.first.focus }));
     ok(t + ': the user going to Jira\'s Comments view has picked it: Zendesk Support is not put back', m.write.comments === 1 && m.write.label === 'Comments' && m.write.apps === 0, J(m.write));
     ok(t + ': ...and their comment box is opened with one click, the keyboard in it', m.write.line === 1 && m.write.editing === true, J(m.write));
@@ -1447,7 +1473,7 @@ async function zdCommentsView(data) {
     await sleep(DRAWN);
     const pane = q('#jita-zdc');
     if (!pane) { m.pane = null; return m; }
-    const cards = () => qa('#jita-zdc .jzc-c').map((c) => ({ who: q('.jzc-who', c).textContent, when: q('.jzc-meta', c).lastElementChild.textContent, text: q('.jzc-body', c).textContent.replace(/\s+/g, ' ').trim() }));
+    const cards = () => qa('#jita-zdc .jzc-c').map((c) => ({ who: q('.jzc-who', c).textContent, when: q('.jzc-when', c).textContent, reply: !!q('.jzc-reply', c), text: q('.jzc-body', c).textContent.replace(/\s+/g, ' ').trim() }));
     const list = q('.jzc-list', pane);
     m.pane = { key: pane.getAttribute('data-key'), asked: asked.slice(), last: region.lastElementChild === pane, kids: region.children.length, n: q('.jzc-n', pane).textContent, cards: cards(), panel: box(tabpanel),
         heading: q('.jzc-fold', pane).textContent, notes: qa('.jzc-note', pane).length };
@@ -1499,6 +1525,7 @@ function zdCommentsChecks(m) {
         J({ kids: p.kids, last: p.last, heading: p.heading, notes: p.notes }));
     ok(t + ': each with who wrote it and when, an edited one marked, a nameless author called Someone', p.cards.length === 3 && p.cards[0].who === 'ISD Newest' && /^17 Dec 2026, \d\d:15$/.test(p.cards[0].when) &&
         p.cards[1].who === 'ISD Careless' && /^16 Dec 2026, \d\d:00 \(edited\)$/.test(p.cards[1].when) && p.cards[2].who === 'Someone' && /^15 Dec 2026, \d\d:00$/.test(p.cards[2].when), J(p.cards.map((c) => [c.who, c.when])));
+    ok(t + ': each with a Reply button after its time', p.cards.length === 3 && p.cards.every((c) => c.reply), J(p.cards.map((c) => c.reply)));
     ok(t + ': their text as Jira renders it, and the plain text where no rendering came', p.cards.length === 3 && /^Reproduced on the test server\. onetwo( line \d+)+$/.test(p.cards[0].text) && p.cards[1].text === 'Styled texta bad link EDR-1' &&
         p.cards[2].text === 'Only the plain text of this one came.', J(p.cards.map((c) => c.text.slice(0, 60))));
     const c = m.clean;
@@ -1628,6 +1655,20 @@ async function zdWriteView(data) {
     if (P.shut) { P.shut('9100'); }
     await sleep(1000);   // the page watcher's look, the menu drawn, its item picked, the comments drawn and read
     m.saved = { label: P.label.textContent, apps: P.clicks.apps - a, pane: !!q('#jita-zdc'), asked: asked.slice(n), cards: cards(), n: q('#jita-zdc .jzc-n') ? q('#jita-zdc .jzc-n').textContent : null };
+    // Reply on the third comment listed (9002), Jira's comment box at the foot coming open with a draft: that comment's
+    // Reply button clicked in Jira's own list, and the keyboard put into the reply box, not into the draft
+    const replies = qa('#jita-zdc .jzc-reply');
+    P.draft = true;
+    if (replies[2]) { replies[2].click(); }
+    await sleep(650);
+    m.reply = { buttons: replies.length, label: P.label.textContent, clicked: P.clicks.reply.slice(), replying: P.replying(), draft: qa('.ProseMirror', P.tabpanel).length };
+    // the draft given up, then the reply saved: back to Zendesk Support, the reply among the comments
+    if (P.shut) { P.shut(null); }
+    await sleep(300);
+    a = P.clicks.apps;
+    if (P.shutReply) { P.shutReply('9101'); }
+    await sleep(1000);
+    m.replied = { label: P.label.textContent, apps: P.clicks.apps - a, cards: cards(), n: q('#jita-zdc .jzc-n') ? q('#jita-zdc .jzc-n').textContent : null };
     return m;
 }
 function zdWriteChecks(m) {
@@ -1639,6 +1680,9 @@ function zdWriteChecks(m) {
     ok(t + ': a comment given up (its editor shut, nothing new in Jira\'s list) leaves the user on Comments', m.gaveUp.label === 'Comments' && m.gaveUp.apps === 0, J(m.gaveUp));
     ok(t + ': a comment saved brings Zendesk Support back by itself, though Zendesk Support first is off', m.saved.label === 'Zendesk Support' && m.saved.apps === 1 && m.saved.pane === true, J(m.saved));
     ok(t + ': ...and the comments are read anew, the new one on top', m.saved.asked.length === 1 && m.saved.n === '4' && m.saved.cards.length === 4 && m.saved.cards[0] === 'ISD Me: My new comment.', J(m.saved));
+    ok(t + ': Reply on a listed comment opens Jira\'s Comments view and clicks that very comment\'s Reply button there, once', m.reply.buttons === 4 && m.reply.label === 'Comments' && J(m.reply.clicked) === '["9002"]', J(m.reply));
+    ok(t + ': ...the keyboard goes into the reply box that comes of it, not into the comment box at the foot, open with a draft', m.reply.replying === '9002' && m.reply.draft === 2, J(m.reply));
+    ok(t + ': the reply saved brings Zendesk Support back, the reply among the comments read anew', m.replied.label === 'Zendesk Support' && m.replied.apps === 1 && m.replied.n === '5' && m.replied.cards[0] === 'ISD Me: My reply.', J(m.replied));
 }
 
 const ISSUE_PAGES = require('./issuepage-fixture.js');

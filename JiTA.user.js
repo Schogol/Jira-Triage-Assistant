@@ -217,7 +217,9 @@ var SELECTORS = {
     ACTIVITY_PANEL:    '[data-testid="activity-feed.activity-panel"]',   // the new page: the whole Activity section
     COMMENT_LINE:      'button[data-testid="issue-view-activity-comment.comment-add-editor.textarea"]',   // ...the "Add a comment" line of its Comments view, which a click turns into the editor
     COMMENT_EDITOR:    '[data-testid="issue.activity.comment"] [contenteditable="true"]',   // ...and that editor, once open
-    COMMENT_ID:        '[data-testid="issue.activity.comments-list"] [data-pagination-comment-id]',   // ...each comment in its list, by its number
+    COMMENT_ID:        '[data-testid="issue.activity.comments-list"] [data-pagination-comment-id], [data-testid="issue.activity.comments-list"] [data-comment-id]',   // ...each comment in its list, by its number (a reply has the second mark alone)
+    COMMENT_REPLY:     'button[data-testid="issue-comment-base.ui.comment.custom-comment.reply-tooltip"]',   // ...a comment's Reply button, among its actions (JiTA.zdsplit._replyButton)
+    ANY_EDITOR:        '[data-testid="activity-feed.activity-panel"] [contenteditable="true"]',   // ...any editor open in the Activity section: the comment box, a reply's, a comment being changed (and Zendesk Support's own)
     ACTIVITY_REGION:   '[data-testid="activity-feed.activity-panel"] [role="region"]',   // ...and the box under its heading, holding the view shown (the first of its kind in there)
     FIELD_BOX:         '[data-testid$="pinned-fields-section"]',   // the new page: a box of fields (several a page, left and right)
     FIELD_HEADING:     '[data-testid^="issue-field-heading-styled-field-heading"], label[data-testid^="work-item-field."][data-testid$=".label"]',
@@ -27992,7 +27994,9 @@ JiTA.declutter = {
  *    goes back to another by itself; a view the user picks is left alone for as long as that report is on screen.
  *  - While Zendesk Support is the view shown, the report's comments are listed beside it (above it where the column has
  *    no room for two): read from Jira, and read-only. Writing one is Jira's own Comments view: Write a comment goes
- *    there, into its comment box, and comes back to Zendesk Support once the comment is saved.
+ *    there, into its comment box, Reply on a listed comment into that comment's reply box, and both come back to Zendesk
+ *    Support once what was written is saved. (A reply can only be written there: Jira's REST API posts no replies, and
+ *    hands them out as comments like any other, so among the listed ones a reply stands as a comment of its own.)
  * Jira draws the Zendesk panel only while it is the view chosen, so the other way round (the panel beside Jira's own
  * comments) cannot be had. The comments are for the issue page Jira draws since December 2026; picking the view works
  * on the page as it was too.
@@ -28041,6 +28045,8 @@ JiTA.zdsplit = {
         ' #jita-zdc .jzc-c:last-child { border-bottom: none; }' +
         ' #jita-zdc .jzc-meta { display: flex; flex-wrap: wrap; gap: 2px 8px; align-items: baseline; margin-bottom: 4px; font-size: 12px; color: var(--ds-text-subtle, #44546f); }' +
         ' #jita-zdc .jzc-who { font-weight: 600; color: var(--ds-text, #172b4d); }' +
+        ' #jita-zdc .jzc-reply { margin-left: auto; font-size: 12px; padding: 0 6px; border-radius: 4px; background: transparent; border: 1px solid transparent; color: var(--ds-text-subtle, #44546f); }' +
+        ' #jita-zdc .jzc-reply:hover { border-color: var(--ds-border, #091e4224); color: var(--ds-text, #172b4d); }' +
         ' #jita-zdc .jzc-note { padding: 10px 0; color: var(--ds-text-subtle, #44546f); }' +
         ' #jita-zdc .jzc-body { overflow-wrap: anywhere; }' +
         ' #jita-zdc .jzc-body p { margin: 0 0 6px; } #jita-zdc .jzc-body p:last-child { margin-bottom: 0; }' +
@@ -28213,15 +28219,34 @@ JiTA.zdsplit = {
     // views is opened, for the user to pick it there. Their pick either way, so the report keeps the view. Then the
     // keyboard goes into the comment box, as soon as that view has drawn it.
     _write: function () {
+        var Z = JiTA.zdsplit;
+        Z._toEditor(Z._leave());
+    },
+    // Reply on one of the listed comments: the same way, into the reply box of that comment in Jira's own list.
+    _reply: function (id) {
+        var Z = JiTA.zdsplit;
+        Z._toReply(Z._leave(), id);
+    },
+    // The way to Jira's own Comments view, taken for the user: returns the report it was taken on.
+    _leave: function () {
         var Z = JiTA.zdsplit, key = jitaCurrentKey(), to = document.querySelector(SELECTORS.ACTIVITY_COMMENTS) || document.querySelector(SELECTORS.ACTIVITY_COMPACT), c = Z._cache[key];
         Z._chose = key;
         // The way back is kept open (_afterWrite): the report, and the highest number among the comments it had.
         Z._wrote = { key: key, open: false, last: (c ? c.list : []).reduce(function (top, one) { return Math.max(top, +one.id || 0); }, 0) };
         if (to) { to.click(); }
-        Z._toEditor(key);
+        return key;
     },
-    // After Write a comment, once the comment is saved: back to Zendesk Support, where the comments are read anew and show
-    // it. Saved means the editor was open and is shut again, and Jira's list holds a comment of a higher number than any
+    // The editors open in Jira's own views of the Activity section. None while Zendesk Support is the view: its composer
+    // is an editor of that section too, and still on the page for a moment after another view is asked for.
+    _editors: function () {
+        return jitaZendeskShown() ? [] : Array.prototype.slice.call(document.querySelectorAll(SELECTORS.ANY_EDITOR));
+    },
+    // A comment's Reply button in Jira's list: among the actions under that comment, which are marked with its number.
+    _replyButton: function (id) {
+        return /^\d+$/.test(id) ? document.querySelector('[data-testid="issue-comment-base.ui.comment.custom-comment.' + id + '.comment-actions"] ' + SELECTORS.COMMENT_REPLY) : null;
+    },
+    // After Write a comment or Reply, once what was written is saved: back to Zendesk Support, where the comments are read
+    // anew and show it. Saved means an editor was open and none is any more, and Jira's list holds a comment of a higher number than any
     // the report had while the editor was open (a comment's number only ever rises: one loaded later from further up the
     // list is an older, lower one, and a comment still being sent has no number yet). An editor shut with no such comment
     // was given up, and the view stays with the user, as does one they pick themselves meanwhile (_picked).
@@ -28230,8 +28255,8 @@ JiTA.zdsplit = {
         if (!w || Z._opening) { return; }
         if (w.key !== key) { Z._wrote = null; return; }
         var ids = document.querySelectorAll(SELECTORS.COMMENT_ID), top = 0;
-        for (var i = 0; i < ids.length; i++) { top = Math.max(top, +ids[i].getAttribute('data-pagination-comment-id') || 0); }
-        if (document.querySelector(SELECTORS.COMMENT_EDITOR)) { w.open = true; w.last = Math.max(w.last, top); }   // still writing: what is listed now is what there was
+        for (var i = 0; i < ids.length; i++) { top = Math.max(top, +(ids[i].getAttribute('data-pagination-comment-id') || ids[i].getAttribute('data-comment-id')) || 0); }
+        if (Z._editors().length) { w.open = true; w.last = Math.max(w.last, top); }   // still writing: what is listed now is what there was
         if (!w.open || top <= w.last) { return; }
         Z._wrote = null;
         Z._chose = '';
@@ -28253,6 +28278,29 @@ JiTA.zdsplit = {
             }
             if (line && !clicked) { clicked = true; line.click(); }
             if (t >= Z.EDITOR_MS) { return; }
+            t += 150;
+            setTimeout(step, 150);
+        })();
+    },
+    // The reply box of one comment, opened and given the keyboard: that comment's Reply button in Jira's list is clicked
+    // once, and the editor that comes of it (one that was not there before the click: the comment box at the foot may be
+    // open with a draft) is focused where Jira has not done so itself. A comment Jira has not drawn in those few seconds
+    // (its list loads older comments as it is scrolled) is said so, for the user to reply there by hand.
+    _toReply: function (key, id) {
+        var Z = JiTA.zdsplit, t = 0, had = null;
+        (function step() {
+            if (jitaCurrentKey() !== key) { return; }
+            var button = had ? null : Z._replyButton(id);
+            if (button) { had = Z._editors(); button.click(); }
+            var fresh = had ? Z._editors().filter(function (e) { return had.indexOf(e) < 0; })[0] : null;
+            if (fresh) {
+                if (!fresh.contains(document.activeElement)) { fresh.focus(); }
+                return;
+            }
+            if (t >= Z.EDITOR_MS) {
+                if (!had) { JiTA.ui.toast('That comment is not drawn in Jira\'s Comments view yet (it loads older ones as you scroll). Its Reply button is there.'); }
+                return;
+            }
             t += 150;
             setTimeout(step, 150);
         })();
@@ -28317,9 +28365,19 @@ JiTA.zdsplit = {
             var box = mk('jzc-c'), meta = mk('jzc-meta'), who = document.createElement('span'), when = document.createElement('span'), body = mk('jzc-body');
             who.className = 'jzc-who';
             who.textContent = one.who;
+            when.className = 'jzc-when';
             when.textContent = Z._when(one.at) + (one.edited ? ' (edited)' : '');
             meta.appendChild(who);
             meta.appendChild(when);
+            if (one.id) {
+                var reply = document.createElement('button');
+                reply.type = 'button';
+                reply.className = 'jzc-reply';
+                reply.textContent = 'Reply';
+                reply.title = 'Opens this comment\'s reply box in Jira\'s own Comments view; you come back here once the reply is saved';
+                reply.addEventListener('click', function () { Z._reply(one.id); });
+                meta.appendChild(reply);
+            }
             if (one.html) { body.appendChild(Z._clean(one.html)); } else { body.textContent = one.text; }
             box.appendChild(meta);
             box.appendChild(body);

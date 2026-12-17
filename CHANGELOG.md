@@ -19,7 +19,7 @@ node tests/release.js patch --fix "..." (or minor --feature "...") does the firs
 ### New features
 
 - New switch, off until you turn it on (Settings \> Features \> Zendesk Support first): a bug report opens with Zendesk Support as its Activity view, so the reply box is there without a click. A view you pick yourself is kept for that report.
-- New switch, off until you turn it on (Comments beside Zendesk Support): the report's comments are listed next to the Zendesk panel, read-only. Write a comment opens Jira's comment box and brings you back once the comment is saved.
+- New switch, off until you turn it on (Comments beside Zendesk Support): the report's comments are listed next to the Zendesk panel. Write a comment, or Reply on one of them, opens Jira's own box for it and brings you back once it is saved.
 
 ## 3.67.3 (2026-12-17)
 

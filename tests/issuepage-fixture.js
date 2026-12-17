@@ -182,10 +182,13 @@ const COMMENTS = { startAt: 0, maxResults: 100, total: 3, comments: [
     { id: '9001', author: null, created: '2026-12-15T08:00:00.000+0000', updated: '2026-12-15T08:00:00.000+0000', body: 'Only the plain text of this one came.', renderedBody: '' }
 ] };
 
-// What Jira draws there for its own Comments view: the comments, each with its number, and under them the line that a
-// click turns into the editor a comment is written in.
+// What Jira draws there for its own Comments view: the comments, each with its number and, among its actions, its Reply
+// button; and under them the line that a click turns into the editor a comment is written in.
 const COMMENTS_VIEW = '<div><span><div data-testid="issue.activity.comments-list"><div><ul>' +
-    ['9001', '9002', '9003'].map((id) => '<li tabindex="-1" data-pagination-comment-id="' + id + '" data-scrubber-id="' + id + '"><p>A comment.</p></li>').join('') + '</ul></div></div><span><div data-testid="sticky-wrapper"><div data-testid="editor-wrapper">' +
+    ['9001', '9002', '9003'].map((id) => '<li tabindex="-1" data-pagination-comment-id="' + id + '" data-scrubber-id="' + id + '"><span data-testid="comment-base-item-' + id + '" data-comment-id="' + id + '">' +
+        '<div data-testid="issue-comment-base.ui.comment.ak-comment.' + id + '"><p>A comment.</p><div data-testid="issue-comment-base.ui.comment.ak-comment.' + id + '-footer">' +
+        '<div data-testid="issue-comment-base.ui.comment.custom-comment.' + id + '.comment-actions"><div><div role="presentation">' +
+        '<button type="button" data-testid="issue-comment-base.ui.comment.custom-comment.reply-tooltip"><span role="img" aria-label="Reply"></span></button></div></div></div></div></div></span></li>').join('') + '</ul></div></div><span><div data-testid="sticky-wrapper"><div data-testid="editor-wrapper">' +
     '<div data-testid="issue.activity.comment"><div><button type="button" data-testid="issue-view-activity-comment.comment-add-editor.textarea"><span>Add a comment or press <span aria-hidden="true">M</span></span></button></div></div>' +
     '</div></div></span></span></div>';
 
