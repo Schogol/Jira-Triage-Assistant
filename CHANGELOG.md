@@ -14,6 +14,13 @@ with JiTA.changelog.parse; tests/changelog-check.js fails the build on any line 
 node tests/release.js patch --fix "..." (or minor --feature "...") does the first three: see tests/README.md.
 -->
 
+## 3.68.0 (2026-12-17)
+
+### New features
+
+- A bug report now opens with Zendesk Support as its Activity view, so the reply box is there without a click. A view you pick yourself is kept for that report. Switch: Settings \> Features \> Zendesk Support first.
+- While Zendesk Support is shown, the report's comments are listed beside it, or above it in a narrow column: read-only, with a button to Jira's own Comments view. Switch: Comments beside Zendesk Support.
+
 ## 3.67.3 (2026-12-17)
 
 ### Fixed issues

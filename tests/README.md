@@ -167,7 +167,11 @@ Two views are the issue page itself, as Jira draws it since December 2026 and as
 pages with the elements JiTA looks for, nested as on the real ones): where the buttons, the dates and the cards go, what
 Declutter finds, how Assign to GM and Close find their way. When Jira changes the page again, save the real page (strip
 scripts and styles; never commit it, it holds reports and names), bring the fixture in line with it, and fix the script
-until both views pass.
+until both views pass. Two more play Jira's part of the Activity section on that page (`zendeskPage` in the check: the
+Apps dropdown, the view shown, Jira's answer for a report's comments) and let the script do the rest by itself: "Zendesk
+first" (a bug report put on Zendesk Support, the reader left where they were) and "Zendesk comments" (the comments
+drawn beside it: where, how wide, and what a comment's HTML may not bring along). They wait a set time for each step
+and then measure, so a breakage that keeps a step from happening costs no timeout.
 `browser.js` drives the browser over the DevTools
 protocol with Node's own WebSocket (Node 22 or later, no npm package); jQuery comes from the script's `@require`,
 checked against its sha256 and kept in the temp folder.

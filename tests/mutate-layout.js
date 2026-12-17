@@ -17,7 +17,7 @@ const LC = 'layout-check.js';
 // (JITA_LAYOUT_ONLY): run with every view, each breakage took 13 s or more, most of it in views it never touches.
 const MEM = 'Members', QC = 'Quality control', CARDS = 'Cards', SET = 'Settings', LDT = 'Lead duties tabs', SETV = 'Settings window',
     PA = 'Player actions', PCARD = 'Player actions, hover card', PJUMP = 'Player actions, rows to lines', PDRAW = 'Player actions, drawn again',
-    SETVH = 'Settings window, highlighted file', ISSUE = 'Issue page', OLDP = 'Issue page as it was';
+    SETVH = 'Settings window, highlighted file', ISSUE = 'Issue page', OLDP = 'Issue page as it was', ZF = 'Zendesk first', ZC = 'Zendesk comments';
 const NEWPAGE = "function jitaNewIssuePage() { return !!document.querySelector('[data-testid=\"work-item-layout.columns\"]'); }";
 const muts = [
     [MEM, 'the note columns are sized by their notes again (v3.49.0)', "'.jita-leadduty-view .ld-mnote { flex: 1 1 0;", "'.jita-leadduty-view .ld-mnote { flex: 1 1 auto;"],
@@ -113,16 +113,66 @@ const muts = [
     [ISSUE, 'the plain sections are not listed', "            add((heads[j].textContent || '').replace(/\\s+/g, ' ').trim(), heads[j].closest(SELECTORS.SIDE_SECTION));\n", ''],
     [ISSUE, 'a plain section is its heading alone', 'heads[j].closest(SELECTORS.SIDE_SECTION));', 'heads[j]);'],
     // Assign to GM: the Zendesk Support view of the Activity section (v3.67.3; its waits are zdpanel-check.js's)
-    [ISSUE, "the header of the right column's Zendesk Support group is taken for the panel, as in v3.67.2", 'if (named(el) && !el.querySelector(SELECTORS.GROUP_TITLE)) {', 'if (named(el)) {'],
+    [ISSUE, "the header of the right column's Zendesk Support group is taken for the panel, as in v3.67.2", 'if (jitaNamedZendesk(el) && !el.querySelector(SELECTORS.GROUP_TITLE)) {', 'if (jitaNamedZendesk(el)) {'],
     [ISSUE, "the Activity row's Apps button is not known", `'button[data-testid="work-item-activity-feed.ui.buttons.apps"]',`, `'button[data-testid="work-item-activity-feed.ui.buttons.app"]',`],
     [ISSUE, "the narrow column's dropdown of views is not known", `'button[data-testid="work-item-activity-feed.ui.compact-activity-dropdown--trigger"]',`, `'button[data-testid="work-item-activity-feed.ui.compact-activity-dropdown"]',`],
     [ISSUE, 'the name of the view shown is not read', `'[data-testid="activity-feed.selected-tab-label"]',`, `'[data-testid="activity-feed.selected-tab"]',`],
-    [ISSUE, 'a view shown already is opened again', '    if (shown && named(shown)) { return true; }\n', ''],
+    [ISSUE, 'a view shown already is opened again', '    if (jitaZendeskShown()) { return true; }\n', ''],
     [OLDP, 'a selected Zendesk Support tab is clicked again', "if (el.getAttribute('aria-selected') !== 'true' && el.getAttribute('aria-pressed') !== 'true') {", "if (el.getAttribute('aria-pressed') !== 'true') {"],
     // Close
     [ISSUE, 'Close clicks every button of the status box', ".find('button').first().click();   // the first:", ".find('button').click();   // the first:"],
     [ISSUE, 'Close picks the first entry with Closed in it', "return $.trim($(this).text()) === 'Closed'; }).first();", "return $(this).text().indexOf('Closed') >= 0; }).first();"],
-    [ISSUE, "Close knows the old page's status menu alone", 'if (!opt.length) {   // the new page:', 'if (false) {   // the new page:']
+    [ISSUE, "Close knows the old page's status menu alone", 'if (!opt.length) {   // the new page:', 'if (false) {   // the new page:'],
+    // ---- Zendesk Support first (v3.68.0; when it is picked and how often is zdsplit-check.js's) ----
+    [ZF, 'the page watcher never looks at it', "        try { if (typeof JiTA !== 'undefined' && JiTA.zdsplit) { JiTA.zdsplit.sync(); } } catch (eZ) { JiTA.caught('zdsplit.sync', eZ); }   // Zendesk Support first, the comments beside it\n", ''],
+    [ZF, 'the reader is thrown down to the Activity section', 'var done = function () { Z._opening = false; back(); };', 'var done = function () { Z._opening = false; };'],
+    [ZF, "the keyboard stays on the dropdown's button", "            try { JiTA.zdsplit._refocus(was); } catch (e) { JiTA.caught('zdsplit._refocus', e); }\n", ''],
+    [ZF, "the Activity section is not known for the user's writing", `    ACTIVITY_PANEL:    '[data-testid="activity-feed.activity-panel"]',`, `    ACTIVITY_PANEL:    '[data-testid="activity-feed.panel"]',`],
+    [ZF, 'the Settings switch shows on whatever is kept', "if (gmGet(o[0], true)) { $sw.addClass('on'); }", "$sw.addClass('on');"],
+    [ZF, 'a Settings switch turned keeps nothing', '                gmSet(o[0], !gmGet(o[0], true));\n', ''],
+    [ZF, 'Zendesk Support first has no switch of that name', "'Zendesk Support first', 'A bug report opens", "'Zendesk first', 'A bug report opens"],
+    // ---- the comments beside Zendesk Support (v3.68.0) ----
+    [ZC, 'the comments are drawn beside every view', 'var region = key && Z.paneOn() && jitaZendeskShown() ? document.querySelector(SELECTORS.ACTIVITY_REGION) : null;',
+        'var region = key && Z.paneOn() ? document.querySelector(SELECTORS.ACTIVITY_REGION) : null;'],
+    [ZC, 'the comments switch is not asked', 'var region = key && Z.paneOn() && jitaZendeskShown() ? document.querySelector(SELECTORS.ACTIVITY_REGION) : null;',
+        'var region = key && jitaZendeskShown() ? document.querySelector(SELECTORS.ACTIVITY_REGION) : null;'],
+    [ZC, 'the box of the view shown is not known', `    ACTIVITY_REGION:   '[data-testid="activity-feed.activity-panel"] [role="region"]',`, `    ACTIVITY_REGION:   '[data-testid="activity-feed.activity-panel"] [role="main"]',`],
+    [ZC, "the last report's comments stay", "if (pane && (pane.parentNode !== region || pane.getAttribute('data-key') !== key)) { Z._unpane(pane); pane = null; }", 'if (pane && pane.parentNode !== region) { Z._unpane(pane); pane = null; }'],
+    [ZC, 'the comments stay when the Zendesk view goes', "if (pane && (pane.parentNode !== region || pane.getAttribute('data-key') !== key)) { Z._unpane(pane); pane = null; }",
+        "if (pane && pane.getAttribute('data-key') !== key) { Z._unpane(pane); pane = null; }"],
+    [ZC, 'the mark stays when the comments go', "if (region) { region.removeAttribute('data-jita-zdc'); region.removeChild(pane); }", 'if (region) { region.removeChild(pane); }'],
+    [ZC, 'the comments go in before the view shown', '        region.appendChild(Z._build(key));\n', '        region.insertBefore(Z._build(key), region.firstChild);\n'],
+    [ZC, 'a narrow column keeps the two side by side', "var how = region.clientWidth >= JiTA.zdsplit.ROW_PX ? 'row' : 'stack';", "var how = 'row';"],
+    [ZC, 'the room is measured once only', '        if (Z._sizer) { Z._sizer.observe(region); }\n', ''],
+    [ZC, 'side by side from 400 px on', 'ROW_PX: 840,', 'ROW_PX: 400,'],
+    [ZC, 'side by side from 2000 px on', 'ROW_PX: 840,', 'ROW_PX: 2000,'],
+    [ZC, 'in a narrow column the comments go under Zendesk Support', '[data-jita-zdc="stack"] { flex-direction: column-reverse; }', '[data-jita-zdc="stack"] { flex-direction: column; }'],
+    [ZC, 'the comments are as wide as Zendesk Support', '[data-jita-zdc="row"] > #jita-zdc { flex: 2 1 0;', '[data-jita-zdc="row"] > #jita-zdc { flex: 3 1 0;'],
+    [ZC, 'a long list is as high as it is long', 'position: sticky; top: 8px; max-height: min(70vh, 640px); }', 'position: sticky; top: 8px; }'],
+    [ZC, 'a long list in a narrow column is as high as it is long', `        ' [data-jita-zdc="stack"] > #jita-zdc { max-height: 300px; }' +\n`, ''],
+    [ZC, 'the list does not scroll in a box of its own', '#jita-zdc .jzc-list { overflow-y: auto; min-height: 0; padding: 0 10px; }', '#jita-zdc .jzc-list { padding: 0 10px; }'],
+    [ZC, 'a folded list keeps its room', `        ' [data-jita-zdc="row"] > #jita-zdc.shut { flex: 0 0 auto; }' +\n`, ''],
+    [ZC, 'a folded list is still shown', `        ' #jita-zdc.shut .jzc-list, #jita-zdc.shut .jzc-again, #jita-zdc.shut .jzc-write { display: none; }' +\n`, ''],
+    [ZC, 'the fold is not remembered', '            gmSet(Z.SHUT_KEY, now);\n', ''],
+    [ZC, 'the fold does not say it is shut', "            fold.setAttribute('aria-expanded', now ? 'false' : 'true');\n", ''],
+    [ZC, 'the ↻ button reads from memory', "again.addEventListener('click', function () { Z._read(key, true); });", "again.addEventListener('click', function () { Z._read(key, false); });"],
+    [ZC, 'Write a comment does nothing', "        write.addEventListener('click', Z._write);\n", ''],
+    [ZC, "the tab of Jira's Comments view is not known", `'button[data-testid="work-item-activity-feed.ui.buttons.Comments"]',`, `'button[data-testid="work-item-activity-feed.ui.buttons.Comment"]',`],
+    [ZC, 'the Settings switch turned does not look at the page', '                if (!JITA_NO_JIRA_UI) { JiTA.zdsplit.sync(); }\n', ''],
+    [ZC, 'no number of comments in the heading', "        pane.querySelector('.jzc-n').textContent = String(c.total);\n", ''],
+    [ZC, 'who wrote a comment is not drawn', '            who.textContent = one.who;\n', ''],
+    [ZC, 'an edited comment is not marked', " + (one.edited ? ' (edited)' : '')", ''],
+    [ZC, 'the plain text of a comment with no rendering is not drawn', 'if (one.html) { body.appendChild(Z._clean(one.html)); } else { body.textContent = one.text; }', 'if (one.html) { body.appendChild(Z._clean(one.html)); }'],
+    [ZC, "a comment's HTML goes in as it came", 'if (one.html) { body.appendChild(Z._clean(one.html)); } else { body.textContent = one.text; }', 'if (one.html) { body.innerHTML = one.html; } else { body.textContent = one.text; }'],
+    [ZC, 'a script is let through', "root.querySelectorAll('script, style, link,", "root.querySelectorAll('style, link,"],
+    [ZC, 'a frame and a form are let through', 'base, iframe, frame, object, embed, video, audio, source, form, input, button,', 'base, frame, object, embed, video, audio, source, button,'],
+    [ZC, 'a drawing is let through', "textarea, select, svg, math, template, noscript'", "textarea, select, math, template, noscript'"],
+    [ZC, 'handlers are let through', "if (name.indexOf('on') === 0 || name === 'style' ||", "if (name === 'style' ||"],
+    [ZC, 'a style is let through', "name.indexOf('on') === 0 || name === 'style' || name === 'id' ||", "name.indexOf('on') === 0 || name === 'id' ||"],
+    [ZC, 'an id is let through', "name.indexOf('on') === 0 || name === 'style' || name === 'id' ||", "name.indexOf('on') === 0 || name === 'style' ||"],
+    [ZC, 'any address is let through', "(isUrl && !/^(https?:|\\/|#|mailto:)/i.test(attrs[k].value.replace(/\\s+/g, '')))", '(false)'],
+    [ZC, 'a link opens in this tab', "            if (el.tagName === 'A') { el.setAttribute('target', '_blank'); el.setAttribute('rel', 'noopener noreferrer'); }\n", ''],
+    [ZC, 'pictures are loaded at once', "            if (el.tagName === 'IMG') { el.setAttribute('loading', 'lazy'); }\n", '']
 ];
 // The check's output on a copy, run on the views named (every view for none): { out, fails, passed, skip }. Only a check
 // that ran to its end says passed or FAILURE.
@@ -141,7 +191,7 @@ function check(text, views) {
 // go, the costliest first, each to the shard that costs least so far. A view costs a run of it (COST, in seconds, as
 // JITA_LAYOUT_TIMES=1 layout-check.js measured it with Edge, the browser's start included; 3 for a view not in it) for
 // each of its breakages and once for the control.
-const COST = { [MEM]: 1.2, [QC]: 1.2, [CARDS]: 1.1, [SET]: 1.1, [LDT]: 3.3, [SETV]: 2.5, [PA]: 3.2, [PCARD]: 1.5, [PJUMP]: 3.8, [PDRAW]: 6.7, [SETVH]: 1.0, [ISSUE]: 2.2, [OLDP]: 1.4 };
+const COST = { [MEM]: 1.2, [QC]: 1.2, [CARDS]: 1.1, [SET]: 1.1, [LDT]: 3.3, [SETV]: 2.5, [PA]: 3.2, [PCARD]: 1.5, [PJUMP]: 3.8, [PDRAW]: 6.7, [SETVH]: 1.0, [ISSUE]: 2.4, [OLDP]: 1.4, [ZF]: 4.2, [ZC]: 3.1 };
 const SHARD = /^(\d+)\/(\d+)$/.exec(process.env.JITA_BREAK_SHARD || '0/1'), K = SHARD ? +SHARD[1] : 0, N = SHARD ? +SHARD[2] : 0;
 if (!SHARD || N < 1 || K >= N) { console.log('JITA_BREAK_SHARD must be k/n with 0 <= k < n, not ' + process.env.JITA_BREAK_SHARD); process.exit(2); }
 const byView = {}, shardOf = {}, load = new Array(N).fill(0);

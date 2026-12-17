@@ -58,7 +58,8 @@ const ACTIVITY = '<div data-testid="activity-feed.activity-panel"><div data-test
         '<button aria-expanded="false" aria-haspopup="true" type="button" data-testid="activity-feed.overflow-menu-trigger"><span><span>More actions</span></span></button>' +
         '</div></div></div>' +
     '</div></div>' +
-    '<div><div><div role="region" aria-label="Activity section"><p>A comment.</p></div></div></div>' +
+    // under the heading: the one box that holds the view shown
+    '<div><div><div role="region" aria-label="Activity section"><div id="work-item-activity-feed-tabpanel" role="tabpanel" tabindex="0"><div><div><p>A comment.</p></div></div></div></div></div></div>' +
     '</div></div></div></div>';
 // ...in a narrow column: the tabs and the Apps button give way to one dropdown, which reads the name of the view shown.
 const ACTIVITY_NARROW = '<div><button aria-expanded="false" aria-haspopup="true" aria-live="polite" aria-label="Show" type="button" data-testid="work-item-activity-feed.ui.compact-activity-dropdown--trigger">' +
@@ -157,4 +158,24 @@ const OLD = CSS + '<div id="jira-page-layout-main" role="main"><div class="old-c
     '</div>' +
     '</div></div>';
 
-module.exports = { NEW: NEW, OLD: OLD, ACTIVITY_NARROW: ACTIVITY_NARROW, APPS_MENU: APPS_MENU };
+// What Jira draws into that box once Zendesk Support is the view: the panel with the composer.
+const ZENDESK_PANEL = '<div><div><span hidden id="forge-ui-renderer"></span><div id="forge-ui-height-observer-wrapper"><div><div>' +
+    '<label for="subdomain-select">Select Zendesk subdomain</label><label for="ticket-select">Select Zendesk Ticket</label>' +
+    '<div role="tablist"><button type="button" role="tab" aria-selected="true">Add internal note</button><button type="button" role="tab" aria-selected="false">Add public reply</button></div>' +
+    '<div style="min-height: 320px"><p>What the player and the GMs wrote.</p></div><button type="button" data-testid="add-comment-button">Add</button>' +
+    '</div></div></div></div></div>';
+// A report's comments as Jira's REST API answers for them, the newest first and rendered. The second is as hostile as a
+// comment can be: what runs, frames, sends or draws, handlers, a style, an id of JiTA's own, addresses that are no web
+// addresses. The third came without a rendering, and without an author.
+const COMMENTS = { startAt: 0, maxResults: 100, total: 3, comments: [
+    { id: '9003', author: { displayName: 'ISD Newest' }, created: '2026-12-17T10:15:00.000+0000', updated: '2026-12-17T10:15:00.000+0000', body: 'Reproduced on the test server.',
+        // long enough to need a box that scrolls: forty lines after its list
+        renderedBody: '<p>Reproduced on the test server.</p>\n<ul><li>one</li><li>two</li></ul>\n' + Array.from({ length: 40 }, (x, i) => '<p>line ' + (i + 1) + '</p>').join('\n') },
+    { id: '9002', author: { displayName: 'ISD Careless' }, created: '2026-12-16T09:00:00.000+0000', updated: '2026-12-16T12:30:00.000+0000', body: 'x',
+        renderedBody: '<p onclick="window.__zdcHit = 1" style="position: fixed" id="jita-side-group">Styled text</p><script>window.__zdcHit = 2;</script><img src="x" onerror="window.__zdcHit = 3">' +
+            '<a href="javascript:window.__zdcHit = 4">a bad link</a> <a href="/browse/EDR-1">EDR-1</a><iframe src="/x"></iframe><form action="/y"><input name="q"></form>' +
+            '<svg onload="window.__zdcHit = 5"></svg><img src="/secure/attachment/1/shot.png" alt="shot">' },
+    { id: '9001', author: null, created: '2026-12-15T08:00:00.000+0000', updated: '2026-12-15T08:00:00.000+0000', body: 'Only the plain text of this one came.', renderedBody: '' }
+] };
+
+module.exports = { NEW: NEW, OLD: OLD, ACTIVITY_NARROW: ACTIVITY_NARROW, APPS_MENU: APPS_MENU, ZENDESK_PANEL: ZENDESK_PANEL, COMMENTS: COMMENTS };

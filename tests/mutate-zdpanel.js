@@ -5,7 +5,7 @@ const fs = require('fs');
 const { execSync } = require('child_process');
 const src = fs.readFileSync(process.env.JITA_SRC || require('path').join(__dirname, '..', 'JiTA.user.js'), 'utf8').replace(/\r\n/g, '\n');
 const H = 'zdpanel-check.js', COPY = 'mutzd.js';
-const NAMED = "return (el.textContent || '').trim().toLowerCase() === 'zendesk support'; };";
+const NAMED = "function jitaNamedZendesk(el) { return (el.textContent || '').trim().toLowerCase() === 'zendesk support'; }";
 const SHOWN = 'var shown = document.querySelector(SELECTORS.ACTIVITY_SHOWN) || document.querySelector(SELECTORS.ACTIVITY_COMPACT);';
 const STATE = "if (el.getAttribute('aria-selected') !== 'true' && el.getAttribute('aria-pressed') !== 'true') {";
 const OPEN = "if (more.getAttribute('aria-expanded') !== 'true') { try { more.click(); } catch (e) { /* ignore */ } }";
@@ -14,18 +14,18 @@ const COMPOSER = "                if (document.querySelector(SELECTORS.ADD_COMME
 const NONE = "                if (jitaHasNoLinkedTicketsMsg()) { resolve('noticket'); return; }\n";
 const muts = [
     // ---- the tab or item ----
-    ['the name is read with the space around it', NAMED, "return (el.textContent || '').toLowerCase() === 'zendesk support'; };"],
-    ['the name is read in its own case alone', NAMED, "return (el.textContent || '').trim() === 'Zendesk Support'; };"],
-    ['anything holding the name is the tab', NAMED, "return (el.textContent || '').trim().toLowerCase().indexOf('zendesk support') >= 0; };"],
-    ["the header of the right column's group is taken for the tab, as in v3.67.2", 'if (named(el) && !el.querySelector(SELECTORS.GROUP_TITLE)) {', 'if (named(el)) {'],
+    ['the name is read with the space around it', NAMED, "function jitaNamedZendesk(el) { return (el.textContent || '').toLowerCase() === 'zendesk support'; }"],
+    ['the name is read in its own case alone', NAMED, "function jitaNamedZendesk(el) { return (el.textContent || '').trim() === 'Zendesk Support'; }"],
+    ['anything holding the name is the tab', NAMED, "function jitaNamedZendesk(el) { return (el.textContent || '').trim().toLowerCase().indexOf('zendesk support') >= 0; }"],
+    ["the header of the right column's group is taken for the tab, as in v3.67.2", 'if (jitaNamedZendesk(el) && !el.querySelector(SELECTORS.GROUP_TITLE)) {', 'if (jitaNamedZendesk(el)) {'],
     ['a selected tab is clicked again', STATE, "if (el.getAttribute('aria-pressed') !== 'true') {"],
     ['a pressed button is clicked again', STATE, "if (el.getAttribute('aria-selected') !== 'true') {"],
     ['a tab is found but never clicked', "                try { el.click(); } catch (e) { /* ignore */ }\n", ''],
     // ---- the view shown already ----
-    ['the view shown already is clicked all the same', '    if (shown && named(shown)) { return true; }\n', ''],
+    ['the view shown already is clicked all the same', '    if (jitaZendeskShown()) { return true; }\n', ''],
     ['the name beside the heading is not read', SHOWN, 'var shown = document.querySelector(SELECTORS.ACTIVITY_COMPACT);'],
     ["the narrow column's dropdown is not read for the view shown", SHOWN, 'var shown = document.querySelector(SELECTORS.ACTIVITY_SHOWN);'],
-    ['whatever view is named counts as Zendesk Support', '    if (shown && named(shown)) { return true; }\n', '    if (shown) { return true; }\n'],
+    ['whatever view is named counts as Zendesk Support', 'return !!shown && jitaNamedZendesk(shown);', 'return !!shown;'],
     // ---- the dropdown ----
     ['with the tab there, a dropdown is looked for all the same', '        if (jitaClickZendeskTab()) { resolve(true); return; }\n        var sel = ', '        var sel = '],
     ['no dropdown breaks it', '        if (!more) { resolve(false); return; }\n', ''],

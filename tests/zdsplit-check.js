@@ -1,0 +1,319 @@
+// zdsplit-check.js - Zendesk Support first, and the comments beside it (JiTA.zdsplit, v3.68.0). Evals the real module
+// against a page of a few stubs and a clock moved by hand; what it draws, and where, is layout-check.js's ("Zendesk
+// first", in a real browser).
+//  - a bug report is put on Zendesk Support: once its views are drawn, not while that is under way, again when Jira went
+//    back by itself, at most four times a visit and a second and a half apart; never a defect, never with the switch off
+//  - a view the user picked is theirs for that visit: a trusted click or key on the Activity section's own controls, or
+//    writing in the section; JiTA's own clicks, and clicks elsewhere, are not that
+//  - picking the view leaves the reader where they were: the scrolling of every box around the views and the keyboard are
+//    put back, three times within a quarter second, unless the reader scrolled, clicked or typed meanwhile
+//  - the comments: what Jira is asked, what is kept and for how long, a read under way, a read that fails
+const S = require('./source');
+const src = S.load();
+
+let fail = 0;
+const ok = (n, c, x) => { console.log((c ? '  PASS  ' : '  FAIL  ') + n + (c ? '' : '  -> ' + (x || ''))); if (!c) fail++; };
+const J = (x) => JSON.stringify(x);
+
+// ---- a clock moved by hand ----
+let now = 1000000, timers = [], seq = 0;
+const hop = setImmediate;
+const flush = () => new Promise((r) => hop(r));
+Date.now = () => now;
+global.setTimeout = (fn, ms) => { timers.push({ id: ++seq, at: now + (ms || 0), fn: fn }); return seq; };
+async function advance(ms) {
+    await flush();
+    const end = now + ms;
+    for (;;) {
+        timers.sort((a, b) => a.at - b.at || a.id - b.id);
+        const t = timers[0];
+        if (!t || t.at > end) { break; }
+        timers.shift(); now = t.at; t.fn();
+        await flush();
+    }
+    now = end;
+    await flush();
+}
+
+// ---- the page ----
+const store = {};
+global.gmGet = (k, d) => (Object.prototype.hasOwnProperty.call(store, k) ? store[k] : d);
+global.gmSet = (k, v) => { store[k] = v; };
+let key = 'EBR-1', shown = false, newPage = true, opener = null, active = null, ensures = [];
+const BODY = { tagName: 'BODY', isConnected: true, focused: 0, focus() { BODY.focused++; } };
+// An element: where it is (its ancestors, by the selectors that match them), how far it is scrolled, what it can do.
+function El(inside, more) {
+    const el = Object.assign({ tagName: 'DIV', scrollTop: 0, parentElement: null, isConnected: true, focused: [], blurred: 0, clicks: 0 }, more || {});
+    el.closest = (sel) => ((inside || []).indexOf(sel) >= 0 ? el : null);
+    el.focus = (o) => { el.focused.push(o || null); };
+    el.blur = () => { el.blurred++; };
+    el.click = () => { el.clicks++; };
+    return el;
+}
+const hears = { document: {}, window: {} }, unheard = [];
+let commentsTab = null, compact = null, scrolled = [];
+global.jitaCurrentKey = () => key;
+global.jitaZendeskShown = () => shown;
+global.jitaNewIssuePage = () => newPage;
+global.jitaEnsureZendeskTab = () => new Promise((resolve) => { ensures.push(resolve); });
+global.SELECTORS = { ACTIVITY_APPS: 'APPS', ACTIVITY_COMPACT: 'COMPACT', ACTIVITY_PANEL: 'PANEL', ACTIVITY_REGION: 'REGION', ACTIVITY_COMMENTS: 'COMMENTS' };
+global.document = {
+    body: BODY,
+    get activeElement() { return active; },
+    querySelector: (sel) => (sel === 'APPS, COMPACT' ? opener : sel === 'COMMENTS' ? commentsTab : sel === 'COMPACT' ? compact : null),
+    getElementById: () => null,   // no pane: drawing is the browser's
+    addEventListener: (name, fn, capture) => { (hears.document[name] = hears.document[name] || []).push({ fn: fn, capture: capture }); }
+};
+global.window = {
+    pageXOffset: 0, pageYOffset: 0,
+    scrollTo: (x, y) => { scrolled.push([x, y]); window.pageXOffset = x; window.pageYOffset = y; },
+    addEventListener: (name, fn, opts) => { (hears.window[name] = hears.window[name] || []).push({ fn: fn, opts: opts }); },
+    removeEventListener: (name, fn) => { unheard.push(name); hears.window[name] = (hears.window[name] || []).filter((h) => h.fn !== fn); }
+};
+const caught = [], asked = [];
+let answers = [];
+global.$ = { ajax: (o) => {
+    const r = { url: o.url, done(fn) { r.ok = fn; return r; }, fail(fn) { r.no = fn; return r; } };
+    asked.push(o.url); answers.push(r);
+    return r;
+} };
+global.JiTA = { HOST: 'https://jira.invalid', util: { fmtDate: (iso) => 'on ' + String(iso).slice(0, 10) }, caught: (where) => { caught.push(where); } };
+eval(S.top(src, 'JiTA.zdsplit'));
+const Z = JiTA.zdsplit;
+const fresh = () => { key = 'EBR-1'; shown = false; newPage = true; opener = El(); active = BODY; ensures = []; Z._for = ''; Z._tries = 0; Z._triedAt = 0; Z._chose = ''; Z._opening = false; delete store.sdZdFirst; };
+const settle = async (v) => { ensures.forEach((r) => r(v)); await flush(); await flush(); };
+
+(async () => {
+    // ================= a bug report is put on Zendesk Support =================
+    ok('both switches are on unless turned off', Z.firstOn() === true && Z.paneOn() === true && (store.sdZdFirst = false, Z.firstOn()) === false && (store.sdZdComments = false, Z.paneOn()) === false);
+    delete store.sdZdComments;
+    fresh();
+    Z.sync();
+    ok('a bug report whose views are drawn, on another view: Zendesk Support is picked', ensures.length === 1 && Z._opening === true, ensures.length + ' picks');
+    ok('...and the user\'s own picks are listened for from then on, before Jira hears them', (hears.document.click || []).length === 1 && hears.document.click[0].capture === true &&
+        (hears.document.keydown || []).length === 1 && hears.document.keydown[0].capture === true, J(Object.keys(hears.document)));
+    Z.sync(); Z.sync();
+    ok('...while that is under way, the page watcher\'s next looks pick nothing more, and listen no more', ensures.length === 1 && hears.document.click.length === 1, ensures.length + ' picks');
+    shown = true;
+    await settle(true);
+    Z.sync();
+    ok('...and once it is shown there is nothing to pick', ensures.length === 1 && Z._opening === false, ensures.length + ' picks');
+    shown = false;   // Jira went back to Comments by itself (the issue drawn again)
+    await advance(1000);
+    Z.sync();
+    ok('Jira gone back to another view by itself: not picked again within a second and a half of the last time', ensures.length === 1, ensures.length + ' picks');
+    await advance(600);
+    Z.sync();
+    ok('...but after that it is', ensures.length === 2, ensures.length + ' picks');
+    for (let i = 0; i < 6; i++) { await settle(false); await advance(1600); Z.sync(); }
+    ok('...four times at most for one visit to a report', ensures.length === 4, ensures.length + ' picks');
+    key = 'EBR-2';
+    await settle(false);
+    Z.sync();
+    ok('another report starts anew', ensures.length === 5, ensures.length + ' picks');
+    key = 'EBR-1';
+    await settle(false);
+    await advance(10);
+    Z.sync();
+    ok('...and so does the first one, come back to', ensures.length === 6, ensures.length + ' picks');
+    const others = ['EDR-5', 'EO-9', ''].map((k) => { fresh(); key = k; Z.sync(); return ensures.length; });
+    ok('a defect, or no issue at all, is left as it is', others.join() === '0,0,0', others.join());
+    fresh();
+    store.sdZdFirst = false;
+    Z.sync();
+    ok('with the switch off nothing is picked', ensures.length === 0);
+    delete store.sdZdFirst;
+    Z.sync();
+    ok('...and turned on again it is, at the next look', ensures.length === 1);
+    fresh();
+    opener = null;
+    Z.sync(); Z.sync(); Z.sync();
+    ok('the new page\'s views not drawn yet: nothing is picked, and none of the four tries is spent', ensures.length === 0 && Z._tries === 0, ensures.length + ' picks, ' + Z._tries + ' tries');
+    opener = El();
+    Z.sync();
+    ok('...drawn, it is picked', ensures.length === 1 && Z._tries === 1);
+    fresh();
+    newPage = false; opener = null;
+    Z.sync();
+    ok('the page as it was has no such dropdown to wait for: its tab is picked', ensures.length === 1);
+    fresh();
+    shown = true;
+    Z.sync();
+    ok('shown already, nothing is picked', ensures.length === 0);
+    fresh();
+    Z.sync();
+    await advance(2000);   // a dropdown waited on for its item takes up to four seconds: longer than the gap between two tries
+    Z.sync();
+    ok('a pick under way is left to finish, however long it takes: no second one is started beside it', ensures.length === 1 && Z._opening === true, ensures.length + ' picks');
+    await settle(false);
+
+    // ================= a view the user picked =================
+    const click = hears.document.click[0].fn, press = hears.document.keydown[0].fn;
+    const VIEWS = Z.VIEWS;
+    fresh();
+    click({ isTrusted: true, target: El([VIEWS]) });
+    Z.sync();
+    ok('a click of the user\'s on the Activity section\'s views: the view is theirs, and nothing is picked', ensures.length === 0 && Z._chose === 'EBR-1', Z._chose);
+    await advance(60000);
+    Z.sync();
+    ok('...for as long as that report is on screen', ensures.length === 0);
+    key = 'EBR-2';
+    Z.sync();
+    ok('...the next report opens on Zendesk Support again', ensures.length === 1 && Z._chose === '');
+    fresh();
+    press({ isTrusted: true, target: El([VIEWS]) });
+    Z.sync();
+    ok('a key of theirs there counts as well', ensures.length === 0);
+    fresh();
+    click({ isTrusted: false, target: El([VIEWS]) });   // JiTA opening the dropdown and clicking its item
+    click({ isTrusted: true, target: El([]) });         // the user, somewhere else on the page
+    click({ isTrusted: true, target: null });
+    Z.sync();
+    ok('JiTA\'s own clicks there, and the user\'s clicks elsewhere, are no pick', ensures.length === 1 && Z._chose === '', Z._chose);
+    fresh();
+    active = El(['PANEL'], { tagName: 'DIV', isContentEditable: true });
+    Z.sync();
+    ok('someone writing a comment in the Activity section has picked their view', ensures.length === 0 && Z._chose === 'EBR-1', Z._chose);
+    fresh();
+    active = El(['PANEL'], { tagName: 'TEXTAREA' });
+    Z.sync();
+    ok('...in a plain text box there too', ensures.length === 0 && Z._chose === 'EBR-1');
+    fresh();
+    active = El([], { tagName: 'INPUT' });
+    Z.sync();
+    ok('...but typing elsewhere (a search, the title) is no pick', ensures.length === 1 && Z._chose === '');
+    fresh();
+    active = El(['PANEL'], { tagName: 'BUTTON' });
+    Z.sync();
+    ok('...nor is a button of the section that merely has the keyboard', ensures.length === 1);
+    fresh();
+    commentsTab = El();
+    Z._write();
+    Z.sync();
+    ok('Write a comment clicks the Comments tab, and that is the user\'s pick', commentsTab.clicks === 1 && Z._chose === 'EBR-1' && ensures.length === 0, commentsTab.clicks + ' ' + Z._chose);
+    commentsTab = null; compact = El();
+    Z._write();
+    ok('...in a narrow column, with no such tab, it opens the dropdown of views', compact.clicks === 1);
+    compact = null;
+    let threw = null;
+    try { Z._write(); } catch (e) { threw = e; }
+    ok('...and with neither it does nothing', threw === null, String(threw));
+
+    // ================= the reader is left where they were =================
+    const trail = () => { const top = El(), mid = El(), low = El(); low.parentElement = mid; mid.parentElement = top; top.scrollTop = 5; mid.scrollTop = 120; return [low, mid, top]; };
+    hears.window = {}; unheard.length = 0; scrolled = []; timers = [];
+    let [low, mid, top] = trail();
+    active = BODY;
+    let back = Z._hold(low);
+    ok('while the view is picked, what the reader does is listened for', ['wheel', 'touchmove', 'keydown', 'mousedown'].every((n) => (hears.window[n] || []).length === 1 && hears.window[n][0].opts.capture === true), J(Object.keys(hears.window)));
+    mid.scrollTop = 900; top.scrollTop = 40; window.pageYOffset = 300;   // the browser scrolled the dropdown's button into view
+    back();
+    ok('the scrolling of every box around the views is put back, and the window\'s', mid.scrollTop === 120 && top.scrollTop === 5 && low.scrollTop === 0 && J(scrolled) === '[[0,0]]', mid.scrollTop + ' ' + top.scrollTop + ' ' + J(scrolled));
+    mid.scrollTop = 700;
+    await advance(1);
+    ok('...again a moment later', mid.scrollTop === 120, String(mid.scrollTop));
+    mid.scrollTop = 650;
+    await advance(200);
+    ok('...not on and on', mid.scrollTop === 650, String(mid.scrollTop));
+    await advance(60);
+    ok('...but once more a quarter second on, and then the listening ends', mid.scrollTop === 120 && unheard.slice().sort().join() === 'keydown,mousedown,touchmove,wheel' && timers.length === 0, mid.scrollTop + ' ' + unheard.join());
+    for (const [what, e, theirs] of [['a turn of the wheel', { isTrusted: true }, true], ['an event the page made up', { isTrusted: false }, false]]) {
+        hears.window = {}; unheard.length = 0; scrolled = []; timers = []; window.pageYOffset = 0;
+        [low, mid, top] = trail();
+        back = Z._hold(low);
+        hears.window.wheel[0].fn(e);
+        mid.scrollTop = 900;
+        back();
+        await advance(300);
+        ok(theirs ? what + ' meanwhile: the scrolling is the reader\'s, and stays' : what + ' is not the reader: the scrolling is put back', mid.scrollTop === (theirs ? 900 : 120), String(mid.scrollTop));
+    }
+    timers = [];
+    back = Z._hold(null);
+    threw = null;
+    try { back(); await advance(300); } catch (e) { threw = e; }
+    ok('with no dropdown (the page as it was) there is nothing to put back, and nothing breaks', threw === null, String(threw));
+    // the keyboard
+    const control = El([Z.VIEWS]), input = El([], { tagName: 'INPUT' });
+    active = control;
+    Z._refocus(input);
+    ok('the keyboard left on a control of the views goes back to what had it, without scrolling to it', J(input.focused) === '[{"preventScroll":true}]' && control.blurred === 0, J(input.focused));
+    Z._refocus(BODY);
+    ok('...and where nothing had it, the control lets go of it (the page\'s body, given the keyboard, takes it from nothing)', control.blurred === 1 && BODY.focused === 0, control.blurred + ' ' + BODY.focused);
+    const gone = El([], { isConnected: false });
+    Z._refocus(gone);
+    ok('...as it does when what had it is no longer on the page', control.blurred === 2 && gone.focused.length === 0);
+    active = El([]);
+    Z._refocus(input);
+    active = input;
+    Z._refocus(input);
+    ok('the keyboard anywhere else is left alone', input.focused.length === 1 && control.blurred === 2, input.focused.length + ' ' + control.blurred);
+    active = BODY;
+    timers = []; caught.length = 0;
+    back = Z._hold(null);
+    active = { tagName: 'X', closest: () => { throw new Error('boom'); } };   // what has the keyboard once the view is picked
+    threw = null;
+    try { back(); } catch (e) { threw = e; }
+    ok('a keyboard that cannot be read is an error caught, not one thrown at the page watcher', threw === null && caught.join() === 'zdsplit._refocus', String(threw) + ' ' + caught.join());
+    active = BODY; timers = [];
+
+    // ================= the comments =================
+    const said = [], drawn = [];
+    Z._say = (k, text) => { said.push(k + ': ' + text); };
+    Z._draw = (k) => { drawn.push(k); };
+    const reset = () => { asked.length = 0; answers = []; said.length = 0; drawn.length = 0; };
+    const comment = (id, more) => Object.assign({ id: String(id), author: { displayName: 'ISD ' + id }, created: '2026-12-17T10:15:00.000+0000', updated: '2026-12-17T10:15:00.000+0000', body: 'b' + id, renderedBody: '<p>r' + id + '</p>' }, more || {});
+    reset();
+    Z._read('EBR-7', false);
+    ok('a report\'s comments are asked of Jira: the newest hundred, rendered', J(asked) === J(['https://jira.invalid/rest/api/2/issue/EBR-7/comment?expand=renderedBody&orderBy=-created&maxResults=100']), J(asked));
+    ok('...saying so meanwhile', J(said) === J(['EBR-7: Reading the comments…']) && drawn.length === 0, J(said));
+    Z._read('EBR-7', false); Z._read('EBR-7', true);
+    ok('...and not asked again while that is under way, not even by the ↻ button', asked.length === 1);
+    answers[0].ok({ total: 250, comments: [comment(3), comment(2, { updated: '2026-12-17T11:00:00.000+0000' }), comment(1, { author: null, renderedBody: null })] });
+    const kept = Z._cache['EBR-7'];
+    ok('the answer is kept and drawn: how many there are in all, and each comment', drawn.join() === 'EBR-7' && kept.total === 250 && kept.list.length === 3 && kept.at === now, J([drawn, kept && kept.total]));
+    ok('...who wrote it (Someone, for none), when, whether it was edited, its rendering, and its plain text for want of one', J(kept.list[0]) === J({ who: 'ISD 3', at: '2026-12-17T10:15:00.000+0000', edited: false, html: '<p>r3</p>', text: 'b3' }) &&
+        kept.list[1].edited === true && kept.list[2].who === 'Someone' && kept.list[2].html === '' && kept.list[2].text === 'b1', J(kept.list));
+    ok('...a count Jira did not give is the number that came', (reset(), Z._read('EBR-8', false), answers[0].ok({ comments: [comment(1), comment(2)] }), Z._cache['EBR-8'].total) === 2 &&
+        (reset(), Z._read('EBR-9', false), answers[0].ok(null), Z._cache['EBR-9'].list.length) === 0);
+    reset();
+    await advance(14000);
+    Z._read('EBR-7', false);
+    ok('read a moment ago, they are drawn again without asking', asked.length === 0 && drawn.join() === 'EBR-7' && said.length === 0, asked.length + ' ' + drawn.join());
+    Z._read('EBR-7', true);
+    ok('...unless the ↻ button asks', asked.length === 1 && drawn.join() === 'EBR-7,EBR-7');
+    answers[0].no({ status: 503 });
+    ok('a read that fails leaves what was read before, and says nothing over it', Z._cache['EBR-7'].list.length === 3 && said.length === 0, J(said));
+    reset();
+    await advance(1100);
+    Z._read('EBR-7', false);
+    ok('15 seconds after they were read they are asked for anew, what was read shown meanwhile', asked.length === 1 && drawn.join() === 'EBR-7' && said.length === 0, asked.length + ' ' + drawn.join());
+    answers[0].ok({ total: 1, comments: [comment(9)] });
+    ok('...and the new answer takes their place', Z._cache['EBR-7'].list.length === 1 && Z._cache['EBR-7'].at === now);
+    reset();
+    Z._read('EBR-10', false);
+    answers[0].no({ status: 404 });
+    ok('a first read that fails says so, with what Jira answered, and how to try again', said.length === 2 && /Could not read the comments \(Jira answered 404\)\. The ↻ button tries again\./.test(said[1]) && !Z._cache['EBR-10'], J(said));
+    reset();
+    Z._read('EBR-10', false);
+    ok('...and the next look asks again', asked.length === 1);
+    answers[0].no(null);
+    ok('...a failure with no answer at all is said plainly', /Could not read the comments\. The/.test(said[said.length - 1]), said[said.length - 1]);
+    reset();
+    Z._read('A B/1', false);
+    ok('the key goes into the address encoded', /\/issue\/A%20B%2F1\/comment\?/.test(asked[0]), asked[0]);
+    answers[0].ok({ comments: [] });
+    for (let i = 100; i < 125; i++) { reset(); Z._read('EBR-' + i, false); answers[0].ok({ comments: [comment(i)] }); }
+    ok('the comments of the last twenty reports are remembered, the older ones let go', Object.keys(Z._cache).length === 20 && !Z._cache['EBR-7'] && !Z._cache['EBR-104'] && !!Z._cache['EBR-105'] && !!Z._cache['EBR-124'], Object.keys(Z._cache).length + ' kept');
+    reset();
+    await advance(20000);
+    Z._read('EBR-105', false);
+    answers[0].ok({ comments: [comment(1)] });
+    reset(); Z._read('EBR-200', false); answers[0].ok({ comments: [] });
+    ok('...one read again counts as new: it outlives the report read after it', !!Z._cache['EBR-105'] && !Z._cache['EBR-106'], Object.keys(Z._cache).slice(0, 3).join());
+    const d = new Date('2026-12-17T10:15:00.000+0000'), p2 = (n) => (n < 10 ? '0' : '') + n;
+    ok('a comment\'s time is its date and, in the reader\'s own time, the hour and minute', Z._when('2026-12-17T10:15:00.000+0000') === 'on 2026-12-17, ' + p2(d.getHours()) + ':' + p2(d.getMinutes()), Z._when('2026-12-17T10:15:00.000+0000'));
+    ok('...and nothing for a date that is none', Z._when('') === '' && Z._when('soon') === '' && Z._when(null) === '');
+
+    console.log(fail ? '\n' + fail + ' FAILURE(S)' : '\nZendesk first checks passed.');
+    process.exit(fail ? 1 : 0);
+})().catch((e) => { console.log('CRASH ' + (e && e.stack || e)); process.exit(2); });
