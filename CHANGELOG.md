@@ -14,6 +14,12 @@ with JiTA.changelog.parse; tests/changelog-check.js fails the build on any line 
 node tests/release.js patch --fix "..." (or minor --feature "...") does the first three: see tests/README.md.
 -->
 
+## 3.67.3 (2026-12-17)
+
+### Fixed issues
+
+- Assign to GM works on Jira's new issue page without opening Zendesk Support first: it opens the panel from the Activity section's Apps button itself. v3.67.2 looked for it in the right column and gave up.
+
 ## 3.67.2 (2026-12-17)
 
 ### Fixed issues

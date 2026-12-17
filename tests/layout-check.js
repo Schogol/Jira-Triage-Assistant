@@ -1089,33 +1089,58 @@ async function issueView(data) {
     m.unhidden = visible();
     m.allLabels = labels();
 
-    // ---- Assign to GM: the Zendesk Support panel opened ----
-    const zTitle = qa(SELECTORS.GROUP_TITLE).filter((t) => /zendesk/i.test(t.textContent))[0], zHead = zTitle ? zTitle.closest('[role="button"]') : qa('[role="tab"]').filter((t) => /zendesk/i.test(t.textContent))[0];
-    const apps = q(SELECTORS.APPS_TOGGLE), clicks = { z: 0, apps: 0 }, said = zHead.hasAttribute('aria-expanded') ? 'aria-expanded' : 'aria-selected';
-    zHead.addEventListener('click', () => { clicks.z++; zHead.setAttribute(said, zHead.getAttribute(said) === 'true' ? 'false' : 'true'); });
-    m.zd = { first: [jitaClickZendeskTab(), clicks.z, zHead.getAttribute(said)], second: [jitaClickZendeskTab(), clicks.z, zHead.getAttribute(said)] };
-    if (apps) {
-        // Apps shut: its groups are not drawn until it is opened, and a moment after
-        const zGroup = zTitle.closest('section').parentElement, home = zGroup.parentElement;
-        // said shut in aria-expanded with a label that names no verb, or in the label alone
-        const shut = (how) => {
-            if (how === 'label') { apps.removeAttribute('aria-expanded'); apps.setAttribute('aria-label', 'Expand Apps'); } else { apps.setAttribute('aria-expanded', 'false'); apps.setAttribute('aria-label', 'Apps'); }
-            zGroup.remove(); zHead.setAttribute('aria-expanded', 'false');
+    // ---- Assign to GM: the Zendesk Support view of the Activity section chosen, the one with the composer ----
+    const zd = { ctx: 0, opener: 0, item: 0, tab: 0 }, snap = () => [zd.opener, zd.item, zd.ctx], zero = () => { zd.opener = 0; zd.item = 0; };
+    // The right column has a group of the same name, another panel (the linked tickets): its header is never to be clicked.
+    const ctxTitle = qa(SELECTORS.GROUP_TITLE).filter((t) => /zendesk/i.test(t.textContent))[0], ctxHead = ctxTitle ? ctxTitle.closest('[role="button"]') : null;
+    if (ctxHead) { ctxHead.addEventListener('click', () => { zd.ctx++; }); }
+    if (data.menu) {
+        // Jira's part: a dropdown's button opens and shuts it, its menu drawn a moment after; an item chosen names the view shown.
+        const wire = (btn, onPick) => {
+            const shutMenu = () => { btn.setAttribute('aria-expanded', 'false'); qa('[data-testid$="apps-dropdown--content--container"]').forEach((n) => { n.remove(); }); };
+            btn.addEventListener('click', () => {
+                zd.opener++;
+                if (btn.getAttribute('aria-expanded') === 'true') { shutMenu(); return; }
+                btn.setAttribute('aria-expanded', 'true');
+                setTimeout(() => {
+                    if (btn.getAttribute('aria-expanded') !== 'true') { return; }
+                    btn.insertAdjacentHTML('afterend', data.menu);
+                    q('[role="menuitem"]').addEventListener('click', () => { zd.item++; onPick(); shutMenu(); });
+                }, 200);
+            });
         };
-        apps.addEventListener('click', () => { clicks.apps++; apps.setAttribute('aria-expanded', 'true'); apps.setAttribute('aria-label', 'Collapse Apps'); setTimeout(() => { home.appendChild(zGroup); }, 250); });
-        m.zd.openApps = !!jitaAppsShut();
-        shut('aria'); m.zd.shutAria = !!jitaAppsShut();
-        clicks.z = 0;
-        m.zd.ensured = [await jitaEnsureZendeskTab(), clicks.apps, clicks.z, zHead.getAttribute('aria-expanded')];
-        shut('label'); m.zd.shutLabel = !!jitaAppsShut();
-        clicks.z = 0; clicks.apps = 0;
-        m.zd.ensuredLabel = [await jitaEnsureZendeskTab(), clicks.apps, clicks.z];
-        // no panel at all, and nothing to open: said at once, not after a wait
-        zGroup.remove();
-        clicks.apps = 0;
+        // found by their own marks, not by the script's selectors: those are what is checked
+        const apps = q('[data-testid="work-item-activity-feed.ui.buttons.apps"]'), label = q('[data-testid="activity-feed.selected-tab-label"]'), views = apps.parentElement;
+        wire(apps, () => { label.textContent = 'Zendesk Support'; apps.setAttribute('aria-label', 'App: Zendesk Support'); apps.setAttribute('data-is-selected', 'true'); });
+        m.zd = { header: ctxHead.textContent.trim() + ' / ' + ctxHead.getAttribute('aria-expanded') };
+        m.zd.alone = [jitaClickZendeskTab()].concat(snap());
+        m.zd.wide = [await jitaEnsureZendeskTab(), label.textContent].concat(snap());
+        zero();
+        m.zd.shown = [await jitaEnsureZendeskTab()].concat(snap());
+        // the dropdown open already, by the user's own click: its item is clicked, its button left as it is
+        label.textContent = 'Comments';
+        apps.click();
+        await waitFor(() => q('[role="menuitem"]'), 'the Apps menu');
+        zero();
+        m.zd.openMenu = [jitaClickZendeskTab(), label.textContent].concat(snap());
+        // a narrow column: one dropdown of every view in place of the tabs and the Apps button, and no name beside the heading
+        label.remove();
+        views.innerHTML = data.narrow;
+        const compact = q('[data-testid="work-item-activity-feed.ui.compact-activity-dropdown--trigger"]'), name = q('span span', compact);
+        wire(compact, () => { name.textContent = 'Zendesk Support'; });
+        zero();
+        m.zd.narrow = [await jitaEnsureZendeskTab(), compact.textContent.trim()].concat(snap());
+        zero();
+        m.zd.narrowShown = [await jitaEnsureZendeskTab(), compact.getAttribute('aria-expanded')].concat(snap());
+        // no views drawn at all: said at once, not after a wait
+        views.innerHTML = '';
         const t0 = Date.now();
-        m.zd.none = [await jitaEnsureZendeskTab(), Date.now() - t0 < 1000, clicks.apps];
-        home.appendChild(zGroup);
+        m.zd.none = [await jitaEnsureZendeskTab(), Date.now() - t0 < 1000].concat(snap());
+    } else {
+        // the page as it was: Zendesk Support is a tab of the Activity section
+        const zTab = qa('[role="tab"]').filter((t) => /zendesk/i.test(t.textContent))[0];
+        zTab.addEventListener('click', () => { zd.tab++; zTab.setAttribute('aria-selected', 'true'); });
+        m.zd = { first: [jitaClickZendeskTab(), zd.tab], second: [jitaClickZendeskTab(), zd.tab], ensured: [await jitaEnsureZendeskTab(), zd.tab] };
     }
 
     // ---- Close: the status menu opened, its Closed entry picked ----
@@ -1177,7 +1202,6 @@ function issueShared(t, m) {
     ok(t + ': Declutter hides the fields and sections chosen, and only those', m.hidden.fields.indexOf('Due date') < 0 && m.hidden.fields.length === m.allLabels.length - (m.allLabels.indexOf('Priority') >= 0 ? 2 : 1),
         'still shown: ' + m.hidden.fields.join(', '));
     ok(t + ': ...and shows them again once they are not chosen', m.unhidden.fields.join() === m.allLabels.join() && m.unhidden.sections.length === m.sections.length && m.unhidden.marked === 0, JSON.stringify(m.unhidden));
-    ok(t + ': Assign to GM opens the Zendesk Support panel, and leaves an open one open', JSON.stringify(m.zd.first) === '[true,1,"true"]' && JSON.stringify(m.zd.second) === '[true,1,"true"]', JSON.stringify([m.zd.first, m.zd.second]));
     ok(t + ': Close opens the status menu and picks its Closed entry, once', m.close.status === 1 && m.close.others === 0 && m.close.picked.join() === 'Closed' && m.alerts.length === 0,
         JSON.stringify(m.close) + ' ' + m.alerts.join(' | '));
     ok(t + ': the detail view finds the box holding both columns', !!m.dv && m.dv.crumb && m.dv.details, JSON.stringify(m.dv));
@@ -1218,10 +1242,16 @@ function issueChecks(m) {
         !/reorder-section/.test(sec('Sentry').el) && /reorder-section\.automation$/.test(sec('Automation').el) && /reorder-section\.apps$/.test(sec('Apps').el) && sec('Apps').titles === 2,
         m.sections.map((x) => x.name + ' = ' + x.el + ' (' + x.titles + ')').join('; '));
     ok(t + ': hidden sections go with their handles, the others stay', m.hidden.sections.join('|') === 'Zendesk Support|Details|Apps' && m.hidden.handles.join('|') === 'details|apps', JSON.stringify(m.hidden));
+    // Each result: what the script said, then the clicks on the dropdown's button, on its Zendesk Support item, and on the
+    // header of the right column's group of the same name.
     const z = m.zd;
-    ok(t + ': the Apps section is known shut by its aria-expanded, or by its label alone', z.openApps === false && z.shutAria === true && z.shutLabel === true, JSON.stringify([z.openApps, z.shutAria, z.shutLabel]));
-    ok(t + ': Assign to GM opens a shut Apps section, then the panel drawn a moment later', JSON.stringify(z.ensured) === '[true,1,1,"true"]' && JSON.stringify(z.ensuredLabel) === '[true,1,1]', JSON.stringify([z.ensured, z.ensuredLabel]));
-    ok(t + ': ...and with no panel and nothing to open, says so at once', JSON.stringify(z.none) === '[false,true,0]', JSON.stringify(z.none));
+    ok(t + ': the right column\'s Zendesk Support group, open, reads that name alone; it is not the panel, and is left alone', z.header === 'Zendesk Support / true' && JSON.stringify(z.alone) === '[false,0,0,0]', z.header + ' ' + JSON.stringify(z.alone));
+    ok(t + ': Assign to GM opens the Activity row\'s Apps dropdown and picks Zendesk Support there', JSON.stringify(z.wide) === '[true,"Zendesk Support",1,1,0]', JSON.stringify(z.wide));
+    ok(t + ': ...shown already, nothing is clicked', JSON.stringify(z.shown) === '[true,0,0,0]', JSON.stringify(z.shown));
+    ok(t + ': ...the dropdown open already, its item is clicked and its button is not', JSON.stringify(z.openMenu) === '[true,"Zendesk Support",0,1,0]', JSON.stringify(z.openMenu));
+    ok(t + ': in a narrow column the one dropdown of views is opened, and Zendesk Support picked', JSON.stringify(z.narrow) === '[true,"Zendesk Support",1,1,0]', JSON.stringify(z.narrow));
+    ok(t + ': ...shown already, the dropdown reading its name is not opened', JSON.stringify(z.narrowShown) === '[true,"false",0,0,0]', JSON.stringify(z.narrowShown));
+    ok(t + ': with no views drawn at all, it says so at once', JSON.stringify(z.none) === '[false,true,0,0,0]', JSON.stringify(z.none));
     ok(t + ': the detail view takes the two columns, or a box around them of the same place and width', near(m.dv.box.l, m.dv.cols.l) && near(m.dv.box.w, m.dv.cols.w) && near(m.dv.box.t, m.dv.cols.t), JSON.stringify([m.dv.el, m.dv.box, m.dv.cols]));
 }
 function issueOldChecks(m) {
@@ -1237,6 +1267,7 @@ function issueOldChecks(m) {
     ok(t + ': Declutter lists the fields and the groups, a group\'s name without its sub-title', m.fields.map((f) => f.label).join('|') === 'Assignee|Labels|Due date|Environment' && m.sections.map((x) => x.name).join('|') === 'Details|Development|More fields',
         m.fields.map((f) => f.label).join('|') + ' / ' + m.sections.map((x) => x.name).join('|'));
     ok(t + ': hidden groups go, the others stay', m.hidden.sections.join('|') === 'Details|More fields', JSON.stringify(m.hidden));
+    ok(t + ': Assign to GM clicks the Activity section\'s Zendesk Support tab, once', JSON.stringify(m.zd.first) === '[true,1]' && JSON.stringify(m.zd.second) === '[true,1]' && JSON.stringify(m.zd.ensured) === '[true,1]', JSON.stringify(m.zd));
 }
 
 const ISSUE_PAGES = require('./issuepage-fixture.js');
@@ -1252,7 +1283,7 @@ const VIEWS = [
     { title: 'Player actions, hover card', page: actsJumpView, check: actsCardChecks, data: { files: JUMP_FILES, part: 'card' } },
     { title: 'Player actions, rows to lines', page: actsJumpView, check: actsJumpChecks, data: { files: JUMP_FILES, part: 'jump' } },
     { title: 'Player actions, drawn again', page: actsJumpView, check: actsRedrawChecks, data: { files: JUMP_FILES, part: 'redraw' } },
-    { title: 'Issue page', page: issueView, check: issueChecks, data: { html: ISSUE_PAGES.NEW, hide: ['Sentry', 'Automation', 'Development'] } },
+    { title: 'Issue page', page: issueView, check: issueChecks, data: { html: ISSUE_PAGES.NEW, hide: ['Sentry', 'Automation', 'Development'], menu: ISSUE_PAGES.APPS_MENU, narrow: ISSUE_PAGES.ACTIVITY_NARROW } },
     { title: 'Issue page as it was', page: issueView, check: issueOldChecks, data: { html: ISSUE_PAGES.OLD, hide: ['Development'], oldMenu: true } }
 ];
 // The files Tampermonkey fetches with the script (@resource), as the page's GM_getResourceText hands them out.

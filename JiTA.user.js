@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name        Jira Triage Assistant
-// @version     3.67.2
+// @version     3.67.3
 // @author      ISD BH Schogol, ISD Tulwar
 // @description Adds a Translate, Assign to GM, Convert to Defect and Close button to Jira, parses Log Files submitted from the EVE client, suggests similar existing defects on bug reports, and (on a defect) lists the open bug reports that best match it, brings back Jira's detail view (the issue list beside the open issue), and reads + translates text you select in screenshot attachments (in-browser OCR)
 // @updateURL   https://github.com/Schogol/Jira-Triage-Assistant/raw/main/JiTA.user.js
@@ -11,8 +11,8 @@
 // @match       https://fenriscreations.atlassian.net/wiki*
 // @match       https://*.cdn.prod.atlassian-dev.net/*
 // @require     https://ajax.googleapis.com/ajax/libs/jquery/3.7.1/jquery.min.js#sha256=/JqT3SQfawRcv/BIHPThkBvs0OEvtFFmqPF/lYI/Cxo=
-// @resource    changelog https://raw.githubusercontent.com/Schogol/Jira-Triage-Assistant/main/CHANGELOG.md?v=3.67.2
-// @resource    settingswindow https://raw.githubusercontent.com/Schogol/Jira-Triage-Assistant/main/settings-window.json?v=3.67.2
+// @resource    changelog https://raw.githubusercontent.com/Schogol/Jira-Triage-Assistant/main/CHANGELOG.md?v=3.67.3
+// @resource    settingswindow https://raw.githubusercontent.com/Schogol/Jira-Triage-Assistant/main/settings-window.json?v=3.67.3
 // @resource    eveplaces https://raw.githubusercontent.com/Schogol/Jira-Triage-Assistant/main/eve-places.json?v=2026-12-06
 // @resource    evetypes https://raw.githubusercontent.com/Schogol/Jira-Triage-Assistant/main/eve-types.json?v=2026-12-06
 // @resource    evemessages https://raw.githubusercontent.com/Schogol/Jira-Triage-Assistant/main/eve-messages.json?v=2026-12-06
@@ -208,7 +208,11 @@ var SELECTORS = {
     GROUP_TITLE:       '[data-testid$="collapsible-group-factory.title"]',
     SECTION_HEADING:   '[data-context-panel-reorder-heading="true"]',   // the new page: the heading of a right-column section that is no group (Details, Automation, Apps)
     SIDE_SECTION:      '[data-testid^="work-item-layout.layout-sidebar.reorder-section."]',   // ...and the section itself
-    APPS_TOGGLE:       'button[data-testid="issue.views.common.collapsible-section.ECOSYSTEM_CONTEXT_PANELS.toggle"]',   // the new page: opens and shuts the right column's Apps
+    // The Activity section's views (Comments, History, ... and the apps' own, such as Zendesk Support with its composer).
+    ACTIVITY_MORE:     'button[data-testid="issue-activity-feed.ui.buttons-with-dropdown.dropdown-menu-stateless--trigger"]',   // the old page, a narrow window: the dropdown of the tabs that do not fit
+    ACTIVITY_APPS:     'button[data-testid="work-item-activity-feed.ui.buttons.apps"]',   // the new page: the Apps button at the end of the row of views, a dropdown of the apps' views
+    ACTIVITY_COMPACT:  'button[data-testid="work-item-activity-feed.ui.compact-activity-dropdown--trigger"]',   // ...in a narrow column: one dropdown of every view, reading the name of the view shown
+    ACTIVITY_SHOWN:    '[data-testid="activity-feed.selected-tab-label"]',   // ...in a wide one: the name of the view shown, beside the heading
     FIELD_BOX:         '[data-testid$="pinned-fields-section"]',   // the new page: a box of fields (several a page, left and right)
     FIELD_HEADING:     '[data-testid^="issue-field-heading-styled-field-heading"], label[data-testid^="work-item-field."][data-testid$=".label"]',
     VC_DETAILS_GROUP:  '[data-vc="issue-view-context-group-details-group"], [data-testid="work-item-layout.layout-sidebar.reorder-section.details"]',
@@ -875,58 +879,52 @@ function jitaWaitClosed(key, tries) {
     });
 }
 
-// Find + click the "Zendesk Support" tab / menu item if present and not already active. Returns true if found.
+// Find + click the "Zendesk Support" tab / menu item of the Activity section if present and not already active. Returns
+// true if found.
 function jitaClickZendeskTab() {
+    var named = function (el) { return (el.textContent || '').trim().toLowerCase() === 'zendesk support'; };
+    // The new issue page (December 2026) names the Activity view on screen: beside the heading in a wide column, on its
+    // one dropdown of views in a narrow one. Zendesk Support shown already leaves nothing to click; and this is asked
+    // first, as that dropdown is then a button of that very text, which a click would only open.
+    var shown = document.querySelector(SELECTORS.ACTIVITY_SHOWN) || document.querySelector(SELECTORS.ACTIVITY_COMPACT);
+    if (shown && named(shown)) { return true; }
     var nodes = document.querySelectorAll('[role="tab"], [role="menuitem"], [role="menuitemradio"], button, [role="button"], a');
     for (var i = 0; i < nodes.length; i++) {
         var el = nodes[i];
-        if ((el.textContent || '').trim().toLowerCase() === 'zendesk support') {
+        // Not the header of the right column's group of the same name: that panel lists the linked tickets and has no
+        // composer, and its header reads "Zendesk Support" alone once the group is open. A click there shut the group
+        // and left the Activity section as it was (v3.67.2 opened that group, taking it for the panel).
+        if (named(el) && !el.querySelector(SELECTORS.GROUP_TITLE)) {
             if (el.getAttribute('aria-selected') !== 'true' && el.getAttribute('aria-pressed') !== 'true') {
                 try { el.click(); } catch (e) { /* ignore */ }
             }
             return true;
         }
     }
-    // The new issue page (December 2026) has the panel as a group among the right column's apps, shut until its header is
-    // clicked: the header of the group titled so, opened when it is shut. The Apps section itself is opened first: shut,
-    // it shows none of its groups.
-    var apps = jitaAppsShut();
-    if (apps) { try { apps.click(); } catch (e3) { /* ignore */ } }
-    var titles = document.querySelectorAll(SELECTORS.GROUP_TITLE);
-    for (var j = 0; j < titles.length; j++) {
-        if (/^zendesk support$/i.test((titles[j].textContent || '').replace(/\s+/g, ' ').trim())) {
-            var head = titles[j].closest ? titles[j].closest('[role="button"]') : null;
-            if (head && head.getAttribute('aria-expanded') === 'false') { try { head.click(); } catch (e2) { /* ignore */ } }
-            return true;
-        }
-    }
     return false;
 }
 
-// The toggle of the new page's Apps section when that section is shut, else null. Shut, it says so in aria-expanded, or
-// only in its label ("Expand Apps": the Automation toggle of the same make has no aria-expanded while shut).
-function jitaAppsShut() {
-    var b = document.querySelector(SELECTORS.APPS_TOGGLE);
-    return b && (b.getAttribute('aria-expanded') === 'false' || /^expand\b/i.test(b.getAttribute('aria-label') || '')) ? b : null;
-}
-
-// Make "Zendesk Support" the active Activity tab so its composer (in the Forge iframe) exists - the panel is lazy:
-// its iframe mounts only when its tab is selected. On a NARROW window the tab is collapsed into a "More" overflow
-// dropdown whose items only render once it's opened, so if the tab isn't directly present we open "More", wait for
-// it to populate, then click. Resolves true if found/clicked. (Heuristic by label; capture the DOM if it ever
-// stops matching.)
+// Make "Zendesk Support" the Activity view on screen, so its composer exists: the panel is lazy, mounted only once its
+// view is chosen. Where the view is not offered outright (the old page's tabs, in a wide window) it is in a dropdown
+// whose items are drawn once it is opened: the old page's "More" in a narrow window; on the new page (December 2026) the
+// Activity row's Apps button, or in a narrow column the one dropdown of every view. That dropdown is opened, waited on,
+// and its item clicked; one that does not hold it is shut again. Resolves true if found/clicked.
 function jitaEnsureZendeskTab() {
     return new Promise(function (resolve) {
-        var appsWereShut = !!jitaAppsShut();   // read before the click below opens them
         if (jitaClickZendeskTab()) { resolve(true); return; }
-        var more = document.querySelector('button[data-testid="issue-activity-feed.ui.buttons-with-dropdown.dropdown-menu-stateless--trigger"]');
-        // Neither the old page's "More" nor a new page's Apps section just opened (its groups are drawn a moment later).
-        if (!more && !appsWereShut) { resolve(false); return; }
-        if (more && more.getAttribute('aria-expanded') !== 'true') { try { more.click(); } catch (e) { /* ignore */ } }
+        var sel = SELECTORS.ACTIVITY_MORE + ', ' + SELECTORS.ACTIVITY_APPS + ', ' + SELECTORS.ACTIVITY_COMPACT;
+        var more = document.querySelector(sel);
+        if (!more) { resolve(false); return; }
+        if (more.getAttribute('aria-expanded') !== 'true') { try { more.click(); } catch (e) { /* ignore */ } }
         var t = 0;
         (function step() {
             if (jitaClickZendeskTab()) { resolve(true); return; }   // clicking the item also closes the dropdown
-            if (t >= 4000) { resolve(false); return; }
+            if (t >= 4000) {
+                var open = document.querySelector(sel);   // looked up anew: Jira may have drawn the button again
+                if (open && open.getAttribute('aria-expanded') === 'true') { try { open.click(); } catch (e2) { /* ignore */ } }
+                resolve(false);
+                return;
+            }
             t += 150; setTimeout(step, 150);
         })();
     });
@@ -1135,7 +1133,7 @@ function jitaOpenGmModal(key) {
         jitaZdTicketState().then(function (state) {
             if (!alive()) { throw CLOSED; }
             if (state === 'noticket') { showNoTicketOption(); return; }
-            if (state === 'unavailable') { throw new Error('Could not load the Zendesk Support panel to check for a ticket. Open the Zendesk Support tab and retry.'); }
+            if (state === 'unavailable') { throw new Error('Could not load the Zendesk Support panel to check for a ticket. Open Zendesk Support in the Activity section and retry.'); }
             // Ticket present -> post the note (if any), then run the conversion automation.
             $go.text('Converting…');
             $status.text(note ? 'Posting note to Zendesk…' : 'Running automation…');
