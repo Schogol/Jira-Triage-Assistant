@@ -14,7 +14,7 @@ with JiTA.changelog.parse; tests/changelog-check.js fails the build on any line 
 node tests/release.js patch --fix "..." (or minor --feature "...") does the first three: see tests/README.md.
 -->
 
-## 3.68.0 (2026-12-17)
+## 3.68.0 (2026-12-18)
 
 ### New features
 
