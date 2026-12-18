@@ -141,8 +141,18 @@ const muts = [
     [ZC, "the last report's comments stay", "if (pane && (pane.parentNode !== region || pane.getAttribute('data-key') !== key)) { Z._unpane(pane); pane = null; }", 'if (pane && pane.parentNode !== region) { Z._unpane(pane); pane = null; }'],
     [ZW, 'the comments stay when the Zendesk view goes', "if (pane && (pane.parentNode !== region || pane.getAttribute('data-key') !== key)) { Z._unpane(pane); pane = null; }",
         "if (pane && pane.getAttribute('data-key') !== key) { Z._unpane(pane); pane = null; }"],
-    [ZC, 'the mark stays when the comments go', "if (region) { region.removeAttribute('data-jita-zdc'); region.style.removeProperty(", 'if (region) { region.style.removeProperty('],
-    [ZR, 'the room needed stays on the section when the comments go', " region.style.removeProperty('--jita-zdc-need'); region.removeChild(pane); }", ' region.removeChild(pane); }'],
+    [ZC, 'the mark stays when the comments go', "            region.removeAttribute('data-jita-zdc');\n", ''],
+    [ZC, "a page with no bar of Jira's breaks the comments", '(over.bar ? Math.ceil(over.bar.getBoundingClientRect().height) : 0)', 'Math.ceil(over.bar.getBoundingClientRect().height)'],
+    [ZR, 'the room needed stays on the section when the comments go', "['--jita-zdc-need', '--jita-zdc-top', '--jita-zdc-room'].forEach(", "['--jita-zdc-top', '--jita-zdc-room'].forEach("],
+    [ZR, 'where the comments stuck stays on the section when they go', "['--jita-zdc-need', '--jita-zdc-top', '--jita-zdc-room'].forEach(", "['--jita-zdc-need'].forEach("],
+    [ZR, "the comments stick to the top of the column, under Jira's bar", '(over.bar ? Math.ceil(over.bar.getBoundingClientRect().height) : 0) + Z.STICK_PX;', 'Z.STICK_PX;'],
+    [ZR, 'the bar is taken for the header in it, not for the box around it that sticks', "        while (bar && !bar.contains(region) && getComputedStyle(bar).position !== 'sticky') { bar = bar.parentElement; }\n", ''],
+    [ZR, 'the comments touch the bar', 'STICK_PX: 8,', 'STICK_PX: 0,'],
+    [ZR, 'where they stick is not told to the page', "        if (region.style.getPropertyValue('--jita-zdc-top') !== top + 'px') { region.style.setProperty('--jita-zdc-top', top + 'px'); }\n", ''],
+    [ZR, 'a bar grown is not seen', '[over.bar, over.port].forEach(', '[over.port].forEach('],
+    [ZR, 'a window made lower is not seen', '[over.bar, over.port].forEach(', '[over.bar].forEach('],
+    [ZR, 'in a low window the comments reach below it', 'max-height: min(640px, var(--jita-zdc-room, 70vh)); }', 'max-height: min(640px, 70vh); }'],
+    [ZR, 'nothing is left free under the comments in a low window', 'over.port.clientHeight - top - Z.STICK_PX)', 'over.port.clientHeight - top)'],
     [ZC, 'the comments go in before the view shown', '        region.appendChild(Z._build(key));\n', '        region.insertBefore(Z._build(key), region.firstChild);\n'],
     [ZR, 'a narrow column keeps the two side by side', "var how = region.clientWidth >= Z._need + Z.GAP_PX + Z.PANE_PX + Z.EDGE_PX ? 'row' : 'stack', need = Z._need + 'px';", "var how = 'row', need = Z._need + 'px';"],
     [ZR, 'the room is measured once only', '        if (Z._sizer) { Z._sizer.observe(region); }\n', ''],
@@ -152,7 +162,7 @@ const muts = [
     [ZR, 'Zendesk Support is squeezed under its row of selects, which then lies over the comments', 'flex: 3 1 0; min-width: var(--jita-zdc-need); }', 'flex: 3 1 0; min-width: 0; }'],
     [ZR, 'content wider than the panel lies over the comments', "        if (region.getAttribute('data-jita-zdc') === 'row' && panel.scrollWidth > panel.clientWidth + 1) { Z._need = Math.max(Z._need, panel.scrollWidth); }\n", ''],
     [ZR, 'the room is not looked at again when the panel grows', '        if (pane) { Z._measure(region); return; }   // the panel beside it may have grown since the last look\n        if (!region) { return; }', '        if (!region || pane) { return; }'],
-    [ZR, 'the room one panel needed is kept for the next comments', '        Z._need = Z.ZD_PX;\n        Z._measure(region);', '        Z._need = Math.max(Z._need, Z.ZD_PX);\n        Z._measure(region);'],
+    [ZR, 'the room one panel needed is kept for the next comments', '        Z._need = Z.ZD_PX;\n', '        Z._need = Math.max(Z._need, Z.ZD_PX);\n'],
     [ZR, 'the room needed is not told to the page', "        if (region.style.getPropertyValue('--jita-zdc-need') !== need) { region.style.setProperty('--jita-zdc-need', need); }\n", ''],
     [ZR, 'Zendesk Support is given 600 px', 'ZD_PX: 680, PANE_PX: 320,', 'ZD_PX: 600, PANE_PX: 320,'],
     [ZR, 'nothing between Zendesk Support and the comments', `' [data-jita-zdc] { column-gap: ' + Z.GAP_PX + 'px; }`, `' [data-jita-zdc] { }`],
@@ -161,7 +171,7 @@ const muts = [
     [ZW, "Jira's comment editor is not known", `'[data-testid="issue.activity.comment"] [contenteditable="true"]',`, `'[data-testid="issue.activity.comments"] [contenteditable="true"]',`],
     [ZR, 'in a narrow column the comments go under Zendesk Support', '[data-jita-zdc="stack"] { flex-direction: column-reverse; }', '[data-jita-zdc="stack"] { flex-direction: column; }'],
     [ZR, 'the comments are as wide as Zendesk Support', '[data-jita-zdc="row"] > #jita-zdc { flex: 2 1 0;', '[data-jita-zdc="row"] > #jita-zdc { flex: 3 1 0;'],
-    [ZR, 'a long list is as high as it is long', 'position: sticky; top: 8px; max-height: min(70vh, 640px); }', 'position: sticky; top: 8px; }'],
+    [ZR, 'a long list is as high as it is long', 'position: sticky; top: var(--jita-zdc-top, 0px); max-height: min(640px, var(--jita-zdc-room, 70vh)); }', 'position: sticky; top: var(--jita-zdc-top, 0px); }'],
     [ZR, 'a long list in a narrow column is as high as it is long', `        ' [data-jita-zdc="stack"] > #jita-zdc { max-height: 300px; }' +\n`, ''],
     [ZR, 'the list does not scroll in a box of its own', '#jita-zdc .jzc-list { overflow-y: auto; min-height: 0; padding: 0 10px; }', '#jita-zdc .jzc-list { padding: 0 10px; }'],
     [ZC, 'a folded list keeps its room', `        ' [data-jita-zdc="row"] > #jita-zdc.shut { flex: 0 0 auto; }' +\n`, ''],
@@ -218,7 +228,7 @@ function check(text, views) {
 // go, the costliest first, each to the shard that costs least so far. A view costs a run of it (COST, in seconds, as
 // JITA_LAYOUT_TIMES=1 layout-check.js measured it with Edge, the browser's start included; 3 for a view not in it) for
 // each of its breakages and once for the control.
-const COST = { [MEM]: 1.2, [QC]: 1.2, [CARDS]: 1.1, [SET]: 1.1, [LDT]: 3.3, [SETV]: 2.5, [PA]: 3.2, [PCARD]: 1.5, [PJUMP]: 3.8, [PDRAW]: 6.7, [SETVH]: 1.0, [ISSUE]: 2.4, [OLDP]: 1.4, [ZF]: 4.8, [ZC]: 2.3, [ZR]: 3.4, [ZW]: 4.3, [ZG]: 3.5 };
+const COST = { [MEM]: 1.2, [QC]: 1.2, [CARDS]: 1.1, [SET]: 1.1, [LDT]: 3.3, [SETV]: 2.5, [PA]: 3.2, [PCARD]: 1.5, [PJUMP]: 3.8, [PDRAW]: 6.7, [SETVH]: 1.0, [ISSUE]: 2.4, [OLDP]: 1.4, [ZF]: 4.8, [ZC]: 2.3, [ZR]: 3.9, [ZW]: 4.3, [ZG]: 3.5 };
 const SHARD = /^(\d+)\/(\d+)$/.exec(process.env.JITA_BREAK_SHARD || '0/1'), K = SHARD ? +SHARD[1] : 0, N = SHARD ? +SHARD[2] : 0;
 if (!SHARD || N < 1 || K >= N) { console.log('JITA_BREAK_SHARD must be k/n with 0 <= k < n, not ' + process.env.JITA_BREAK_SHARD); process.exit(2); }
 const byView = {}, shardOf = {}, load = new Array(N).fill(0);

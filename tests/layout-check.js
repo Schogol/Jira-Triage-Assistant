@@ -1548,6 +1548,13 @@ async function zdRoomView(data) {
     GM_setValue('sdZdComments', true);
     const P = (0, eval)('(' + data.page + ')')(data), q = P.q, sleep = P.sleep, region = P.region, tabpanel = P.tabpanel;
     const DRAWN = 420, how = () => region.getAttribute('data-jita-zdc');
+    // As on the real page: a column as high as a window, and the report's header in a box that sticks to its top.
+    P.col.style.height = '900px';
+    const head = q('#jira-issue-header'), bar = document.createElement('div');
+    bar.style.cssText = 'position: sticky; top: 0; z-index: 2; padding: 10px 0; background: #fff;';
+    head.parentNode.insertBefore(bar, head);
+    bar.appendChild(head);
+    const row = bar.appendChild(document.createElement('div'));   // a row Jira may draw into the bar: none yet
     // Zendesk Support chosen, its panel still loading (an empty box), in a section with room for the comments beside an
     // empty box but not beside the panel's row of selects: one above the other from the start, not once it has loaded
     region.style.width = '1000px';
@@ -1593,10 +1600,26 @@ async function zdRoomView(data) {
     P.cols.style.width = '1700px';
     P.view('Comments');
     await sleep(300);
-    m.gone = { pane: !!q('#jita-zdc'), mark: how(), need: region.style.getPropertyValue('--jita-zdc-need') };
+    m.gone = { pane: !!q('#jita-zdc'), mark: how(), need: region.style.getPropertyValue('--jita-zdc-need'), top: region.style.getPropertyValue('--jita-zdc-top'), room: region.style.getPropertyValue('--jita-zdc-room') };
     P.view('Zendesk Support');
     await sleep(DRAWN);
     m.anew = how();
+    // the column scrolled down a long panel (a ticket with a long history), Jira's bar stuck at its top: the comments
+    // stick under the bar; then the bar grown (Jira draws another row into it), and the window made low. Both by a style
+    // alone, which the page watcher does not see: it is the sizes that have to be watched.
+    const tall = document.createElement('div'), stuck = () => ({ bar: box(bar), col: box(P.col), box: box(q('#jita-zdc')) });
+    tall.style.height = '1800px';
+    tabpanel.firstElementChild.appendChild(tall);
+    await sleep(300);   // the page watcher's look at that is over
+    P.col.scrollTop += box(region).t - box(P.col).t + 400;
+    await sleep(100);
+    m.stuck = stuck();
+    row.style.height = '50px';
+    await sleep(150);
+    m.grown = stuck();
+    P.col.style.height = '420px';
+    await sleep(150);
+    m.low = stuck();
     return m;
 }
 function zdRoomChecks(m) {
@@ -1626,7 +1649,13 @@ function zdRoomChecks(m) {
         w.roomy.how === 'row' && w.roomy.panel.w >= 900 - PX && w.roomy.wide.r <= w.roomy.box.l + PX && w.roomy.box.w >= 320 - PX,
         w.roomy.how + ': section ' + r1(w.roomy.region.w) + ', panel ' + r1(w.roomy.panel.w) + ', its content to x ' + r1(w.roomy.wide.r) + ', comments from ' + r1(w.roomy.box.l) + ', ' + r1(w.roomy.box.w) + ' wide');
     ok(t + ': the comments gone with the Zendesk view leave no mark on the section, and none of the room they kept', m.gone.pane === false && m.gone.mark === null && m.gone.need === '', JSON.stringify(m.gone));
+    ok(t + ': ...nor of where they stuck', m.gone.top === '' && m.gone.room === '', JSON.stringify(m.gone));
     ok(t + ': ...and drawn anew they start from the row of selects again: side by side in the section as it was', m.anew === 'row', String(m.anew));
+    const where = (k) => 'bar y ' + r1(k.bar.t) + '-' + r1(k.bar.b) + ', comments y ' + r1(k.box.t) + '-' + r1(k.box.b) + ', column y ' + r1(k.col.t) + '-' + r1(k.col.b);
+    ok(t + ': the column scrolled down a long panel, Jira\'s bar with the title sticks to its top and the comments 8 px under the bar, none of them covered', near(m.stuck.bar.t, m.stuck.col.t) && m.stuck.bar.h > 30 && near(m.stuck.box.t, m.stuck.bar.b + 8),
+        where(m.stuck));
+    ok(t + ': ...the bar grown, they follow', m.grown.bar.h > m.stuck.bar.h + 30 && near(m.grown.box.t, m.grown.bar.b + 8), where(m.grown));
+    ok(t + ': ...in a low window they are as high as the room under the bar, 8 px left free below them', near(m.low.box.t, m.low.bar.b + 8) && near(m.low.box.b, m.low.col.b - 8) && m.low.box.h < 400, where(m.low));
 }
 // ---- Write a comment, and back ----
 async function zdWriteView(data) {

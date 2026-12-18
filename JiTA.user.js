@@ -198,6 +198,7 @@ var SELECTORS = {
     HEADER_ADD:        'button[data-testid="work-item-quick-add.dropdown--trigger"]',                                // ...the second ("Add to work item")
     HEADER_AGENTS:     'button[data-testid="work-item-agents-button.button"]',                                       // ...and the last of them
     STICKY_HEADER:     '[data-testid="issue-view-sticky-header-container.sticky-header"]',
+    ISSUE_HEADER:      '#jira-issue-header',   // the new page: the report's header (breadcrumbs, title, buttons); the box around it sticks to the top of its column
     HEADER_ACTIONS_ID: 'jira-issue-header-actions',   // element id: used bare (getElementById) and as '#' + id (closest)
     ADD_COMMENT_BTN:   'button[data-testid="add-comment-button"]',
     SUMMARY_HEADING:   "h1[data-testid='issue.views.issue-base.foundation.summary.heading'], h1[data-testid='work.item.summary.heading']",
@@ -28016,6 +28017,7 @@ JiTA.zdsplit = {
     ZD_PX: 680, PANE_PX: 320,
     GAP_PX: 16,                     // between the two
     EDGE_PX: 8,                     // kept free right of the comments: the column's scrollbar lies over the section's edge
+    STICK_PX: 8,                    // ...and above and below them where they stick as their column is scrolled
     EDITOR_MS: 6000,                // Write a comment looks this long for Jira's comment box
     GAVE_UP_MS: 1200,               // an editor shut this long with no new comment in Jira's list was given up (not: its comment still on its way)
     LATE_MS: 5000,                  // ...and the comments are read once more this much later, in case it was on its way after all
@@ -28027,7 +28029,7 @@ JiTA.zdsplit = {
         ' [data-jita-zdc="row"] > :not(#jita-zdc) { flex: 3 1 0; min-width: var(--jita-zdc-need); }' +
         ' #jita-zdc { box-sizing: border-box; min-width: 0; display: flex; flex-direction: column; font-size: 13px; line-height: 1.45;' +
         ' color: var(--ds-text, #172b4d); border: 1px solid var(--ds-border, #091e4224); border-radius: 8px; }' +
-        ' [data-jita-zdc="row"] > #jita-zdc { flex: 2 1 0; position: sticky; top: 8px; max-height: min(70vh, 640px); }' +
+        ' [data-jita-zdc="row"] > #jita-zdc { flex: 2 1 0; position: sticky; top: var(--jita-zdc-top, 0px); max-height: min(640px, var(--jita-zdc-room, 70vh)); }' +
         ' [data-jita-zdc="row"] > #jita-zdc.shut { flex: 0 0 auto; }' +
         ' [data-jita-zdc="stack"] > #jita-zdc { max-height: 300px; }' +
         ' #jita-zdc .jzc-head { display: flex; align-items: center; gap: 6px; padding: 6px 8px; border-bottom: 1px solid var(--ds-border, #091e4224); }' +
@@ -28059,7 +28061,7 @@ JiTA.zdsplit = {
         ' #jita-zdc .jzc-body ul, #jita-zdc .jzc-body ol { margin: 0 0 6px; padding-left: 20px; }' +
         ' #jita-zdc .jzc-body a { color: var(--ds-link, #0c66e4); }',
     _for: '', _tries: 0, _triedAt: 0, _chose: '', _opening: false, _heard: false, _wrote: null,
-    _cache: {}, _order: [], _busy: {}, _cssDone: false, _sizer: null, _need: 0,
+    _cache: {}, _order: [], _busy: {}, _cssDone: false, _sizer: null, _sized: [], _need: 0,
 
     // Whether one of the two switches is on: neither is unless its user turned it on.
     on: function (flag) { return !!gmGet(flag, false); },
@@ -28164,16 +28166,21 @@ JiTA.zdsplit = {
         if (!Z._cssDone) { Z._cssDone = true; GM_addStyle(Z.CSS + ' [data-jita-zdc] { column-gap: ' + Z.GAP_PX + 'px; } #jita-zdc { margin-right: ' + Z.EDGE_PX + 'px; }'); }
         region.appendChild(Z._build(key));
         Z._need = Z.ZD_PX;
-        Z._measure(region);
         if (Z._sizer) { Z._sizer.disconnect(); }
         Z._sizer = typeof ResizeObserver === 'function' ? new ResizeObserver(function () { Z._measure(region); }) : null;
+        Z._sized = [];
         if (Z._sizer) { Z._sizer.observe(region); }
+        Z._measure(region);
         Z._read(key, false);
     },
     _unpane: function (pane) {
         var Z = JiTA.zdsplit, region = pane.parentNode;
         if (Z._sizer) { Z._sizer.disconnect(); Z._sizer = null; }
-        if (region) { region.removeAttribute('data-jita-zdc'); region.style.removeProperty('--jita-zdc-need'); region.removeChild(pane); }
+        if (region) {
+            region.removeAttribute('data-jita-zdc');
+            ['--jita-zdc-need', '--jita-zdc-top', '--jita-zdc-room'].forEach(function (name) { region.style.removeProperty(name); });
+            region.removeChild(pane);
+        }
     },
     // Side by side where the Activity section has room for both, else one above the other, the comments on top. The room
     // Zendesk Support needs starts as that of its row of selects (known before the panel has loaded, so the two never
@@ -28187,6 +28194,23 @@ JiTA.zdsplit = {
         var how = region.clientWidth >= Z._need + Z.GAP_PX + Z.PANE_PX + Z.EDGE_PX ? 'row' : 'stack', need = Z._need + 'px';
         if (region.getAttribute('data-jita-zdc') !== how) { region.setAttribute('data-jita-zdc', how); }
         if (region.style.getPropertyValue('--jita-zdc-need') !== need) { region.style.setProperty('--jita-zdc-need', need); }
+        // Side by side, the comments stick as their column is scrolled: under Jira's bar with the report's title, which
+        // sticks to the top of that column over all that scrolls there (stuck at the very top, their heading and first
+        // comment were under it), and no higher than the room the column has left below the bar. Both are measured
+        // again when the bar or the column changes its size.
+        var over = Z._stuck(region), top = (over.bar ? Math.ceil(over.bar.getBoundingClientRect().height) : 0) + Z.STICK_PX;
+        var room = over.port ? Math.max(0, over.port.clientHeight - top - Z.STICK_PX) + 'px' : '';
+        [over.bar, over.port].forEach(function (el) { if (el && Z._sizer && Z._sized.indexOf(el) < 0) { Z._sized.push(el); Z._sizer.observe(el); } });
+        if (region.style.getPropertyValue('--jita-zdc-top') !== top + 'px') { region.style.setProperty('--jita-zdc-top', top + 'px'); }
+        if (region.style.getPropertyValue('--jita-zdc-room') !== room) { region.style.setProperty('--jita-zdc-room', room); }
+    },
+    // What the comments stick under and in: Jira's bar (the report's header, or the box around it that sticks; none on
+    // a page with no such bar) and the column that scrolls. Looked up at every measuring: Jira draws its header anew.
+    _stuck: function (region) {
+        var bar = document.querySelector(SELECTORS.ISSUE_HEADER), port = region.parentElement;
+        while (bar && !bar.contains(region) && getComputedStyle(bar).position !== 'sticky') { bar = bar.parentElement; }
+        while (port && !/auto|scroll/.test(getComputedStyle(port).overflowY)) { port = port.parentElement; }
+        return { bar: bar && !bar.contains(region) ? bar : null, port: port };
     },
     _build: function (key) {
         var Z = JiTA.zdsplit;
