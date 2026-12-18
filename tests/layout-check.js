@@ -996,6 +996,8 @@ async function issueView(data) {
     const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     const alerts = [];
     window.alert = (t) => { alerts.push(String(t)); };
+    GM_setValue('sdZdFirst', false);      // JiTA.zdsplit has a view of its own (Zendesk first): here it would pick the
+    GM_setValue('sdZdComments', false);   // Activity view by itself, under the checks of what Assign to GM clicks
     document.body.insertAdjacentHTML('beforeend', data.html);
     const m = { newPage: jitaNewIssuePage(), key: jitaCurrentKey(), status: jitaStatusText(), alerts: alerts, title: $(SELECTORS.SUMMARY_HEADING).text(),
         texts: $(SELECTORS.DESC_CONTAINER).children().map(function () { return $(this).text(); }).get() };
@@ -1270,7 +1272,472 @@ function issueOldChecks(m) {
     ok(t + ': Assign to GM clicks the Activity section\'s Zendesk Support tab, once', JSON.stringify(m.zd.first) === '[true,1]' && JSON.stringify(m.zd.second) === '[true,1]' && JSON.stringify(m.zd.ensured) === '[true,1]', JSON.stringify(m.zd));
 }
 
+// ================= 13. Zendesk Support first, and the comments beside it =================
+// The new issue page with Jira's part of the Activity section played here (zendeskPage, below): the Apps button draws its
+// menu a moment after a click; an item picked shows that view, shuts the menu and hands the keyboard back to the button,
+// which the browser then scrolls into view; Jira answers for a report's comments. The script does the rest by itself
+// (JiTA.zdsplit, called by its own page watcher). Five views, so a breakage of one does not wait for the others: the view
+// picked on a bug report, the comments drawn beside it, the room each of the two has, a comment written and saved, and one given up. Nothing in them waits for what a breakage could keep from
+// happening: each step is given its time, then measured.
+// Runs in the page: the made-up issue page with its left column scrolling on its own and the Activity section below what
+// it shows, as on the real page.
+function zendeskPage(data) {
+    const q = (s, root) => (root || document).querySelector(s), qa = (s, root) => Array.prototype.slice.call((root || document).querySelectorAll(s));
+    const P = { q: q, qa: qa, asked: [], failing: false, clicks: { apps: 0, item: 0, comments: 0, line: 0, reply: [] }, draft: false };
+    const ajax = $.ajax;
+    $.ajax = (o) => {
+        if (!/\/comment\?/.test(o.url)) { return ajax(o); }
+        P.asked.push(o.url);
+        const d = $.Deferred();
+        setTimeout(() => { if (P.failing) { d.reject({ status: 503 }); } else { d.resolve(JSON.parse(JSON.stringify(data.comments))); } }, 40);
+        return d.promise();
+    };
+    document.body.insertAdjacentHTML('beforeend', data.html);
+    P.cols = q('[data-testid="work-item-layout.columns"]');
+    P.col = q('[data-testid="work-item-layout.content-section"]');
+    P.cols.style.width = '1700px';
+    P.col.style.cssText = 'height: 420px; overflow: hidden auto;';
+    q('[data-testid="work-item.description-field-section"]').style.minHeight = '700px';
+    P.apps = q('[data-testid="work-item-activity-feed.ui.buttons.apps"]');
+    P.label = q('[data-testid="activity-feed.selected-tab-label"]');
+    P.tabpanel = q('#work-item-activity-feed-tabpanel');
+    P.region = P.tabpanel.parentElement;
+    P.crumb = q(issueItem + ' span');
+    // Jira's Comments view has the "Add a comment" line; a click on it gives way to the editor a moment later (which Jira
+    // would also give the keyboard: left out here, so that the script has to).
+    P.view = (name) => {
+        P.label.textContent = name;
+        P.tabpanel.innerHTML = name === 'Zendesk Support' ? data.panel : data.commentsView;
+        arm();
+    };
+    // ...and P.shut shuts that editor again: with a number, as on a comment saved (it joins Jira's list, and Jira's answer
+    // for the report's comments), with none, as on one given up. With P.draft set, the view comes with that box open
+    // already, as Jira brings back a comment left unsaved. A comment's Reply button gives it a reply box of its own a
+    // moment later, which P.shutReply shuts the same way: a reply saved stands under its comment, with a number but not as
+    // an entry of the list.
+    const EDITOR = '<div class="ProseMirror" contenteditable="true" role="textbox"';
+    const answer = (id, text) => {
+        data.comments.comments.unshift({ id: id, author: { displayName: 'ISD Me' }, created: '2026-12-17T12:00:00.000+0000', updated: '2026-12-17T12:00:00.000+0000', body: text, renderedBody: '<p>' + text + '</p>' });
+        data.comments.total++;
+    };
+    const arm = () => {
+        const line = q('[data-testid="issue-view-activity-comment.comment-add-editor.textarea"]', P.tabpanel);
+        if (line) {
+            const home = line.parentElement, shutHtml = home.innerHTML;
+            const open = () => {
+                home.innerHTML = EDITOR + '></div>';
+                P.shut = (id) => {
+                    home.innerHTML = shutHtml;
+                    arm();
+                    const ul = q('[data-testid="issue.activity.comments-list"] ul', P.tabpanel);
+                    if (!id || !ul) { return; }   // given up; or the view is another by now
+                    ul.insertAdjacentHTML('beforeend', '<li tabindex="-1" data-pagination-comment-id="' + id + '"><p>My new comment.</p></li>');
+                    answer(id, 'My new comment.');
+                };
+            };
+            line.addEventListener('click', () => { P.clicks.line++; setTimeout(open, 100); });
+            if (P.draft) { P.draft = false; open(); }
+        }
+        qa('[data-testid="issue-comment-base.ui.comment.custom-comment.reply-tooltip"]', P.tabpanel).forEach((button) => {
+            if (button.getAttribute('data-lc-armed')) { return; }
+            button.setAttribute('data-lc-armed', '1');
+            const li = button.closest('li'), of = li.getAttribute('data-pagination-comment-id');
+            button.addEventListener('click', () => {
+                P.clicks.reply.push(of);
+                setTimeout(() => {
+                    li.insertAdjacentHTML('beforeend', '<div data-lc="reply-box">' + EDITOR + ' data-lc-reply="' + of + '"></div></div>');
+                    P.shutReply = (id) => {
+                        const box = q('[data-lc="reply-box"]', li);
+                        if (box) { box.remove(); }
+                        if (!id || !li.isConnected) { return; }
+                        li.insertAdjacentHTML('beforeend', '<div><span data-testid="comment-base-item-' + id + '" data-comment-id="' + id + '"><p>My reply.</p></span></div>');
+                        answer(id, 'My reply.');
+                    };
+                }, 100);
+            });
+        });
+    };
+    P.replying = () => (document.activeElement ? document.activeElement.getAttribute('data-lc-reply') : null);
+    P.editing = () => !!document.activeElement && document.activeElement.classList.contains('ProseMirror');
+    const shutMenu = () => { P.apps.setAttribute('aria-expanded', 'false'); qa('[data-testid$="apps-dropdown--content--container"]').forEach((n) => { n.remove(); }); };
+    P.apps.addEventListener('click', () => {
+        P.clicks.apps++;
+        if (P.apps.getAttribute('aria-expanded') === 'true') { shutMenu(); return; }
+        P.apps.setAttribute('aria-expanded', 'true');
+        setTimeout(() => {
+            if (P.apps.getAttribute('aria-expanded') !== 'true') { return; }
+            P.apps.insertAdjacentHTML('afterend', data.menu);
+            q('[role="menuitem"]').addEventListener('click', () => { P.clicks.item++; P.view('Zendesk Support'); shutMenu(); P.apps.focus(); });
+        }, 150);
+    });
+    q('[data-testid="work-item-activity-feed.ui.buttons.Comments"]').addEventListener('click', () => { P.clicks.comments++; setTimeout(() => { P.view('Comments'); }, 100); });   // drawn a moment later
+    P.sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+    P.focus = () => (document.activeElement === document.body ? 'body' : (document.activeElement.getAttribute('data-testid') || document.activeElement.tagName));
+    // a switch of JiTA's Settings, by its label: is it on, and a click on it
+    P.setting = (name) => { if (!q('#jita-menu.jita-settings-view')) { JiTA.menu.open(); } return qa('#jita-menu .jita-menu-row').filter((r) => q('.lbl', r) && q('.lbl', r).firstChild.textContent === name).map((r) => q('.jita-sw', r))[0] || null; };
+    return P;
+}
+// ---- the view picked by itself ----
+async function zdFirstView(data) {
+    const { box } = window.__lc;
+    const P = (0, eval)('(' + data.page + ')')(data), q = P.q, col = P.col, clicks = P.clicks, sleep = P.sleep;
+    const PICKED = 800;   // the page watcher's look, the menu drawn, the item picked, and the reader put back, three times in a quarter second
+    const m = { start: { scroll: col.scrollTop, appsBelow: box(P.apps).t > box(col).b, label: P.label.textContent } };
+    // Neither switch has been touched: nothing is picked, and Settings shows the switch off. Turned on there, it takes at once.
+    await sleep(500);
+    const sw0 = P.setting('Zendesk Support first');
+    m.untouched = { label: P.label.textContent, apps: clicks.apps, pane: !!q('#jita-zdc'), there: !!sw0, on: !!sw0 && sw0.classList.contains('on') };
+    GM_setValue('sdZdComments', true);   // the comments too: their Write a comment button is used below
+    if (sw0) { sw0.click(); }
+    JiTA.menu.close();
+    await sleep(PICKED);
+    m.first = { label: P.label.textContent, clicks: Object.assign({}, clicks), scroll: col.scrollTop, focus: P.focus() };
+    // The user's own pick: Jira's Comments view, by the Write a comment button of the comments beside Zendesk Support.
+    let a = clicks.apps;
+    if (q('#jita-zdc .jzc-write')) { q('#jita-zdc .jzc-write').click(); }
+    await sleep(700);   // the view drawn, its Add a comment line clicked, the editor drawn and given the keyboard
+    m.write = { comments: clicks.comments, label: P.label.textContent, apps: clicks.apps - a, line: clicks.line, editing: P.editing() };
+    // Another bug report, opened while the user types in a box elsewhere on the page.
+    col.scrollTop = 0;
+    const typing = document.createElement('input');
+    col.insertBefore(typing, col.firstChild);
+    typing.focus();
+    a = clicks.apps;
+    let i = clicks.item;
+    P.crumb.textContent = 'EBR-1002';
+    await sleep(PICKED);
+    m.next = { label: P.label.textContent, apps: clicks.apps - a, item: clicks.item - i, scroll: col.scrollTop, typing: document.activeElement === typing };
+    typing.remove();
+    // One more, the user already writing a comment in the Activity section when it is looked at.
+    P.view('Comments');
+    const editor = document.createElement('div');
+    editor.setAttribute('contenteditable', 'true');
+    P.tabpanel.appendChild(editor);
+    editor.focus();
+    a = clicks.apps;
+    P.crumb.textContent = 'EBR-1003';
+    await sleep(500);
+    m.writing = { apps: clicks.apps - a, label: P.label.textContent, editing: document.activeElement === editor };
+    editor.remove();
+    // A defect.
+    P.view('Comments');
+    a = clicks.apps;
+    P.crumb.textContent = 'EDR-77';
+    await sleep(500);
+    m.defect = { apps: clicks.apps - a, label: P.label.textContent };
+    // The switch in Settings, turned off: the next bug report stays on Comments.
+    const sw = P.setting('Zendesk Support first');
+    m.setting = { there: !!sw, on: !!sw && sw.classList.contains('on') };
+    if (sw) { sw.click(); }
+    const after = P.setting('Zendesk Support first');
+    m.setting.kept = GM_getValue('sdZdFirst', null);
+    m.setting.onAfter = !!after && after.classList.contains('on');
+    a = clicks.apps;
+    P.crumb.textContent = 'EBR-1004';
+    await sleep(500);
+    m.setting.apps = clicks.apps - a;
+    m.setting.label = P.label.textContent;
+    return m;
+}
+function zdFirstChecks(m) {
+    const t = 'Zendesk first', J = JSON.stringify;
+    ok(t + ': the report starts on Comments, its Activity section below what the column shows', m.start.label === 'Comments' && m.start.appsBelow && m.start.scroll === 0, J(m.start));
+    ok(t + ': with its switch never touched nothing is picked, and Settings shows the switch off', m.untouched.label === 'Comments' && m.untouched.apps === 0 && m.untouched.pane === false && m.untouched.there && m.untouched.on === false, J(m.untouched));
+    ok(t + ': the switch turned on, the bug report on screen is put on Zendesk Support by itself: the Apps dropdown opened once, its item picked', m.first.label === 'Zendesk Support' && m.first.clicks.apps === 1 && m.first.clicks.item === 1 && m.first.clicks.comments === 0 && m.first.clicks.line === 0, m.first.label + ' ' + J(m.first.clicks));
+    ok(t + ': ...and the reader is left where they were: the column not scrolled down to the dropdown, the keyboard not left on it', m.first.scroll === 0 && m.first.focus === 'body', J({ scroll: m.first.scroll, focus: m.first.focus }));
+    ok(t + ': the user going to Jira\'s Comments view has picked it: Zendesk Support is not put back', m.write.comments === 1 && m.write.label === 'Comments' && m.write.apps === 0, J(m.write));
+    ok(t + ': ...and their comment box is opened with one click, the keyboard in it', m.write.line === 1 && m.write.editing === true, J(m.write));
+    ok(t + ': on the next bug report it is picked again', m.next.label === 'Zendesk Support' && m.next.apps === 1 && m.next.item === 1, J(m.next));
+    ok(t + ': ...the user typing elsewhere keeps the keyboard, and the column stays where it was', m.next.typing === true && m.next.scroll === 0, J({ typing: m.next.typing, scroll: m.next.scroll }));
+    ok(t + ': a report whose user is already writing a comment is left on Comments, and the comment with the keyboard', m.writing.apps === 0 && m.writing.label === 'Comments' && m.writing.editing === true, J(m.writing));
+    ok(t + ': a defect is left on the view Jira gives it', m.defect.apps === 0 && m.defect.label === 'Comments', J(m.defect));
+    ok(t + ': Settings has its switch, on; a click turns it off and keeps that', m.setting.there && m.setting.on === true && m.setting.kept === false && m.setting.onAfter === false, J(m.setting));
+    ok(t + ': ...and the next bug report stays on Comments', m.setting.apps === 0 && m.setting.label === 'Comments', J(m.setting));
+}
+// ---- the comments beside Zendesk Support: what is drawn ----
+async function zdCommentsView(data) {
+    const { box } = window.__lc;
+    window.__zdcHit = 0;   // Zendesk Support first stays off: the view is picked by hand here, as the user would
+    const P = (0, eval)('(' + data.page + ')')(data), q = P.q, qa = P.qa, sleep = P.sleep, region = P.region, tabpanel = P.tabpanel, asked = P.asked;
+    const shown = (el) => !!el && el.getClientRects().length > 0;
+    const DRAWN = 420;   // the page watcher's look, Jira's answer, the comments drawn
+    // Its switch never touched: Zendesk Support shown has no comments of JiTA's beside it. Turned on, with another view shown: none either.
+    P.view('Zendesk Support');
+    await sleep(350);
+    const untouched = { pane: !!q('#jita-zdc'), asked: asked.length };
+    P.view('Comments');
+    GM_setValue('sdZdComments', true);
+    await sleep(300);
+    const m = { untouched: untouched, before: { pane: !!q('#jita-zdc'), asked: asked.length, mark: region.getAttribute('data-jita-zdc') } };
+    P.view('Zendesk Support');
+    await sleep(DRAWN);
+    const pane = q('#jita-zdc');
+    if (!pane) { m.pane = null; return m; }
+    const cards = () => qa('#jita-zdc .jzc-c').map((c) => ({ who: q('.jzc-who', c).textContent, when: q('.jzc-when', c).textContent, reply: !!q('.jzc-reply', c), text: q('.jzc-body', c).textContent.replace(/\s+/g, ' ').trim() }));
+    const list = q('.jzc-list', pane);
+    m.pane = { key: pane.getAttribute('data-key'), asked: asked.slice(), last: region.lastElementChild === pane, kids: region.children.length, n: q('.jzc-n', pane).textContent, cards: cards(), panel: box(tabpanel),
+        heading: q('.jzc-fold', pane).textContent, notes: qa('.jzc-note', pane).length };
+    // what a comment's HTML may not bring along (the second comment is the hostile one)
+    const hostile = qa('#jita-zdc .jzc-c')[1] || pane;
+    m.clean = { hit: window.__zdcHit, banned: qa('script, iframe, form, input, svg, style', hostile).length,
+        attrs: qa('*', hostile).filter((e) => Array.prototype.some.call(e.attributes, (a) => /^on/i.test(a.name) || a.name === 'style' || a.name === 'id')).map((e) => e.tagName),
+        links: qa('a', hostile).map((a) => [a.textContent, a.getAttribute('href'), a.getAttribute('target'), a.getAttribute('rel')]), imgs: qa('img', hostile).map((i) => [i.getAttribute('src'), i.getAttribute('loading')]) };
+    // folded to its heading, and unfolded
+    const fold = q('.jzc-fold', pane);
+    fold.click();
+    m.shut = { cls: pane.className, list: shown(list), buttons: qa('.jzc-again, .jzc-write', pane).filter(shown).length, said: fold.getAttribute('aria-expanded'), kept: GM_getValue('sdZdCommentsShut', null), panel: box(tabpanel), box: box(pane) };
+    fold.click();
+    m.open = { cls: pane.className, list: shown(list), said: fold.getAttribute('aria-expanded'), kept: GM_getValue('sdZdCommentsShut', null) };
+    // read again; a read that fails leaves what is shown
+    let n = asked.length;
+    q('.jzc-again', pane).click();
+    await sleep(140);
+    m.again = { asked: asked.length - n, cards: cards().length };
+    P.failing = true;
+    q('.jzc-again', pane).click();
+    await sleep(140);
+    m.failed = { cards: cards().length, n: q('.jzc-n', pane).textContent };
+    P.failing = false;
+    // another report while Zendesk Support stays the view: its comments, not the last report's
+    n = asked.length;
+    P.crumb.textContent = 'EDR-77';
+    await sleep(DRAWN);
+    const now = q('#jita-zdc');
+    m.other = { key: now && now.getAttribute('data-key'), panes: qa('#jita-zdc').length, asked: asked.slice(n), cards: cards().length };
+    // the switch in Settings: turned off while the comments are shown, they go at once
+    const sw = P.setting('Comments beside Zendesk Support');
+    m.setting = { there: !!sw, on: !!sw && sw.classList.contains('on'), paneBefore: !!q('#jita-zdc') };
+    if (sw) { sw.click(); }
+    m.setting.pane = !!q('#jita-zdc');
+    m.setting.mark = region.getAttribute('data-jita-zdc');
+    m.setting.kept = GM_getValue('sdZdComments', null);
+    return m;
+}
+function zdCommentsChecks(m) {
+    const t = 'Zendesk comments', J = JSON.stringify;
+    ok(t + ': with its switch never touched, Zendesk Support has no comments of JiTA\'s beside it', m.untouched.pane === false && m.untouched.asked === 0, J(m.untouched));
+    ok(t + ': with another view shown there are no comments of JiTA\'s, and Jira is not asked for any', m.before.pane === false && m.before.asked === 0 && m.before.mark === null, J(m.before));
+    const p = m.pane;
+    ok(t + ': Zendesk Support shown, the report\'s comments are drawn', !!p && p.key === 'EBR-1001', p ? p.key : 'no comments drawn');
+    if (!p) { return; }
+    ok(t + ': they are asked of Jira once, the newest first, rendered', p.asked.length === 1 && /\/rest\/api\/2\/issue\/EBR-1001\/comment\?expand=renderedBody&orderBy=-created&maxResults=100$/.test(p.asked[0]), J(p.asked));
+    ok(t + ': they go into the Activity section after the view shown, as its second and last thing, under a heading with their number', p.kids === 2 && p.last && p.heading === 'Comments3' && p.n === '3' && p.notes === 0,
+        J({ kids: p.kids, last: p.last, heading: p.heading, notes: p.notes }));
+    ok(t + ': each with who wrote it and when, an edited one marked, a nameless author called Someone', p.cards.length === 3 && p.cards[0].who === 'ISD Newest' && /^17 Dec 2026, \d\d:15$/.test(p.cards[0].when) &&
+        p.cards[1].who === 'ISD Careless' && /^16 Dec 2026, \d\d:00 \(edited\)$/.test(p.cards[1].when) && p.cards[2].who === 'Someone' && /^15 Dec 2026, \d\d:00$/.test(p.cards[2].when), J(p.cards.map((c) => [c.who, c.when])));
+    ok(t + ': each with a Reply button after its time', p.cards.length === 3 && p.cards.every((c) => c.reply), J(p.cards.map((c) => c.reply)));
+    ok(t + ': their text as Jira renders it, and the plain text where no rendering came', p.cards.length === 3 && /^Reproduced on the test server\. onetwo( line \d+)+$/.test(p.cards[0].text) && p.cards[1].text === 'Styled texta bad link EDR-1' &&
+        p.cards[2].text === 'Only the plain text of this one came.', J(p.cards.map((c) => c.text.slice(0, 60))));
+    const c = m.clean;
+    ok(t + ': a comment brings no script, frame, form or drawing along, and nothing of it ran', c.hit === 0 && c.banned === 0, J([c.hit, c.banned]));
+    ok(t + ': ...no handler, style or id on what is left', c.attrs.length === 0, c.attrs.join());
+    ok(t + ': ...a link keeps a web address only, and opens in a tab of its own', J(c.links) === J([['a bad link', null, '_blank', 'noopener noreferrer'], ['EDR-1', '/browse/EDR-1', '_blank', 'noopener noreferrer']]), J(c.links));
+    ok(t + ': ...a picture keeps a web address only, and is loaded when it comes into view', J(c.imgs) === J([[null, 'lazy'], ['/secure/attachment/1/shot.png', 'lazy']]), J(c.imgs));
+    ok(t + ': folded, only the heading is left, the fold remembered, and Zendesk Support takes the room', m.shut.cls === 'shut' && m.shut.list === false && m.shut.buttons === 0 && m.shut.said === 'false' && m.shut.kept === true &&
+        m.shut.panel.w > p.panel.w + 200 && m.shut.box.h < 60, J({ cls: m.shut.cls, list: m.shut.list, buttons: m.shut.buttons, said: m.shut.said, kept: m.shut.kept }) + ' panel ' + r1(m.shut.panel.w) + ' (was ' + r1(p.panel.w) + '), heading ' + r1(m.shut.box.h) + ' high');
+    ok(t + ': ...and unfolded again at a click', m.open.cls === '' && m.open.list === true && m.open.said === 'true' && m.open.kept === false, J(m.open));
+    ok(t + ': the ↻ button asks Jira again, though it was asked a moment ago', m.again.asked === 1 && m.again.cards === 3, J(m.again));
+    ok(t + ': a read that fails leaves the comments that are shown', m.failed.cards === 3 && m.failed.n === '3', J(m.failed));
+    ok(t + ': another report shown while Zendesk Support stays the view: its comments take the place of the last report\'s, on a defect too', m.other.key === 'EDR-77' && m.other.panes === 1 && m.other.asked.length === 1 &&
+        /\/issue\/EDR-77\/comment\?/.test(m.other.asked[0]) && m.other.cards === 3, J(m.other));
+    ok(t + ': Settings has their switch, on; turned off, they go at once, with their mark, and that is kept', m.setting.there && m.setting.on === true && m.setting.paneBefore === true && m.setting.pane === false && m.setting.mark === null && m.setting.kept === false, J(m.setting));
+}
+// ---- the comments beside Zendesk Support: the room each has ----
+async function zdRoomView(data) {
+    const { box } = window.__lc;
+    GM_setValue('sdZdComments', true);
+    const P = (0, eval)('(' + data.page + ')')(data), q = P.q, sleep = P.sleep, region = P.region, tabpanel = P.tabpanel;
+    const DRAWN = 420, how = () => region.getAttribute('data-jita-zdc');
+    // As on the real page: a column as high as a window, and the report's header in a box that sticks to its top.
+    P.col.style.height = '900px';
+    const head = q('#jira-issue-header'), bar = document.createElement('div');
+    bar.style.cssText = 'position: sticky; top: 0; z-index: 2; padding: 10px 0; background: #fff;';
+    head.parentNode.insertBefore(bar, head);
+    bar.appendChild(head);
+    const row = bar.appendChild(document.createElement('div'));   // a row Jira may draw into the bar: none yet
+    // Zendesk Support chosen, its panel still loading (an empty box), in a section with room for the comments beside an
+    // empty box but not beside the panel's row of selects: one above the other from the start, not once it has loaded
+    region.style.width = '1000px';
+    P.label.textContent = 'Zendesk Support';
+    tabpanel.innerHTML = '<div></div>';
+    await sleep(350);
+    const m = { loading: how() };
+    region.style.width = '';
+    P.view('Zendesk Support');
+    await sleep(DRAWN);
+    const pane = q('#jita-zdc');
+    if (!pane) { m.pane = null; return m; }
+    P.col.scrollTop = P.col.scrollHeight;   // down to the Activity section, to measure it
+    const list = q('.jzc-list', pane), selects = () => box(q('[data-lc="responses"]'));
+    m.pane = { how: how(), region: box(region), panel: box(tabpanel), box: box(pane), scrolls: list.scrollHeight > list.clientHeight + 1 };
+    // just room enough for the two, then just not; a narrow column, and a wide one again
+    region.style.width = '1030px';
+    await sleep(150);
+    m.tight = { how: how(), region: box(region), panel: box(tabpanel), box: box(pane), last: selects() };
+    region.style.width = '1016px';
+    await sleep(150);
+    m.short = how();
+    region.style.width = '';
+    P.cols.style.width = '1150px';
+    await sleep(150);
+    m.stack = { how: how(), region: box(region), panel: box(tabpanel), box: box(pane) };
+    P.cols.style.width = '1700px';
+    await sleep(150);
+    m.wide = how();
+    // content of the panel wider than its share (a wide picture in a ticket): no room for both any more, and that is not
+    // forgotten the moment the panel stands alone; in a section with room for that width too, side by side again
+    const wide = document.createElement('div');
+    wide.style.cssText = 'width: 900px; height: 12px;';
+    tabpanel.firstElementChild.appendChild(wide);
+    await sleep(350);
+    m.wideContent = { how: how() };
+    await sleep(250);
+    m.wideContent.still = how();
+    P.cols.style.width = '1800px';
+    await sleep(200);
+    m.wideContent.roomy = { how: how(), region: box(region), panel: box(tabpanel), box: box(q('#jita-zdc')), wide: box(wide) };
+    // the comments gone and drawn anew (the view left and come back to, the panel as Jira draws it): the room starts from the row of selects again
+    P.cols.style.width = '1700px';
+    P.view('Comments');
+    await sleep(300);
+    m.gone = { pane: !!q('#jita-zdc'), mark: how(), need: region.style.getPropertyValue('--jita-zdc-need'), top: region.style.getPropertyValue('--jita-zdc-top'), room: region.style.getPropertyValue('--jita-zdc-room') };
+    P.view('Zendesk Support');
+    await sleep(DRAWN);
+    m.anew = how();
+    // the column scrolled down a long panel (a ticket with a long history), Jira's bar stuck at its top: the comments
+    // stick under the bar; then the bar grown (Jira draws another row into it), and the window made low. Both by a style
+    // alone, which the page watcher does not see: it is the sizes that have to be watched.
+    const tall = document.createElement('div'), stuck = () => ({ bar: box(bar), col: box(P.col), box: box(q('#jita-zdc')) });
+    tall.style.height = '1800px';
+    tabpanel.firstElementChild.appendChild(tall);
+    await sleep(300);   // the page watcher's look at that is over
+    P.col.scrollTop += box(region).t - box(P.col).t + 400;
+    await sleep(100);
+    m.stuck = stuck();
+    row.style.height = '50px';
+    await sleep(150);
+    m.grown = stuck();
+    P.col.style.height = '420px';
+    await sleep(150);
+    m.low = stuck();
+    return m;
+}
+function zdRoomChecks(m) {
+    const t = 'Zendesk room';
+    ok(t + ': while the panel is still loading, a section with no room for its row of selects has the two one above the other already', m.loading === 'stack', String(m.loading));
+    const p = m.pane;
+    ok(t + ': the comments are drawn beside Zendesk Support', !!p, 'no comments drawn');
+    if (!p) { return; }
+    ok(t + ': with room for two they stand side by side, Zendesk Support left, level at the top, 16 px between them', p.how === 'row' && near(p.panel.l, p.region.l) && near(p.box.l, p.panel.r + 16) && near(p.box.t, p.panel.t),
+        p.how + ': panel ' + r1(p.panel.l) + '-' + r1(p.panel.r) + ' y ' + r1(p.panel.t) + ', comments ' + r1(p.box.l) + '-' + r1(p.box.r) + ' y ' + r1(p.box.t) + ', region ' + r1(p.region.l) + '-' + r1(p.region.r));
+    ok(t + ': ...Zendesk Support with three fifths of the room, the comments with two', Math.abs(p.panel.w / p.box.w - 1.5) < 0.02, r1(p.panel.w) + ' / ' + r1(p.box.w));
+    ok(t + ': ...the comments ending 8 px short of the section\'s edge, where the column\'s scrollbar lies over it', near(p.box.r, p.region.r - 8), r1(p.box.r) + ' / ' + r1(p.region.r));
+    ok(t + ': ...a long list no higher than 640 px, scrolling in its own box', near(p.box.h, 640) && p.scrolls, r1(p.box.h) + ' high, ' + (p.scrolls ? 'scrolls' : 'does not scroll'));
+    const g = m.tight;
+    ok(t + ': in a section with just room for both, Zendesk Support keeps the 680 px its row of selects takes: none of them reaches the comments', g.how === 'row' && g.panel.w >= 680 - PX && g.last.r <= g.box.l + PX && g.last.r <= g.panel.r + PX,
+        g.how + ': Zendesk Support ' + r1(g.panel.w) + ' wide to x ' + r1(g.panel.r) + ', its last select to ' + r1(g.last.r) + ', comments from ' + r1(g.box.l));
+    ok(t + ': ...and the comments what is left, 320 px at least', g.box.w >= 320 - PX && near(g.box.r, g.region.r - 8), r1(g.box.w) + ' wide');
+    ok(t + ': ...in 14 px less there is no room for both: one above the other', m.short === 'stack', String(m.short));
+    const s = m.stack;
+    ok(t + ': in a narrow column the comments go on top, both as wide as the section (the comments less the 8 px at its edge)', s.how === 'stack' && s.box.b <= s.panel.t + PX && near(s.box.w, s.region.w - 8) && near(s.panel.w, s.region.w),
+        s.how + ': comments y ' + r1(s.box.t) + '-' + r1(s.box.b) + ' w ' + r1(s.box.w) + ', panel from y ' + r1(s.panel.t) + ' w ' + r1(s.panel.w) + ', region w ' + r1(s.region.w));
+    ok(t + ': ...the comments no higher than 300 px there', near(s.box.h, 300), r1(s.box.h) + ' high');
+    ok(t + ': ...and side by side again once the column is wide', m.wide === 'row', String(m.wide));
+    const w = m.wideContent;
+    ok(t + ': content of the panel wider than its share (a wide picture in a ticket) leaves no room for both: one above the other, and it stays so', w.how === 'stack' && w.still === 'stack', JSON.stringify([w.how, w.still]));
+    ok(t + ': ...in a section with room for that width too they stand side by side again, the panel as wide as its content, none of it reaching the comments',
+        w.roomy.how === 'row' && w.roomy.panel.w >= 900 - PX && w.roomy.wide.r <= w.roomy.box.l + PX && w.roomy.box.w >= 320 - PX,
+        w.roomy.how + ': section ' + r1(w.roomy.region.w) + ', panel ' + r1(w.roomy.panel.w) + ', its content to x ' + r1(w.roomy.wide.r) + ', comments from ' + r1(w.roomy.box.l) + ', ' + r1(w.roomy.box.w) + ' wide');
+    ok(t + ': the comments gone with the Zendesk view leave no mark on the section, and none of the room they kept', m.gone.pane === false && m.gone.mark === null && m.gone.need === '', JSON.stringify(m.gone));
+    ok(t + ': ...nor of where they stuck', m.gone.top === '' && m.gone.room === '', JSON.stringify(m.gone));
+    ok(t + ': ...and drawn anew they start from the row of selects again: side by side in the section as it was', m.anew === 'row', String(m.anew));
+    const where = (k) => 'bar y ' + r1(k.bar.t) + '-' + r1(k.bar.b) + ', comments y ' + r1(k.box.t) + '-' + r1(k.box.b) + ', column y ' + r1(k.col.t) + '-' + r1(k.col.b);
+    ok(t + ': the column scrolled down a long panel, Jira\'s bar with the title sticks to its top and the comments 8 px under the bar, none of them covered', near(m.stuck.bar.t, m.stuck.col.t) && m.stuck.bar.h > 30 && near(m.stuck.box.t, m.stuck.bar.b + 8),
+        where(m.stuck));
+    ok(t + ': ...the bar grown, they follow', m.grown.bar.h > m.stuck.bar.h + 30 && near(m.grown.box.t, m.grown.bar.b + 8), where(m.grown));
+    ok(t + ': ...in a low window they are as high as the room under the bar, 8 px left free below them', near(m.low.box.t, m.low.bar.b + 8) && near(m.low.box.b, m.low.col.b - 8) && m.low.box.h < 400, where(m.low));
+}
+// ---- Write a comment, and back ----
+async function zdWriteView(data) {
+    GM_setValue('sdZdComments', true);   // Zendesk Support first stays off: the way back is of its own
+    const P = (0, eval)('(' + data.page + ')')(data), q = P.q, qa = P.qa, sleep = P.sleep, region = P.region, asked = P.asked;
+    P.view('Zendesk Support');
+    await sleep(420);
+    const m = { pane: !!q('#jita-zdc') };
+    if (!m.pane) { return m; }
+    const cards = () => qa('#jita-zdc .jzc-c').map((c) => q('.jzc-who', c).textContent + ': ' + q('.jzc-body', c).textContent.replace(/\s+/g, ' ').trim().slice(0, 20));
+    // Write a comment: Jira's own Comments view, its comment box opened with the keyboard in it, and the comments here gone with the Zendesk view
+    q('#jita-zdc .jzc-write').click();
+    await sleep(700);
+    m.write = { comments: P.clicks.comments, label: P.label.textContent, pane: !!q('#jita-zdc'), mark: region.getAttribute('data-jita-zdc'), kids: region.children.length, line: P.clicks.line, editing: P.editing() };
+    // the comment saved: back to Zendesk Support, the comments read anew
+    const n = asked.length;
+    let a = P.clicks.apps;
+    if (P.shut) { P.shut('9100'); }
+    await sleep(1000);   // the page watcher's look, the menu drawn, its item picked, the comments drawn and read
+    m.saved = { label: P.label.textContent, apps: P.clicks.apps - a, pane: !!q('#jita-zdc'), asked: asked.slice(n), cards: cards(), n: q('#jita-zdc .jzc-n') ? q('#jita-zdc .jzc-n').textContent : null };
+    // Reply on the third comment listed (9002), Jira's comment box at the foot coming open with a draft: that comment's
+    // Reply button clicked in Jira's own list, and the keyboard put into the reply box, not into the draft
+    const replies = qa('#jita-zdc .jzc-reply');
+    P.draft = true;
+    if (replies[2]) { replies[2].click(); }
+    await sleep(650);
+    m.reply = { buttons: replies.length, label: P.label.textContent, clicked: P.clicks.reply.slice(), replying: P.replying(), draft: qa('.ProseMirror', P.tabpanel).length };
+    // the draft given up, then the reply saved: back to Zendesk Support, the reply among the comments
+    if (P.shut) { P.shut(null); }
+    await sleep(300);
+    a = P.clicks.apps;
+    if (P.shutReply) { P.shutReply('9101'); }
+    await sleep(1000);
+    m.replied = { label: P.label.textContent, apps: P.clicks.apps - a, cards: cards(), n: q('#jita-zdc .jzc-n') ? q('#jita-zdc .jzc-n').textContent : null };
+    return m;
+}
+function zdWriteChecks(m) {
+    const t = 'Zendesk write', J = JSON.stringify;
+    ok(t + ': the comments are drawn beside Zendesk Support, with their Write a comment button', m.pane === true, 'no comments drawn');
+    if (!m.pane) { return; }
+    ok(t + ': Write a comment opens Jira\'s own Comments view, and its comment box with the keyboard in it', m.write.comments === 1 && m.write.label === 'Comments' && m.write.line === 1 && m.write.editing === true, J(m.write));
+    ok(t + ': ...and the comments here go with the Zendesk view, as does their mark on the section', m.write.pane === false && m.write.mark === null && m.write.kids === 1, J(m.write));
+    ok(t + ': a comment saved brings Zendesk Support back by itself, though Zendesk Support first is off', m.saved.label === 'Zendesk Support' && m.saved.apps === 1 && m.saved.pane === true, J(m.saved));
+    ok(t + ': ...and the comments are read anew, the new one on top', m.saved.asked.length === 1 && m.saved.n === '4' && m.saved.cards.length === 4 && m.saved.cards[0] === 'ISD Me: My new comment.', J(m.saved));
+    ok(t + ': Reply on a listed comment opens Jira\'s Comments view and clicks that very comment\'s Reply button there, once', m.reply.buttons === 4 && m.reply.label === 'Comments' && J(m.reply.clicked) === '["9002"]', J(m.reply));
+    ok(t + ': ...the keyboard goes into the reply box that comes of it, not into the comment box at the foot, open with a draft', m.reply.replying === '9002' && m.reply.draft === 2, J(m.reply));
+    ok(t + ': the reply saved brings Zendesk Support back, the reply among the comments read anew', m.replied.label === 'Zendesk Support' && m.replied.apps === 1 && m.replied.n === '5' && m.replied.cards[0] === 'ISD Me: My reply.', J(m.replied));
+}
+// ---- Write a comment, and back with none written ----
+// The moment an editor shut with no new comment is waited (JiTA.zdsplit.GAVE_UP_MS, 1.2 s) is the real one here.
+async function zdGaveUpView(data) {
+    GM_setValue('sdZdComments', true);   // Zendesk Support first stays off: the way back is of its own
+    const P = (0, eval)('(' + data.page + ')')(data), q = P.q, qa = P.qa, sleep = P.sleep, asked = P.asked;
+    P.view('Zendesk Support');
+    await sleep(420);
+    const m = { pane: !!q('#jita-zdc') };
+    if (!m.pane) { return m; }
+    q('#jita-zdc .jzc-write').click();
+    await sleep(700);
+    m.write = { label: P.label.textContent, editing: P.editing() };
+    // given up: the editor shut, and no new comment in Jira's list
+    const a = P.clicks.apps, n = asked.length;
+    if (P.shut) { P.shut(null); }
+    await sleep(450);
+    m.soon = { label: P.label.textContent, apps: P.clicks.apps - a };
+    await sleep(1750);   // the rest of the moment, then the menu drawn, its item picked, the comments drawn and read
+    m.then = { label: P.label.textContent, apps: P.clicks.apps - a, pane: !!q('#jita-zdc'), asked: asked.length - n, cards: qa('#jita-zdc .jzc-c').length };
+    return m;
+}
+function zdGaveUpChecks(m) {
+    const t = 'Zendesk given up', J = JSON.stringify;
+    ok(t + ': the comments are drawn beside Zendesk Support, with their Write a comment button', m.pane === true, 'no comments drawn');
+    if (!m.pane) { return; }
+    ok(t + ': Write a comment opens Jira\'s comment box, the keyboard in it', m.write.label === 'Comments' && m.write.editing === true, J(m.write));
+    ok(t + ': the comment given up (its editor shut, nothing new in Jira\'s list): the view is not switched at once, a comment could be on its way', m.soon.label === 'Comments' && m.soon.apps === 0, J(m.soon));
+    ok(t + ': ...a moment later Zendesk Support is back by itself, though Zendesk Support first is off', m.then.label === 'Zendesk Support' && m.then.apps === 1 && m.then.pane === true, J(m.then));
+    ok(t + ': ...its comments beside it, read anew', m.then.asked === 1 && m.then.cards === 3, J(m.then));
+}
+
 const ISSUE_PAGES = require('./issuepage-fixture.js');
+// What the two Zendesk views are given: the page, Jira's part of it (run in the page), and what Jira draws and answers.
+const ZD_PAGE = { page: zendeskPage.toString(), html: ISSUE_PAGES.NEW, menu: ISSUE_PAGES.APPS_MENU, panel: ISSUE_PAGES.ZENDESK_PANEL, comments: ISSUE_PAGES.COMMENTS, commentsView: ISSUE_PAGES.COMMENTS_VIEW };
 const VIEWS = [
     { title: 'Members', page: membersView, check: membersChecks },
     { title: 'Cards', page: cardsView, check: cardsChecks },
@@ -1284,7 +1751,12 @@ const VIEWS = [
     { title: 'Player actions, rows to lines', page: actsJumpView, check: actsJumpChecks, data: { files: JUMP_FILES, part: 'jump' } },
     { title: 'Player actions, drawn again', page: actsJumpView, check: actsRedrawChecks, data: { files: JUMP_FILES, part: 'redraw' } },
     { title: 'Issue page', page: issueView, check: issueChecks, data: { html: ISSUE_PAGES.NEW, hide: ['Sentry', 'Automation', 'Development'], menu: ISSUE_PAGES.APPS_MENU, narrow: ISSUE_PAGES.ACTIVITY_NARROW } },
-    { title: 'Issue page as it was', page: issueView, check: issueOldChecks, data: { html: ISSUE_PAGES.OLD, hide: ['Development'], oldMenu: true } }
+    { title: 'Issue page as it was', page: issueView, check: issueOldChecks, data: { html: ISSUE_PAGES.OLD, hide: ['Development'], oldMenu: true } },
+    { title: 'Zendesk first', page: zdFirstView, check: zdFirstChecks, data: ZD_PAGE },
+    { title: 'Zendesk comments', page: zdCommentsView, check: zdCommentsChecks, data: ZD_PAGE },
+    { title: 'Zendesk room', page: zdRoomView, check: zdRoomChecks, data: ZD_PAGE },
+    { title: 'Zendesk write', page: zdWriteView, check: zdWriteChecks, data: ZD_PAGE },
+    { title: 'Zendesk given up', page: zdGaveUpView, check: zdGaveUpChecks, data: ZD_PAGE }
 ];
 // The files Tampermonkey fetches with the script (@resource), as the page's GM_getResourceText hands them out.
 const RESOURCES = { settingswindow: fs.readFileSync(path.join(__dirname, '..', 'settings-window.json'), 'utf8') };

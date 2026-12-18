@@ -61,6 +61,8 @@ global.document = {
     querySelectorAll: () => page.list.concat([page.more, page.apps, page.compact].filter(Boolean)),
     get body() { return { textContent: page.text }; }
 };
+(0, eval)(S.fn(src, 'jitaNamedZendesk'));
+(0, eval)(S.fn(src, 'jitaZendeskShown'));
 (0, eval)(S.fn(src, 'jitaClickZendeskTab'));
 (0, eval)(S.fn(src, 'jitaEnsureZendeskTab'));
 (0, eval)(S.fn(src, 'jitaHasNoLinkedTicketsMsg'));

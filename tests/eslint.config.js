@@ -8,7 +8,7 @@
 const g = (names) => names.reduce((o, n) => { o[n] = 'readonly'; return o; }, {});
 const BROWSER = ['document', 'window', 'navigator', 'location', 'history', 'console', 'setTimeout', 'clearTimeout', 'setInterval',
     'clearInterval', 'confirm', 'alert', 'prompt', 'sessionStorage', 'localStorage', 'indexedDB', 'fetch', 'URL', 'Blob', 'Response', 'TextDecoder',
-    'TextEncoder', 'MutationObserver', 'ResizeObserver', 'CustomEvent', 'PopStateEvent', 'ClipboardItem', 'DecompressionStream', 'BroadcastChannel',
+    'TextEncoder', 'DOMParser', 'MutationObserver', 'ResizeObserver', 'CustomEvent', 'PopStateEvent', 'ClipboardItem', 'DecompressionStream', 'BroadcastChannel',
     'Worker', 'SharedWorker', 'createImageBitmap', 'getComputedStyle', 'requestAnimationFrame', 'performance'];
 const WORKER = ['self'];   // jitaWorkerBody runs as a shared worker
 const TAMPERMONKEY = ['GM_addStyle', 'GM_getValue', 'GM_setValue', 'GM_addValueChangeListener', 'GM_xmlhttpRequest', 'GM_registerMenuCommand',
