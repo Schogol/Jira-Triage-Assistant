@@ -15,7 +15,7 @@ const TRUST = "if (t && now - t.at < D.LIVE_TRUST_MS) { fresh[i] = D._copyOf(t.i
 const GHOST = "if (act && oldIdx[act] != null && at[act] == null) {";
 const POS = "for (i = oldIdx[act] - 1; i >= 0; i--) { if (at[old[i].key] != null) { pos = at[old[i].key] + 1; break; } }";
 const LEFT = "if (gen !== D._gen || i == null || !d || d.count !== 0) { return false; }";
-const SIG = "return JSON.stringify([it.summary, it.type, it.icon, it.who, it.avatar, it.status, !!it.done, !!it.gone]);";
+const SIG = "return JSON.stringify([it.summary, it.type, it.icon, it.who, it.avatar, it.status, !!it.done, !!it.gone, JiTA.dv._gmOf(it)]);";
 const MARK = "if (marks.length < 40 && (marks.length || el.offsetTop + el.offsetHeight > box.scrollTop)) { marks.push([k, el.offsetTop - box.scrollTop]); }";
 const SAME = "if (!el || el._jdvSig !== D._sig(it)) { el = D._card(it); }";
 const TOUCHED = "if (gen !== D._gen || D._touchSeq[key] !== seq || i == null || !d || d.key !== key) { return false; }";
@@ -120,15 +120,15 @@ const muts = [
     ['a list of only the kept issue stores an empty cache', "if (!keep.length) { return; }\n        gmSet(D.CACHE_KEY,", "gmSet(D.CACHE_KEY,"],
     ['the footer counts the kept issue', "{ if (!D._issues[i].kept) { n++; } }   // not the one the search no longer lists", "{ n++; }"],
     // drawing
-    ['a changed title looks the same', SIG, "return JSON.stringify([it.type, it.icon, it.who, it.avatar, it.status, !!it.done, !!it.gone]);"],
-    ['a changed type looks the same', SIG, "return JSON.stringify([it.summary, it.icon, it.who, it.avatar, it.status, !!it.done, !!it.gone]);"],
-    ['a changed type icon looks the same', SIG, "return JSON.stringify([it.summary, it.type, it.who, it.avatar, it.status, !!it.done, !!it.gone]);"],
-    ['a changed assignee looks the same', SIG, "return JSON.stringify([it.summary, it.type, it.icon, it.avatar, it.status, !!it.done, !!it.gone]);"],
-    ['a changed picture looks the same', SIG, "return JSON.stringify([it.summary, it.type, it.icon, it.who, it.status, !!it.done, !!it.gone]);"],
-    ['a changed status looks the same', SIG, "return JSON.stringify([it.summary, it.type, it.icon, it.who, it.avatar, !!it.done, !!it.gone]);"],
-    ['closed looks the same as open', SIG, "return JSON.stringify([it.summary, it.type, it.icon, it.who, it.avatar, it.status, !!it.gone]);"],
-    ['gone looks the same as listed', SIG, "return JSON.stringify([it.summary, it.type, it.icon, it.who, it.avatar, it.status, !!it.done]);"],
-    ['a missing mark differs from none', SIG, "return JSON.stringify([it.summary, it.type, it.icon, it.who, it.avatar, it.status, it.done, it.gone]);"],
+    ['a changed title looks the same', SIG, "return JSON.stringify([it.type, it.icon, it.who, it.avatar, it.status, !!it.done, !!it.gone, JiTA.dv._gmOf(it)]);"],
+    ['a changed type looks the same', SIG, "return JSON.stringify([it.summary, it.icon, it.who, it.avatar, it.status, !!it.done, !!it.gone, JiTA.dv._gmOf(it)]);"],
+    ['a changed type icon looks the same', SIG, "return JSON.stringify([it.summary, it.type, it.who, it.avatar, it.status, !!it.done, !!it.gone, JiTA.dv._gmOf(it)]);"],
+    ['a changed assignee looks the same', SIG, "return JSON.stringify([it.summary, it.type, it.icon, it.avatar, it.status, !!it.done, !!it.gone, JiTA.dv._gmOf(it)]);"],
+    ['a changed picture looks the same', SIG, "return JSON.stringify([it.summary, it.type, it.icon, it.who, it.status, !!it.done, !!it.gone, JiTA.dv._gmOf(it)]);"],
+    ['a changed status looks the same', SIG, "return JSON.stringify([it.summary, it.type, it.icon, it.who, it.avatar, !!it.done, !!it.gone, JiTA.dv._gmOf(it)]);"],
+    ['closed looks the same as open', SIG, "return JSON.stringify([it.summary, it.type, it.icon, it.who, it.avatar, it.status, !!it.gone, JiTA.dv._gmOf(it)]);"],
+    ['gone looks the same as listed', SIG, "return JSON.stringify([it.summary, it.type, it.icon, it.who, it.avatar, it.status, !!it.done, JiTA.dv._gmOf(it)]);"],
+    ['a missing mark differs from none', SIG, "return JSON.stringify([it.summary, it.type, it.icon, it.who, it.avatar, it.status, it.done, it.gone, JiTA.dv._gmOf(it)]);"],
     ['the key alone tells cards apart', SIG, "return JSON.stringify([it.key]);"],
     ['an emptied list keeps its cards', "if (!box) { return; }\n        if (!D._issues.length) { D._renderList(); return; }", "if (!box) { return; }"],
     ['the cards there are not known again', "if (!k) { continue; }\n            have[k] = el;", "if (!k) { continue; }"],

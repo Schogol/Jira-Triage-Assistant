@@ -1942,6 +1942,21 @@ async function dvView(data) {
         return { key: k.textContent, cls: a.className, line: getComputedStyle(k).textDecorationLine, title: k.title, sum: getComputedStyle(s).textDecorationLine };
     });
 
+    // ---- the GM tag: the ranking worker's answer played from memory, the rest as the script does it ----
+    // It names two open reports, one with what it asks for and one without, and the closed one, which must show none.
+    const W = JiTA.worker, usable0 = W.usable, call0 = W.call, gmAsked = [];
+    W.usable = () => true;
+    W.call = (type, payload) => { gmAsked.push([type, ((payload && payload.keys) || []).slice()]); return Promise.resolve({ results: { 'EBR-1001': 'a mission', 'EBR-1002': 'a reimbursement', 'EBR-1004': '' } }); };
+    const gmChanged = await D._gmAsk();
+    W.usable = usable0; W.call = call0;
+    await frame();
+    const textBox = (el) => { const rg = document.createRange(); rg.selectNodeContents(el); return rg.getBoundingClientRect(); };
+    m.gm = { changed: gmChanged, asked: gmAsked, cards: qa('#jdv-list a.jdv-card').map((a) => {
+        const meta = q('.jdv-meta', a), k = q('.jdv-key', a), g = q('.jdv-gm', a), av = q('.jdv-av', a), cs = g && getComputedStyle(g);
+        return { key: k.textContent, meta: box(meta), k: box(k), kEnd: textBox(k).right, av: box(av), keyColor: getComputedStyle(k).color,
+            tag: g ? { box: box(g), letters: textBox(g).width, text: g.textContent, title: g.title, color: cs.color, bg: cs.backgroundColor, size: cs.fontSize, weight: cs.fontWeight } : null };
+    }) };
+
     // ---- the grip: the list as wide as it is dragged, the issue moved over with it ----
     const pad = () => parseFloat(getComputedStyle(host).paddingLeft), crumb = () => box(q(issueItem));
     const stored = () => GM_getValue(D.WIDTH_KEY, null);
@@ -1983,8 +1998,9 @@ async function dvView(data) {
     m.focus.plain = fb.matches(':focus-visible') ? null : ring(fb);
     fb.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1 }));   // a click with the mouse
     m.focus.afterMouse = document.activeElement === fb;
+    const popAt = box(q('.jdv-pop')) || {};   // where it opens, measured at once: the list places an open one again whenever the page moves
     await waitFor(() => qa('.jdv-pop .jdv-item').length === 2, 'the starred filters');
-    m.pop = { box: box(q('.jdv-pop')), items: qa('.jdv-pop .jdv-item').map((i) => i.textContent + (i.classList.contains('on') ? '*' : '')), mode: D._load().mode };
+    m.pop = { box: popAt, items: qa('.jdv-pop .jdv-item').map((i) => i.textContent + (i.classList.contains('on') ? '*' : '')), mode: D._load().mode };
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
     m.pop.shut = !q('.jdv-pop');
     fb.focus();
@@ -2005,6 +2021,19 @@ function dvChecks(m) {
     ok(t + ': the key of a closed issue is struck through, Closed and Attached alike', m.cards.map((c) => c.line).join() === 'none,line-through,line-through,none', m.cards.map((c) => c.key + ' ' + c.line).join(', '));
     ok(t + ': ...its title is not', m.cards.every((c) => c.sum === 'none'), m.cards.map((c) => c.sum).join());
     ok(t + ': the key names the status on hover', m.cards.map((c) => c.title).join() === 'Open,Closed,Attached,Open', m.cards.map((c) => c.title).join());
+    const gm = m.gm || { cards: [] }, gc = gm.cards, tagged = gc.filter((c) => c.tag), c1 = gc[0] || {}, g1 = c1.tag;
+    ok(t + ': the worker is asked about the open bug reports of the list, and the list drawn with its answer', gm.changed === true && J(gm.asked) === J([['gmMarks', ['EBR-1001', 'EBR-1004']]]), J(gm.changed) + ' ' + J(gm.asked));
+    ok(t + ': the open reports it names carry a GM tag, the closed one it names does not', gc.map((c) => (c.tag ? c.tag.text : '-')).join() === 'GM,-,-,GM', gc.map((c) => c.key + ' ' + (c.tag ? c.tag.text : '-')).join(', '));
+    if (g1 && tagged.length === 2) {
+        const mid = (b) => (b.t + b.b) / 2;
+        ok(t + ': the tag stands right after the key, on its line', tagged.every((c) => near(c.tag.box.l, c.kEnd + 6) && Math.abs(mid(c.tag.box) - mid(c.k)) <= 1.5 && c.tag.box.r <= c.av.l + PX),
+            'key ends at ' + r1(c1.kEnd) + ', tag ' + J(g1.box) + ', key ' + J(c1.k));
+        ok(t + ': ...small: the two letters and a little room', tagged.every((c) => near(c.tag.box.w, c.tag.letters + 8) && c.tag.box.w < 32 && near(c.tag.box.h, 16)) && g1.size === '10px' && g1.weight === '700', J(g1));
+        ok(t + ': ...in a colour of its own on a pale ground, not the key\'s grey', g1.color === 'rgb(94, 77, 178)' && g1.bg === 'rgb(243, 240, 255)' && g1.color !== c1.keyColor, g1.color + ' on ' + g1.bg + ', key ' + c1.keyColor);
+        ok(t + ': ...and says on hover what the report asks for, where the worker could tell', tagged.map((c) => c.tag.title).join('|') === 'Reads like a GM ticket (a mission)|Reads like a GM ticket', tagged.map((c) => c.tag.title).join('|'));
+    }
+    ok(t + ': the picture keeps to the right end of every card, tag or no tag', gc.length === 4 && gc.every((c) => near(c.av.r, c.meta.r) && c.av.l > c.kEnd + 20), gc.map((c) => r1(c.av.r) + ' of ' + r1(c.meta.r)).join(', '));
+    ok(t + ': a tag makes its card\'s bottom line no taller', gc.length === 4 && gc.every((c) => near(c.meta.h, gc[1].meta.h)), gc.map((c) => r1(c.meta.h)).join(', '));
     const g = m.grip.box, c0 = m.before.col;
     // centred on the list's 1 px border: 3 px of it over the list, 3 px over the issue
     ok(t + ': the grip lies on the list\'s right border, top to bottom, 6 px wide', near(g.w, 6) && near(g.l + 3, c0.r - 1) && near(g.t, c0.t) && near(g.h, c0.h), J(g) + ' on ' + J(c0));
