@@ -14,6 +14,12 @@ with JiTA.changelog.parse; tests/changelog-check.js fails the build on any line 
 node tests/release.js patch --fix "..." (or minor --feature "...") does the first three: see tests/README.md.
 -->
 
+## 3.71.1 (2026-12-19)
+
+### Fixed issues
+
+- Detail view: the filter's name and the other buttons of the bar no longer keep a focus border after a click. Reached by keyboard they still show one.
+
 ## 3.71.0 (2026-12-19)
 
 ### New features
