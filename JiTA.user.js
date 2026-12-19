@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name        Jira Triage Assistant
-// @version     3.71.1
+// @version     3.72.0
 // @author      ISD BH Schogol, ISD Tulwar
 // @description Adds a Translate, Assign to GM, Convert to Defect and Close button to Jira, parses Log Files submitted from the EVE client, suggests similar existing defects on bug reports, and (on a defect) lists the open bug reports that best match it, brings back Jira's detail view (the issue list beside the open issue), and reads + translates text you select in screenshot attachments (in-browser OCR)
 // @updateURL   https://github.com/Schogol/Jira-Triage-Assistant/raw/main/JiTA.user.js
@@ -11,8 +11,8 @@
 // @match       https://fenriscreations.atlassian.net/wiki*
 // @match       https://*.cdn.prod.atlassian-dev.net/*
 // @require     https://ajax.googleapis.com/ajax/libs/jquery/3.7.1/jquery.min.js#sha256=/JqT3SQfawRcv/BIHPThkBvs0OEvtFFmqPF/lYI/Cxo=
-// @resource    changelog https://raw.githubusercontent.com/Schogol/Jira-Triage-Assistant/main/CHANGELOG.md?v=3.71.1
-// @resource    settingswindow https://raw.githubusercontent.com/Schogol/Jira-Triage-Assistant/main/settings-window.json?v=3.71.1
+// @resource    changelog https://raw.githubusercontent.com/Schogol/Jira-Triage-Assistant/main/CHANGELOG.md?v=3.72.0
+// @resource    settingswindow https://raw.githubusercontent.com/Schogol/Jira-Triage-Assistant/main/settings-window.json?v=3.72.0
 // @resource    eveplaces https://raw.githubusercontent.com/Schogol/Jira-Triage-Assistant/main/eve-places.json?v=2026-12-06
 // @resource    evetypes https://raw.githubusercontent.com/Schogol/Jira-Triage-Assistant/main/eve-types.json?v=2026-12-06
 // @resource    evemessages https://raw.githubusercontent.com/Schogol/Jira-Triage-Assistant/main/eve-messages.json?v=2026-12-06
@@ -6420,6 +6420,23 @@ function jitaShared() {
         return scored.slice(0, limit || 50);
     }
 
+    // ---- the GM tag (JiTA.gmtag) ----
+    // A report's score: its vector times the weights, plus the offset. null for no vector, or one of another length.
+    function gmScore(vec, G) {
+        if (!vec || !G || !G.W || vec.length !== G.W.length) { return null; }
+        var s = G.B;
+        for (var i = 0; i < vec.length; i++) { s += G.W[i] * vec[i]; }
+        return s;
+    }
+    // What a tagged report asks for, by its wording: the name of the first family its text matches, '' for none.
+    function gmReason(text, G) {
+        var fams = (G && G.FAMILIES) || [];
+        for (var i = 0; i < fams.length; i++) {
+            if (new RegExp(fams[i][1], 'i').test(text || '')) { return fams[i][0]; }
+        }
+        return '';
+    }
+
     return {
         MIN_FRAMES: MIN_FRAMES, CRASH_FRAMES: CRASH_FRAMES, TRACE: TRACE, OPEN_CUT: OPEN_CUT,
         isTrace: isTrace, isCut: isCut, traceKey: traceKey, isUserError: isUserError,
@@ -6428,7 +6445,7 @@ function jitaShared() {
         sigsOf: sigsOf, siblings: siblings, related: related, clusters: clusters,
         isClosedStatus: isClosedStatus, isLeftOut: isLeftOut, cleanForCompare: cleanForCompare, effectiveText: effectiveText,
         K1: K1, B: B, STOP: STOP, tokenize: tokenize, keywordTokens: keywordTokens, matchTerms: matchTerms, keywordIndex: keywordIndex, passesGate: passesGate, bm25Score: bm25Score,
-        normMsg: normMsg, dbSchema: dbSchema, handles: handles, nameWords: nameWords, leadWords: leadWords
+        normMsg: normMsg, dbSchema: dbSchema, handles: handles, nameWords: nameWords, leadWords: leadWords, gmScore: gmScore, gmReason: gmReason
     };
 }
 var JITA_SH = jitaShared();
@@ -14912,6 +14929,22 @@ function jitaWorkerBody(cfg, SH) {   // SH: jitaShared(), run in the worker (JiT
         });
         return { results: out };
     }
+    // Which of the bug reports asked about read like GM tickets (JiTA.gmtag): { results: { key: what it asks for } } for
+    // those whose stored vector scores at or above the cut. Only open reports that are ranked have a vector here, and no
+    // model runs. Nothing at all when the weights belong to another model than the vectors.
+    async function gmMarks(payload) {
+        payload = payload || {};
+        var G = cfg.GM, want = {}, out = {};
+        if (!G || G.MODEL !== cfg.MODEL_VERSION) { return { results: out }; }
+        await ensureIndexes();
+        (payload.keys || []).forEach(function (k) { want[k] = true; });
+        vecCache.ebr.forEach(function (e) {
+            if (!want[e.key]) { return; }
+            var s = SH.gmScore(e.vec, G);
+            if (s !== null && s >= G.CUT) { out[e.key] = SH.gmReason(e.hay, G); }
+        });
+        return { results: out };
+    }
     // Duplicate-defect finder (lead tool): pairwise cosine over the OPEN defects' stored vectors (normalized,
     // so dot == cosine). Returns every unordered pair scoring >= minCos, plus a key->meta map for rendering.
     // O(n^2/2) dot products - a few seconds for a few thousand open defects; the loop YIELDS every CHUNK rows
@@ -15607,6 +15640,7 @@ function jitaWorkerBody(cfg, SH) {   // SH: jitaShared(), run in the worker (JiT
             if (type === 'ping') { result = { pong: true, backend: backend, version: cfg.SCRIPT_VERSION }; }
             else if (type === 'rankSemantic') { result = await rankSemantic(payload); }
             else if (type === 'cosines') { result = await cosines(payload); }
+            else if (type === 'gmMarks') { result = await gmMarks(payload); }
             else if (type === 'dupDefects') { result = await dupDefects(payload); }
             else if (type === 'rankKeyword') { result = await rankKeyword(payload); }
             else if (type === 'logsig') {
@@ -20263,6 +20297,68 @@ JiTA.votes = {
  * waited for, up to NAV_GIVEUP_MS. The list survives a page load (the query is persisted and the first pages are
  * cached), so the worst case is slower, never broken.
  */
+/* ---- GM tag: which open bug reports read like GM tickets -------------------------------------------------------
+ * A score from the vector JiTA keeps of every open report anyway: the vector times W, plus B. A report at or above
+ * CUT gets the GM tag in the detail view's list (JiTA.dv._gmAsk asks, the ranking worker's gmMarks does the sums; no
+ * model runs for it). The weights were learned from the bug reports that were handed to the GMs in the past, and CUT
+ * was set from a sample Schogol judged by hand on 2026-12-19: of 98 reports at or above it, 94 read like GM tickets.
+ * Only the clear cases: most reports that end with the GMs score lower and get no tag.
+ * The weights belong to one embedding model (MODEL). Under another JiTA.MODEL_VERSION nothing is tagged until they are
+ * learned again: a vector of another model means nothing to them.
+ * FAMILIES: what such a report asks for, by its wording - the first that matches, for the tag's hover text only. They
+ * decide no tag. */
+JiTA.gmtag = {
+    MODEL: 'gte-small-v6-tx',
+    CUT: 0.5,
+    B: -3.2129,
+    W: [
+        -1.6137, 0.1304, 1.5998, -1.1559, -1.8264, 0.0563, 4.6159, 1.902, -0.3096, 1.6531, 2.421, -2.7069, -0.1595, 0.059, 0.9263, -0.585,
+        -0.442, 1.4277, -2.6491, -0.4946, -0.6959, -0.8735, -2.0763, -1.6033, -1.1658, -3.0045, 0.867, -1.5178, -0.7478, 1.5351, 0.1879, -1.0524,
+        0.2814, 0.0356, 1.8055, 1.1669, -2.3381, -4.3962, 0.5703, 0.1316, 1.5518, -0.5138, 1.1885, 0.3471, 1.3496, -0.1952, 2.8836, -1.7939,
+        3.9601, -1.3738, -3.114, 0.0444, -0.8792, 4.3383, 1.6021, -0.148, 1.034, 0.3047, -0.4057, 0.8629, -1.1584, -1.0645, 1.2705, -1.8517,
+        -3.1542, 3.056, -0.8868, -1.6057, 1.0861, 1.0283, -0.8902, 0.9541, 0.8903, 1.78, -0.6315, 3.091, 3.8474, 0.4448, 3.751, 1.01,
+        -2.7965, 2.3369, -0.1169, -2.6055, -3.6583, -1.5446, -0.8175, -0.5709, -1.4012, 1.3659, 2.0832, 0.6436, 0.8158, 0.0226, -1.1925, -1.4045,
+        -1.1086, 3.1275, -2.7307, 0.9921, 0.6036, 0.5796, 0.0314, -0.1493, 0.5684, -0.1355, 1.3634, 0.9701, 2.1258, -0.3056, -3.2576, -1.9077,
+        -0.2282, -0.3502, 3.1706, 0.3184, -0.4833, 3.2964, -0.5511, 0.4373, 2.6215, -0.9786, 3.1053, 1.2392, -2.1686, -5.0496, 1.7848, 1.7127,
+        1.7829, -0.5736, -2.2036, 0.7455, -1.2571, -2.4303, 2.9119, 0.3283, -0.3639, -5.1254, 0.0477, -0.3253, -1.4904, -2.4917, -1.6562, 2.6623,
+        1.7993, -1.3232, 0.731, -1.2395, 2.4021, -1.4655, -3.6788, -1.943, 1.873, -0.8728, -0.8677, 4.0468, 3.3645, 0.6858, -1.5991, 0.2477,
+        -2.8877, 0.9535, -0.421, 1.2428, 1.4609, 0.0388, 0.9814, -3.026, 0.722, 1.2558, 1.7693, 0.6099, 1.7823, -0.1088, -0.438, -1.352,
+        1.6067, 2.1834, 0.0202, 0.8576, -0.4516, -1.0108, 1.2863, 1.0707, 1.1367, 0.1831, 1.4616, 1.0303, -0.9957, -0.5373, -0.6891, -0.7446,
+        -2.0814, 2.5917, -0.4165, 0.0047, -2.6638, 1.5034, 0.8125, -0.1934, 2.0943, -2.2437, -2.4961, -0.4239, -1.9821, 3.1998, 1.1233, -0.8258,
+        -0.065, 2.4136, 2.2005, 1.7595, 0.6165, -0.4089, 1.0794, 2.3545, -1.0812, -1.7497, -0.8054, -1.0372, 3.1574, -1.0608, -0.3752, -2.7314,
+        1.1169, 2.4946, -0.3953, -2.4256, 1.3701, 0.7605, -1.146, 0.0541, 2.4676, -0.7801, 0.4702, 0.9655, 1.041, 0.6664, -2.5552, 0.6492,
+        0.0439, 0.7485, -2.1955, 0.6866, -1.0098, -0.0823, 0.243, 0.3592, 1.1646, -0.0026, 1.907, 0.5082, -2.1375, 0.4013, -2.1634, -1.075,
+        -0.6669, 0.1818, -3.1248, -1.1141, 1.9427, 3.5507, -0.3863, -2.1052, -2.1533, -0.8958, 1.488, 1.0694, 2.213, -1.8754, -0.728, 0.3876,
+        3.2041, -1.6214, -2.0146, -0.9592, 1.1297, -0.644, 2.4873, -0.9853, 4.4092, -0.1663, 0.0146, 1.223, -0.3414, 0.3793, -0.1222, -0.7411,
+        2.6041, -1.0963, 1.8393, -1.9801, -4.4903, -1.2163, -0.9954, 3.6883, 1.0581, 0.7125, 2.4454, -0.7157, -0.0117, 0.9735, -0.9384, -2.515,
+        -1.549, -2.2391, -0.5045, 1.7046, -0.1202, -1.1664, -0.5662, -1.2707, 1.971, -0.5712, 0.6159, 0.7835, -0.9055, -1.634, 0.5388, 0.6439,
+        0.2774, -0.9121, 1.2285, 0.4757, 0.0829, -0.6662, -4.2004, -0.4235, -0.266, 2.7843, 0.3828, 3.8511, -1.2051, 1.7693, -2.4956, -2.0551,
+        3.2648, -0.0739, 2.6635, 0.1471, 1.1384, -1.29, 2.0462, -2.6761, -2.2689, -2.0365, 0.7893, -0.0526, 0.7644, 0.9448, -1.0358, -2.0388,
+        -1.1927, 0.3864, 0.5014, -0.3227, -0.7454, 2.1095, -1.5554, -0.7536, -0.7646, -1.894, -2.161, -0.9067, 4.4746, -2.988, -2.8247, -0.7221,
+        1.782, -0.9177, 2.3865, -1.4812, -0.6946, -2.0983, 1.0532, 1.1117, 0.9055, -0.7393, -0.1462, -1.2754, -1.5423, -0.1797, -3.024, -1.0048
+    ],
+    FAMILIES: [
+        ['a reimbursement', /\breimburs|\brefund|\bcompensat|\b(?:give|get|want|need) (?:me |us )?(?:my|our|it|them|the)\b[\s\S]{0,30}\bback\b|\b(?:return|restore)\w* (?:my|our)\b/],
+        ['skill points', /\bskill ?points?\b|\bsp\b|\bskill (?:injector|extractor)s?\b/],
+        ['PLEX, Omega or a payment', /\bplex\b|\bomega\b|\bsubscription\b|\bpayment\b|\bpurchas\w*|\bcharged\b|\bbilling\b|\bcredit card\b|\bpaypal\b|\bnew eden store\b/],
+        ['a lost ship', /\b(?:lost|destroyed|killed)\b[\s\S]{0,40}\b(?:ship|capsule|pod|freighter)\b|\bship\b[\s\S]{0,20}\b(?:destroyed|lost|gone|missing|vanished|disappeared)\b|\bgot killed\b/],
+        ['a mission', /\b(?:missions?|quests?|epic arcs?|storyline|agents?|career)\b/],
+        ['missing items', /\b(?:items?|modules?|cargo|assets?|loot|blueprints?|skins?|implants?|isk|ore|drones?|containers?)\b[\s\S]{0,50}\b(?:missing|disappear\w*|vanish\w*|gone|lost)\b|\b(?:missing|disappeared|vanished|lost)\b[\s\S]{0,40}\b(?:items?|modules?|cargo|assets?|loot|blueprints?|skins?|implants?|isk|ore|drones?|containers?)\b|\bdid ?n[o']?t (?:receive|get|credit)\b|\bnever (?:received|got)\b|\bnot rec(?:ei|ie)ved\b/],
+        ['an account matter', /\baccount\b[\s\S]{0,40}\b(?:banned|locked|hacked|stolen|recover\w*)\b|\b(?:banned|hacked)\b|\b2fa\b|\bauthenticator\b|\bcharacter transfer\b/],
+        ['stuck', /\bstuck\b|\btrapped\b|\bcan(?:no|')?t (?:undock|log ?in|move|warp|jump)\b|\bunable to (?:undock|log ?in|move|warp)\b/]
+    ],
+    // What the ranking worker gets of this (JiTA.worker._src): it sees nothing of the page, and a pattern travels as its
+    // source.
+    forWorker: function () {
+        var G = JiTA.gmtag;
+        return { MODEL: G.MODEL, CUT: G.CUT, B: G.B, W: G.W, FAMILIES: G.FAMILIES.map(function (f) { return [f[0], f[1].source]; }) };
+    },
+    // The tag's hover text: what the report asks for, where its wording says.
+    title: function (reason) {
+        return 'Reads like a GM ticket' + (reason ? ' (' + reason + ')' : '');
+    }
+};
+
 JiTA.dv = {
     DEFAULT_JQL: 'project = EBR AND issuetype = "EVE Bug Report" AND status = Open AND assignee in (currentUser(), EMPTY) AND labels not in ("Vanguard", "Launcher") AND component not in (Launcher)',   // the bug hunters' standard backlog filter
     STATE_KEY: 'jitaDvState',       // { mode, jql, basic, scope, filterName, filterId, collapsed } - one query, reused on every /browse/ page
@@ -20590,6 +20686,7 @@ JiTA.dv = {
         var s = D._load();
         if (D._runJql === s.jql && D._issues.length && Date.now() - D._runAt < D.CACHE_MAX_MS) {
             D._renderList(); D._renderFoot();   // back on an issue page in the same tab: the list is still in memory
+            D._gmAsk();
             D._liveArm(Math.max(0, D.LIVE_MS - (Date.now() - D._readAt)));   // ...and read again when its minute is up
             return;
         }
@@ -20854,6 +20951,7 @@ JiTA.dv = {
             if (D._issues.length <= D.CACHE_ISSUES + D.PAGE_SIZE) { D._saveCache(); }
             if (first) { D._openFirst(gen); }
             D._seek();
+            D._gmAsk();
         }, function (e) {
             if (gen !== D._gen) { return; }
             D._loading = null;
@@ -21030,6 +21128,7 @@ JiTA.dv = {
         D._patchList();
         D._renderFoot();
         D._saveCache();
+        D._gmAsk();
         if (isNew) { D._left(act, !!token); }
     },
 
@@ -21051,7 +21150,37 @@ JiTA.dv = {
     },
 
     // What a card shows of its issue: two issues with the same one are drawn the same.
-    _sig: function (it) { return JSON.stringify([it.summary, it.type, it.icon, it.who, it.avatar, it.status, !!it.done, !!it.gone]); },
+    _sig: function (it) { return JSON.stringify([it.summary, it.type, it.icon, it.who, it.avatar, it.status, !!it.done, !!it.gone, JiTA.dv._gmOf(it)]); },
+
+    // ---- the GM tag ---------------------------------------------------------------------------------------------
+    // Which bug reports of the list read like GM tickets (JiTA.gmtag): the ranking worker says, from the vectors it keeps
+    // of the open reports. Asked after every read of the list, so a report embedded since gets its tag with the next one,
+    // and one the worker no longer names loses it. _gm: { key: what the report asks for, '' when its wording does not say }.
+    _gm: {},
+    _gmSeq: 0,
+    // What a card shows of it: what the report asks for ('' for a tag with nothing to add), or null for no tag. A closed
+    // report shows none.
+    _gmOf: function (it) {
+        var G = JiTA.dv._gm;
+        return (!it.done && Object.prototype.hasOwnProperty.call(G, it.key)) ? G[it.key] : null;
+    },
+    _gmAsk: function () {
+        var D = JiTA.dv, seq = ++D._gmSeq;
+        var keys = D._issues.filter(function (it) { return /^EBR-/.test(it.key) && !it.done; }).map(function (it) { return it.key; });
+        if (!D._mounted || !keys.length || !JiTA.worker.usable()) { return Promise.resolve(false); }
+        return Promise.resolve().then(function () { return JiTA.worker.call('gmMarks', { keys: keys }); }).then(function (d) {
+            var got = (d && d.results) || {}, has = Object.prototype.hasOwnProperty, changed = false;
+            if (seq !== D._gmSeq || !D._mounted) { return false; }   // the list was read again since, or is gone
+            keys.forEach(function (k) {
+                var now = has.call(got, k) ? String(got[k] || '') : null, was = has.call(D._gm, k) ? D._gm[k] : null;
+                if (now === was) { return; }
+                changed = true;
+                if (now === null) { delete D._gm[k]; } else { D._gm[k] = now; }
+            });
+            if (changed) { D._patchList(); }   // only the cards whose tag came, went or says something else are drawn again
+            return changed;
+        }, function () { return false; });   // no worker, or one from before the tag: no tags
+    },
 
     // Draw the list as _issues has it now, touching only what changed: a card that shows the same stays the element it
     // is (no flicker, no picture loaded again), and what the reader is looking at keeps its place on screen.
@@ -21315,6 +21444,12 @@ JiTA.dv = {
         var ke = D._el('span', 'jdv-key', it.key);
         if (it.status) { ke.title = it.status; }
         meta.appendChild(ke);
+        var gm = D._gmOf(it);
+        if (gm !== null) {   // reads like a GM ticket: a small tag beside the key, what the report asks for on hover
+            var tag = D._el('span', 'jdv-gm', 'GM');
+            tag.title = JiTA.gmtag.title(gm);
+            meta.appendChild(tag);
+        }
         var av;
         if (it.avatar) { av = D._el('img', 'jdv-av'); av.src = it.avatar; av.alt = ''; }
         else { av = D._el('span', 'jdv-av'); av.innerHTML = D.ICON.nobody; }
@@ -21986,10 +22121,12 @@ JiTA.dv = {
             '.jdv-sum { font-size: 14px; line-height: 20px; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }' +
             '.jdv-meta { display: flex; align-items: center; gap: 6px; margin-top: 6px; }' +
             '.jdv-ti { width: 16px; height: 16px; flex: none; }' +
-            '.jdv-key { flex: 1 1 auto; font-size: 12px; color: var(--ds-text-subtle, #44546F); white-space: nowrap; }' +
+            '.jdv-key { flex: none; font-size: 12px; color: var(--ds-text-subtle, #44546F); white-space: nowrap; }' +
+            '.jdv-gm { flex: none; padding: 0 4px; border-radius: 3px; font-size: 10px; font-weight: 700; line-height: 16px; letter-spacing: .3px;' +
+            ' color: var(--ds-text-accent-purple, #5E4DB2); background: var(--ds-background-accent-purple-subtlest, #F3F0FF); }' +
             'a.jdv-card.done .jdv-key { text-decoration: line-through; }' +
             'a.jdv-card.gone { opacity: .55; }' +
-            '.jdv-av { width: 24px; height: 24px; border-radius: 50%; flex: none; display: inline-flex; }' +
+            '.jdv-av { width: 24px; height: 24px; border-radius: 50%; flex: none; display: inline-flex; margin-left: auto; }' +   // at the right end, whatever stands beside the key
             '.jdv-btn { display: inline-flex; align-items: center; justify-content: center; gap: 4px; height: 32px; padding: 0 10px; margin: 0;' +
             ' border: none; border-radius: 3px; background: var(--ds-background-neutral, #091E420F); color: var(--ds-text, #172B4D);' +
             ' font: inherit; font-size: 14px; font-weight: 500; line-height: 1; white-space: nowrap; cursor: pointer; flex: none; }' +
@@ -28244,6 +28381,7 @@ JiTA.worker = {
         var cfg = {
             LIB: JiTA.embed.LIB_URL, MODEL: JiTA.embed.MODEL, MODEL_VERSION: JiTA.MODEL_VERSION,
             DB_NAME: JiTA.DB_NAME, DB_VERSION: JiTA.DB_VERSION, MAX_CHARS: JiTA.embed.MAX_CHARS, QUERY_MS: JiTA.embed.QUERY_MS, GM_TEAM_ID: JiTA.GM_TEAM_ID, LEFT_OUT: JiTA.LEFT_OUT,
+            GM: JiTA.gmtag.forWorker(),   // the GM tag's weights, for gmMarks
             tryGpu: gmGet('sdTryWebgpu', true) && !gmGet('sdForceCpu', false),
             HOST: JiTA.HOST, MAX_RETRIES: JiTA.MAX_RETRIES, PAGE_DELAY_MS: JiTA.PAGE_DELAY_MS, SCRIPT_VERSION: JiTA.SCRIPT_VERSION,
             // ISD credits config (mirror of JiTA.credits' static fields) so the worker can run the monthly crawl.

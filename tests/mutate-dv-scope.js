@@ -4,6 +4,10 @@ const fs = require('fs');
 const { execSync } = require('child_process');
 const src = fs.readFileSync((process.env.JITA_SRC || require('path').join(__dirname, '..', 'JiTA.user.js')), 'utf8').replace(/\r\n/g, '\n');
 const muts = [
+    ['a page of the list read asks for no GM tags', "if (first) { D._openFirst(gen); }\n            D._seek();\n            D._gmAsk();", "if (first) { D._openFirst(gen); }\n            D._seek();"],
+    ['the GM tags are asked for before the page is there', "if (D._token) { body.nextPageToken = D._token; }\n        var p = D._post('/rest/api/3/search/jql', body).then(function (d) {", "if (D._token) { body.nextPageToken = D._token; }\n        D._gmAsk();\n        var p = D._post('/rest/api/3/search/jql', body).then(function (d) {"],
+    ['the list read again asks for no GM tags', "D._saveCache();\n        D._gmAsk();\n        if (isNew) { D._left(act, !!token); }", "D._saveCache();\n        if (isNew) { D._left(act, !!token); }"],
+    ['the list back from memory asks for no GM tags', "// back on an issue page in the same tab: the list is still in memory\n            D._gmAsk();", "// back on an issue page in the same tab: the list is still in memory"],
     ['a button clicked with the mouse keeps the focus, and the ring', "b.className = 'jdv-btn' + (cls ? ' ' + cls : '');\n        b.addEventListener('click', D._unfocus);", "b.className = 'jdv-btn' + (cls ? ' ' + cls : '');"],
     ['a button pressed by keyboard loses the focus', "if (ev.detail > 0) { ev.currentTarget.blur(); }", "ev.currentTarget.blur();"],
     ['the focus is never given up', "if (ev.detail > 0) { ev.currentTarget.blur(); }", "/* mutated */"],

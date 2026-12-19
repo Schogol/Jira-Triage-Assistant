@@ -175,7 +175,11 @@ is, and when they go one above the other), "Zendesk write" (Write a comment or R
 "Zendesk given up" (back as well, a moment later, where the comment box is shut with nothing saved).
 "Detail view" mounts the list beside the made-up issue, Jira's search and starred filters answered from memory: the key
 of a closed issue struck through, the list's edge dragged with real pointer events (wider, held at its limits, the issue
-moved over, a double click back to automatic) and the bar's one filter button with its list of filters under it.
+moved over, a double click back to automatic), the bar's one filter button with its list of filters under it, and the
+GM tag: the ranking worker's answer played from memory, the tag right after the key of the open reports it names and
+not of the closed one, the picture still at the right end of every card.
+`gmtag-check.js` runs the rest of the tag without a browser: the weights against the scores they must give for five
+made-up vectors, what a report's wording says it asks for, the ranking worker's answer, and an answer that comes late.
 "Detail view, read again" makes that list long enough to scroll and changes Jira's answers under it: read again, the card
 first on screen stays where it is while cards leave and come above it, cards that show the same stay the elements they
 were, the issue being read stays (dimmed) though the query no longer holds it, the open issue shown closed on the page

@@ -58,7 +58,9 @@ let menuOpen = false, viewerOpen = false;
 global.JiTA = {
     HOST: 'https://example.invalid',
     menu: { isOpen: () => menuOpen },
-    ui: { _attachmentViewerOpen: () => viewerOpen }
+    ui: { _attachmentViewerOpen: () => viewerOpen },
+    worker: { usable: () => false, call: () => Promise.reject(new Error('no worker')) },   // the GM tag's side is gmtag-check.js
+    gmtag: { title: (r) => 'GM ' + r }
 };
 
 // fake clock: setTimeout / clearTimeout / Date.now under test control
@@ -89,7 +91,7 @@ const D = JiTA.dv;
 const PRISTINE = Object.assign({}, D);
 
 // DOM-facing pieces are exercised in the browser; here they are counted, not run.
-let renders = { bar: 0, head: 0, list: 0, foot: 0, rows: 0, crumb: 0, active: 0, patch: 0 };
+let renders = { bar: 0, head: 0, list: 0, foot: 0, rows: 0, crumb: 0, active: 0, patch: 0, gm: 0 };
 function quietDom() {
     D._renderBar = () => { renders.bar++; };
     D._renderHead = () => { renders.head++; };
@@ -99,6 +101,7 @@ function quietDom() {
     D._renderCrumbNav = () => { renders.crumb++; };
     D._syncActive = () => { renders.active++; };
     D._patchList = () => { renders.patch++; };
+    D._gmAsk = () => { renders.gm++; return Promise.resolve(false); };   // asking for the GM tags: counted here, run in gmtag-check.js
     D._closePop = () => {};
 }
 function reset() {
@@ -109,7 +112,7 @@ function reset() {
     store = {}; pushed = []; pops = []; assigned = []; timers = []; domSel = {}; qsaSel = {};
     sessionStorage._m = {}; confirmAnswer = false; confirmAsked = 0; menuOpen = false; viewerOpen = false;
     location.pathname = '/browse/EBR-1';
-    renders = { bar: 0, head: 0, list: 0, foot: 0, rows: 0, crumb: 0, active: 0, patch: 0 };
+    renders = { bar: 0, head: 0, list: 0, foot: 0, rows: 0, crumb: 0, active: 0, patch: 0, gm: 0 };
     now += 100000;
 }
 function list(keys) { D._issues = keys.map((k) => ({ key: k, summary: k })); D._reindex(); }
@@ -457,16 +460,19 @@ const issues = (keys) => keys.map((k) => ({ key: k, fields: { summary: 'S ' + k 
     eq(countPosts()[0].body, { jql: 'project = EBR' }, 'the count is asked without the order');
     D._page(D._gen);
     eq(jqlPosts().length, 1, 'asking again while a page is in flight does not send a second request');
+    eq(renders.gm, 0, 'nothing is asked about GM tickets before the list is there');
     jqlPosts()[0].resolve({ issues: issues(['EBR-1', 'EBR-2']), nextPageToken: 'T2' });
     countPosts()[0].resolve({ count: 4 });
     await settle();
     eq([D._issues.map((i) => i.key), D._more, D._total], [['EBR-1', 'EBR-2'], true, 4], 'page one lands, more to come, total known');
+    eq(renders.gm, 1, '...and the list asks which of its reports read like GM tickets');
     ok(store[D.CACHE_KEY] && store[D.CACHE_KEY].jql === 'project = EBR ORDER BY created DESC' && store[D.CACHE_KEY].issues.length === 2, 'the first pages are cached for the next page load');
     D._page(D._gen);
     eq(jqlPosts()[1].body.nextPageToken, 'T2', 'the next page sends the token');
     jqlPosts()[1].resolve({ issues: issues(['EBR-2', 'EBR-3']) });
     await settle();
     eq([D._issues.map((i) => i.key), D._more], [['EBR-1', 'EBR-2', 'EBR-3'], false], 'a duplicate across pages is dropped; no token = the end');
+    eq(renders.gm, 2, '...asked again with every page that lands');
     D._page(D._gen);
     eq(jqlPosts().length, 2, 'past the end nothing more is asked');
 
@@ -479,6 +485,7 @@ const issues = (keys) => keys.map((k) => ({ key: k, fields: { summary: 'S ' + k 
     firstGen.resolve({ issues: issues(['EBR-1']) });
     await settle();
     eq(D._issues.length, 0, 'a late answer to a replaced query is thrown away');
+    eq(renders.gm, 0, '...and asks nothing');
     jqlPosts()[1].resolve({ issues: issues(['EDR-1']) });
     await settle();
     eq(D._issues.map((i) => i.key), ['EDR-1'], 'the current query lands');
@@ -1592,7 +1599,7 @@ const issues = (keys) => keys.map((k) => ({ key: k, fields: { summary: 'S ' + k 
 
     // -- reading the list again
     await up();
-    const listsBefore = renders.list, feetBefore = renders.foot;
+    const listsBefore = renders.list, feetBefore = renders.foot, gmBefore = renders.gm;
     advance(1000);
     let p = D._refresh();
     eq(jqlPosts().length, 2, 'a refresh asks Jira for the list again');
@@ -1606,6 +1613,7 @@ const issues = (keys) => keys.map((k) => ({ key: k, fields: { summary: 'S ' + k 
     eq(D._index, { 'EBR-2': 0, 'EBR-9': 1, 'EBR-3': 2 }, 'the index follows the new order');
     eq([D._token, D._more], ['T9', true], 'the next page goes on from where the refresh ended');
     eq([renders.patch, renders.list - listsBefore, renders.foot > feetBefore], [1, 0, true], 'the list is patched, not drawn anew, and the footer counts it again');
+    eq(renders.gm - gmBefore, 1, '...and asks again which reports read like GM tickets: a new one may be among them');
     eq(D._readAt, now, 'when it was read is kept');
     eq(countPosts().length, 2, 'the count is asked again too');
     eq(store[D.CACHE_KEY].issues.map((i) => i.key), ['EBR-2', 'EBR-9', 'EBR-3'], 'the cache for the next page load follows');
@@ -1982,7 +1990,9 @@ const issues = (keys) => keys.map((k) => ({ key: k, fields: { summary: 'S ' + k 
         const mount = () => { D._bound = true; D._injectCss = () => {}; D._mount(); };
         await up(null, null);
         advance(25000);
+        const gm0 = renders.gm;
         mount();
+        eq(renders.gm - gm0, 1, 'back on an issue page with the list still in memory: the GM tags are asked for at once');
         eq([jqlPosts().length, timers.map((x) => x.at - now)], [1, [D.LIVE_MS - 25000]], 'back on an issue page with the list still in memory: it is read again when its minute is up');
         await up(null, null);
         advance(D.LIVE_MS * 3);
@@ -1994,6 +2004,7 @@ const issues = (keys) => keys.map((k) => ({ key: k, fields: { summary: 'S ' + k 
         store[D.STATE_KEY] = { mode: 'jql', jql: JQL };
         mount();
         eq([jqlPosts().length, timers.map((x) => x.at - now)], [1, [D.LIVE_MS]], 'a list just loaded is read again after LIVE_MS');
+        eq(renders.gm, 0, '...and asks for no GM tags before it is there');
         reset(); scriptPost(); scriptGet();
         store[D.STATE_KEY] = { mode: 'jql', jql: JQL };
         store[D.CACHE_KEY] = { jql: JQL, at: now, total: 1, issues: [{ key: 'EBR-1', summary: 'S' }] };
