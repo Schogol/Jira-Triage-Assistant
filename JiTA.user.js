@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name        Jira Triage Assistant
-// @version     3.71.0
+// @version     3.71.1
 // @author      ISD BH Schogol, ISD Tulwar
 // @description Adds a Translate, Assign to GM, Convert to Defect and Close button to Jira, parses Log Files submitted from the EVE client, suggests similar existing defects on bug reports, and (on a defect) lists the open bug reports that best match it, brings back Jira's detail view (the issue list beside the open issue), and reads + translates text you select in screenshot attachments (in-browser OCR)
 // @updateURL   https://github.com/Schogol/Jira-Triage-Assistant/raw/main/JiTA.user.js
@@ -11,8 +11,8 @@
 // @match       https://fenriscreations.atlassian.net/wiki*
 // @match       https://*.cdn.prod.atlassian-dev.net/*
 // @require     https://ajax.googleapis.com/ajax/libs/jquery/3.7.1/jquery.min.js#sha256=/JqT3SQfawRcv/BIHPThkBvs0OEvtFFmqPF/lYI/Cxo=
-// @resource    changelog https://raw.githubusercontent.com/Schogol/Jira-Triage-Assistant/main/CHANGELOG.md?v=3.71.0
-// @resource    settingswindow https://raw.githubusercontent.com/Schogol/Jira-Triage-Assistant/main/settings-window.json?v=3.71.0
+// @resource    changelog https://raw.githubusercontent.com/Schogol/Jira-Triage-Assistant/main/CHANGELOG.md?v=3.71.1
+// @resource    settingswindow https://raw.githubusercontent.com/Schogol/Jira-Triage-Assistant/main/settings-window.json?v=3.71.1
 // @resource    eveplaces https://raw.githubusercontent.com/Schogol/Jira-Triage-Assistant/main/eve-places.json?v=2026-12-06
 // @resource    evetypes https://raw.githubusercontent.com/Schogol/Jira-Triage-Assistant/main/eve-types.json?v=2026-12-06
 // @resource    evemessages https://raw.githubusercontent.com/Schogol/Jira-Triage-Assistant/main/eve-messages.json?v=2026-12-06
@@ -21284,10 +21284,17 @@ JiTA.dv = {
         var D = JiTA.dv, b = document.createElement('button');
         b.type = 'button';
         b.className = 'jdv-btn' + (cls ? ' ' + cls : '');
+        b.addEventListener('click', D._unfocus);
         if (label) { b.appendChild(D._el('span', 'jdv-lbl', label)); }
         if (icon) { b.insertAdjacentHTML('beforeend', icon); }
         if (title) { b.title = title; }
         return b;
+    },
+    // A button clicked with the mouse gives the focus up again: the page draws a ring around a focused button, and it
+    // stayed there until the next click elsewhere (the filter's name, after its list was opened). One pressed by
+    // keyboard, a click with no count, keeps the focus, and the ring that says where the keyboard is.
+    _unfocus: function (ev) {
+        if (ev.detail > 0) { ev.currentTarget.blur(); }
     },
 
     _card: function (it) {
@@ -21988,6 +21995,8 @@ JiTA.dv = {
             ' font: inherit; font-size: 14px; font-weight: 500; line-height: 1; white-space: nowrap; cursor: pointer; flex: none; }' +
             '.jdv-btn:hover:not(:disabled) { background: var(--ds-background-neutral-hovered, #091E4224); }' +
             '.jdv-btn:disabled { opacity: .45; cursor: default; }' +
+            '.jdv-btn:focus { outline: none; }' +   // no ring of the page's own; the keyboard's is drawn inside the edge, so the bar's joined buttons do not cut it
+            '.jdv-btn:focus-visible { outline: 2px solid var(--ds-border-focused, #388BFF); outline-offset: -2px; }' +
             '.jdv-btn.on { background: var(--ds-background-selected, #E9F2FF); color: var(--ds-text-selected, #0C66E4); }' +
             '.jdv-btn.on:hover { background: var(--ds-background-selected-hovered, #CCE0FF); }' +
             '.jdv-btn.jdv-sub { background: transparent; color: var(--ds-text-subtle, #44546F); }' +

@@ -1974,11 +1974,23 @@ async function dvView(data) {
     };
     const pickers = () => qa('#jdv-bar [data-f="saved"]').length;
     m.basic = { kids: kids(), scope: scope(), pickers: pickers(), bar: box(bar) };
-    q('#jdv-bar .jdv-scope .jdv-btn').click();
+    // What the page does to a focused button (Jira draws a ring around it), so the list's own rules are seen to win.
+    document.head.insertAdjacentHTML('beforeend', '<style>button:focus { outline: 3px dotted red; }</style>');
+    const fb = q('#jdv-bar .jdv-scope .jdv-btn'), ring = (el) => { const cs = getComputedStyle(el); return cs.outlineStyle + ' ' + cs.outlineWidth + ' ' + cs.outlineOffset; };
+    fb.focus();   // as the keyboard reaches it
+    m.focus = { keyboard: document.activeElement === fb && fb.matches(':focus-visible'), ring: ring(fb) };
+    fb.blur(); fb.focus({ focusVisible: false });   // as a click with the mouse focuses it, where the browser can be told so
+    m.focus.plain = fb.matches(':focus-visible') ? null : ring(fb);
+    fb.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1 }));   // a click with the mouse
+    m.focus.afterMouse = document.activeElement === fb;
     await waitFor(() => qa('.jdv-pop .jdv-item').length === 2, 'the starred filters');
     m.pop = { box: box(q('.jdv-pop')), items: qa('.jdv-pop .jdv-item').map((i) => i.textContent + (i.classList.contains('on') ? '*' : '')), mode: D._load().mode };
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
     m.pop.shut = !q('.jdv-pop');
+    fb.focus();
+    fb.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));   // pressed by keyboard: a click with no count
+    m.focus.afterKey = document.activeElement === fb;
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
     D._setMode('jql');
     m.jql = { pickers: pickers(), scope: !!q('#jdv-bar .jdv-scope'), kids: kids().map((k) => k.cls) };
     D._setMode('basic');
@@ -2012,6 +2024,11 @@ function dvChecks(m) {
     ok(t + ': a click on it lists the starred filters under it, the one shown lit, Basic kept', m.pop.items.join('|') === 'Another filter|BH - Backlog*' && m.pop.mode === 'basic' && near(m.pop.box.l, s.box.l) && m.pop.box.t >= s.box.b - PX,
         m.pop.items.join('|') + ' at ' + J(m.pop.box) + ', button ' + J(s.box));
     ok(t + ': Esc shuts the list of filters', m.pop.shut === true, String(m.pop.shut));
+    const f = m.focus || {};
+    ok(t + ': a button the keyboard is on shows a ring of its own, inside its edge, not the page\'s', f.keyboard === true && f.ring === 'solid 2px -2px', J(f));
+    ok(t + ': ...focused by the mouse it shows none' + (f.plain === null ? ' (this browser cannot be told so: not measured)' : ''), f.plain === null || /^none /.test(f.plain), J(f.plain));
+    ok(t + ': ...and clicked with the mouse it gives the focus up, so no ring stays on it', f.afterMouse === false, J(f));
+    ok(t + ': ...pressed by keyboard it keeps the focus', f.afterKey === true, J(f));
     ok(t + ': in JQL mode there is no filter button, only the query and Search', m.jql.pickers === 0 && m.jql.scope === false && m.jql.kids.join('|') === 'jdv-seg|jdv-jqlwrap|jdv-btn jdv-primary', J(m.jql));
     const e = m.bare.scope;
     ok(t + ': its x drops the filter: the button reads Saved filters, with no x and a button\'s own corners', !!e && e.cls === 'jdv-scope solo' && e.text === 'Saved filters' && e.n === 1 && e.radius === '3px' && m.bare.pickers === 1, J(e));
