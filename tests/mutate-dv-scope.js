@@ -4,6 +4,12 @@ const fs = require('fs');
 const { execSync } = require('child_process');
 const src = fs.readFileSync((process.env.JITA_SRC || require('path').join(__dirname, '..', 'JiTA.user.js')), 'utf8').replace(/\r\n/g, '\n');
 const muts = [
+    ['a button clicked with the mouse keeps the focus, and the ring', "b.className = 'jdv-btn' + (cls ? ' ' + cls : '');\n        b.addEventListener('click', D._unfocus);", "b.className = 'jdv-btn' + (cls ? ' ' + cls : '');"],
+    ['a button pressed by keyboard loses the focus', "if (ev.detail > 0) { ev.currentTarget.blur(); }", "ev.currentTarget.blur();"],
+    ['the focus is never given up', "if (ev.detail > 0) { ev.currentTarget.blur(); }", "/* mutated */"],
+    ['only a double click gives the focus up', "if (ev.detail > 0) { ev.currentTarget.blur(); }", "if (ev.detail > 1) { ev.currentTarget.blur(); }"],
+    ['the page\'s ring around a focused button stays on', "'.jdv-btn:focus { outline: none; }' +", "'' +"],
+    ['the keyboard\'s ring is gone too', "'.jdv-btn:focus-visible { outline: 2px solid var(--ds-border-focused, #388BFF); outline-offset: -2px; }' +", "'' +"],
     ['scope not bracketed', "return w ? '(' + sc + ') AND ' + w : sc;", "return w ? sc + ' AND ' + w : sc;"],
     ['scope ignored when narrowed', "return w ? '(' + sc + ') AND ' + w : sc;", "return w;"],
     ['search box drops the scope', "s.basic.text = t;\n        s.jql = D._join(D._scopedWhere(s)", "s.basic.text = t;\n        s.jql = D._join(D._buildWhere(s.basic)"],

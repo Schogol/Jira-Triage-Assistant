@@ -1369,7 +1369,8 @@ const issues = (keys) => keys.map((k) => ({ key: k, fields: { summary: 'S ' + k 
 
     // The bar itself, rendered for real against a few stub nodes.
     const mk = (tag) => ({ tagName: String(tag).toUpperCase(), className: '', textContent: '', title: '', hidden: false, children: [], attrs: {},
-        appendChild(c) { this.children.push(c); return c; }, insertAdjacentHTML() {}, addEventListener() {},
+        appendChild(c) { this.children.push(c); return c; }, insertAdjacentHTML() {}, on: {}, blurred: 0,
+        addEventListener(t, f) { this.on = Object.assign({}, this.on, { [t]: f }); }, blur() { this.blurred++; },
         setAttribute(k, v) { this.attrs[k] = String(v); }, getAttribute(k) { return this.attrs[k] || null; }, querySelector() { return null; },
         set innerHTML(v) { this.children = []; }, get innerHTML() { return ''; } });
     const barEl = mk('div');
@@ -1393,6 +1394,20 @@ const issues = (keys) => keys.map((k) => ({ key: k, fields: { summary: 'S ' + k 
     if (pill) { pill.children[0].onclick(); }
     eq([opened.length, opened[0] === (pill && pill.children[0]), D._load().mode], [1, true, 'basic'], 'a click on the name lists the starred filters under it, and stays in Basic');
     eq(nodes.filter((n) => n.attrs && n.attrs['data-f'] === 'saved').length, 1, 'there is one filter picker in the bar, not a second one at the right end');
+    // A button clicked with the mouse gives the focus up (the page's ring stayed on the filter's name); by keyboard it keeps it.
+    const btns = nodes.filter((n) => /^jdv-btn( |$)/.test(n.className));
+    ok(btns.length >= 4 && btns.every((n) => n.on.click === D._unfocus), 'every button of the bar hears its clicks for the focus (' + btns.length + ')');
+    if (pill) {
+        const fb = pill.children[0];
+        fb.on.click({ detail: 1, currentTarget: fb });
+        eq(fb.blurred, 1, 'a button clicked with the mouse gives the focus up, so no ring stays on it');
+        fb.on.click({ detail: 2, currentTarget: fb });
+        eq(fb.blurred, 2, '...a double click too');
+        fb.on.click({ detail: 0, currentTarget: fb });
+        eq(fb.blurred, 2, '...one pressed by keyboard (a click with no count) keeps it');
+    }
+    ok(src.indexOf("'.jdv-btn:focus { outline: none; }'") >= 0, 'the page\'s own ring around a focused button is off');
+    ok(/'\.jdv-btn:focus-visible \{ outline: 2px solid var\(--ds-border-focused, #388BFF\); outline-offset: -2px; \}'/.test(src), '...the keyboard\'s is drawn inside the button\'s edge');
     ok(!nodes.some((n) => n.className === 'jdv-gap'), '...and nothing pushed to the right end');
     if (pill) { pill.children[1].onclick(); }
     nodes = walk(barEl, []);
