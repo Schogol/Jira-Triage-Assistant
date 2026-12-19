@@ -22,6 +22,8 @@ global.JITA_NO_JIRA_UI = false;
 global.issueItem = 'CRUMB';
 global.SELECTORS = { VC_DETAILS_GROUP: 'DETAILS_GROUP' };
 global.GM_addStyle = () => {};
+let statusText = '';   // what the status lozenge of the issue on screen reads
+global.jitaStatusText = () => statusText;
 // An issue's address as the script reads it: /browse/KEY, and /jira/browse/KEY as Jira writes it since December 2026.
 (0, eval)(src.split('\n').filter((l) => /^var JITA_ISSUE_PATH = /.test(l))[0].replace(/^var /, 'global.'));
 (0, eval)(require('./source').fn(src, 'jitaPathKey'));
@@ -87,7 +89,7 @@ const D = JiTA.dv;
 const PRISTINE = Object.assign({}, D);
 
 // DOM-facing pieces are exercised in the browser; here they are counted, not run.
-let renders = { bar: 0, head: 0, list: 0, foot: 0, rows: 0, crumb: 0, active: 0 };
+let renders = { bar: 0, head: 0, list: 0, foot: 0, rows: 0, crumb: 0, active: 0, patch: 0 };
 function quietDom() {
     D._renderBar = () => { renders.bar++; };
     D._renderHead = () => { renders.head++; };
@@ -96,16 +98,18 @@ function quietDom() {
     D._appendRows = () => { renders.rows++; };
     D._renderCrumbNav = () => { renders.crumb++; };
     D._syncActive = () => { renders.active++; };
+    D._patchList = () => { renders.patch++; };
     D._closePop = () => {};
 }
 function reset() {
     Object.keys(PRISTINE).forEach((k) => { D[k] = PRISTINE[k]; });
     D._issues = []; D._index = {}; D._optCache = {}; D._state = null;
+    D._touched = {}; D._touchSeq = {}; D._openTold = {}; statusText = ''; document.visibilityState = 'visible';
     quietDom();
     store = {}; pushed = []; pops = []; assigned = []; timers = []; domSel = {}; qsaSel = {};
     sessionStorage._m = {}; confirmAnswer = false; confirmAsked = 0; menuOpen = false; viewerOpen = false;
     location.pathname = '/browse/EBR-1';
-    renders = { bar: 0, head: 0, list: 0, foot: 0, rows: 0, crumb: 0, active: 0 };
+    renders = { bar: 0, head: 0, list: 0, foot: 0, rows: 0, crumb: 0, active: 0, patch: 0 };
     now += 100000;
 }
 function list(keys) { D._issues = keys.map((k) => ({ key: k, summary: k })); D._reindex(); }
@@ -1544,6 +1548,656 @@ const issues = (keys) => keys.map((k) => ({ key: k, fields: { summary: 'S ' + k 
     jqlPosts()[0].resolve({ issues: issues(['EDR-1']), nextPageToken: 'T2' });
     await settle();
     eq(seekPosts().length, 1, 'Enter on an unchanged query is a refresh: the open issue is looked for as before');
+    }
+
+    // ---- 24. the list keeps itself up to date ----------------------------------------------------------------
+    section('24. the list is read again by itself, and only what changed is redrawn');
+    {
+    const JQL = 'project = EBR ORDER BY created DESC';
+    const full = (k, o) => ({ key: k, fields: Object.assign({ summary: 'S ' + k, status: { name: 'Open', statusCategory: { key: 'new' } } }, o || {}) });
+    const closed = { status: { name: 'Closed', statusCategory: { key: 'done' } } };
+    const keysNow = () => D._issues.map((i) => i.key + (i.gone ? '(gone)' : ''));
+    const deep = (n) => { const a = []; for (let i = 1; i <= n; i++) { a.push('EBR-' + i); } return a; };
+    const member = (q) => / AND key = /.test(q.body.jql);
+    const asks = () => countPosts().filter(member);
+    let gets = [];
+    const scriptGet = () => { gets = []; D._get = (path) => new Promise((resolve, reject) => { gets.push({ path, resolve, reject }); }); };
+    // A list that is up: page one has landed, the count is in. token null = the whole list is loaded. Pages of three
+    // here, so that three issues and a token are a full page, as Jira hands them out.
+    const up = async (keys, token) => {
+        reset(); scriptPost(); scriptGet(); D._mounted = true; D.PAGE_SIZE = 3;
+        store[D.STATE_KEY] = { mode: 'jql', jql: JQL };
+        D._run(false);
+        jqlPosts()[0].resolve({ issues: (keys || ['EBR-1', 'EBR-2', 'EBR-3']).map((k) => full(k)), nextPageToken: token === undefined ? 'T2' : token });
+        countPosts()[0].resolve({ count: 10 });
+        await settle();
+        renders.patch = 0; timers = [];
+    };
+    const answer = async (n, keys, token) => { jqlPosts()[n].resolve({ issues: keys.map((k) => (typeof k === 'string' ? full(k) : k)), nextPageToken: token || null }); await settle(); };
+
+    // -- reading the list again
+    await up();
+    const listsBefore = renders.list, feetBefore = renders.foot;
+    advance(1000);
+    let p = D._refresh();
+    eq(jqlPosts().length, 2, 'a refresh asks Jira for the list again');
+    eq(jqlPosts()[1].body, { jql: JQL, fields: D.FIELDS, maxResults: D.PAGE_SIZE }, '...from the top, with the query and the fields of the list, a page at least');
+    eq([await D._refresh(), jqlPosts().length], [false, 2], 'a refresh under way is not doubled');
+    advance(500);
+    await answer(1, [full('EBR-2', { assignee: { displayName: 'Kim' } }), 'EBR-9', 'EBR-3'], 'T9');
+    eq(await p, true, 'it tells when the list was swapped in');
+    eq(keysNow(), ['EBR-2', 'EBR-9', 'EBR-3'], 'issues that left are gone, new ones stand where the query sorts them');
+    eq(D._issues[0].who, 'Kim', '...and an issue somebody took shows whose it is now');
+    eq(D._index, { 'EBR-2': 0, 'EBR-9': 1, 'EBR-3': 2 }, 'the index follows the new order');
+    eq([D._token, D._more], ['T9', true], 'the next page goes on from where the refresh ended');
+    eq([renders.patch, renders.list - listsBefore, renders.foot > feetBefore], [1, 0, true], 'the list is patched, not drawn anew, and the footer counts it again');
+    eq(D._readAt, now, 'when it was read is kept');
+    eq(countPosts().length, 2, 'the count is asked again too');
+    eq(store[D.CACHE_KEY].issues.map((i) => i.key), ['EBR-2', 'EBR-9', 'EBR-3'], 'the cache for the next page load follows');
+    ok(D._refreshing === null, 'and the refresh is over');
+
+    await up(deep(130), 'TX');
+    D._refresh();
+    eq(jqlPosts()[1].body.maxResults, D.LIVE_PAGE, 'a list loaded deeper is read in pages of LIVE_PAGE');
+    await answer(1, deep(100), 'A');
+    eq([jqlPosts().length, jqlPosts()[2].body.maxResults, jqlPosts()[2].body.nextPageToken, renders.patch], [3, 30, 'A', 0],
+        '...the rest with the token, no more than is missing, and nothing is swapped in before all of it is there');
+    await answer(2, deep(130).slice(100), 'B');
+    eq([D._issues.length, D._token, renders.patch], [130, 'B', 1], 'the list comes back as deep as it was');
+
+    await up(deep(130), 'TX');
+    D._refresh();
+    await answer(1, deep(60), null);
+    eq([jqlPosts().length, D._issues.length, D._more, D._token], [2, 60, false, null], 'a list that has become shorter ends where Jira says it ends');
+
+    await up(deep(130), 'TX');
+    D._refresh();
+    await answer(1, ['EBR-1', 'EBR-2'], 'A');
+    eq(jqlPosts()[2].body.maxResults, D.LIVE_PAGE, 'a page smaller than asked for is followed by the next');
+    await answer(2, ['EBR-2', 'EBR-3'], null);
+    eq(keysNow(), ['EBR-1', 'EBR-2', 'EBR-3'], 'an issue two pages both hold is listed once');
+
+    await up(deep(130), 'TX');
+    D._refresh();
+    for (let i = 0; i < D.LIVE_ASKS + 3 && jqlPosts()[1 + i]; i++) { await answer(1 + i, ['EBR-' + (i + 1)], 'P' + i); }
+    eq([jqlPosts().length - 1, D._issues.length, D._token], [D.LIVE_ASKS, D.LIVE_ASKS, 'P' + (D.LIVE_ASKS - 1)], 'Jira handing out small pages is asked LIVE_ASKS times and no more');
+
+    await up([], null);
+    D._refresh();
+    eq(jqlPosts()[1] && jqlPosts()[1].body.maxResults, D.PAGE_SIZE, 'an empty list is asked about as well');
+    await answer(1, ['EBR-4'], null);
+    eq(keysNow(), ['EBR-4'], '...so an issue that came is shown');
+
+    const refuses = async (label, spoil) => {
+        await up();
+        spoil();
+        eq([await D._refresh(), jqlPosts().length], [false, 1], label);
+    };
+    await refuses('no refresh while the list is not on the page', () => { D._mounted = false; });
+    await refuses('none while a page is loading', () => { D._loading = Promise.resolve(); });
+    await refuses('none while the width is being dragged', () => { D._drag = { x: 0, w: 300 }; });
+    await refuses('none before page one has answered', () => { D._pages = 0; });
+    await refuses('none for a query Jira refused', () => { D._error = 'Bad JQL.'; });
+    await refuses('none for a list loaded deeper than LIVE_MAX', () => { list(deep(D.LIVE_MAX + 1)); });
+    await up(); list(deep(D.LIVE_MAX)); D._refresh();
+    eq(jqlPosts().length, 2, '...LIVE_MAX issues are still read again');
+    await up(); list(deep(D.LIVE_MAX + 1)); D._issues[5].kept = true; D._refresh();
+    eq(jqlPosts().length, 2, '...and the issue kept though it left does not count');
+
+    await up();
+    p = D._refresh();
+    D._load().jql = 'project = EDR'; D._run(true);
+    ok(D._refreshing === null, 'a new query drops the refresh under way');
+    await answer(1, ['EBR-77'], null);
+    eq([keysNow(), await p, renders.patch], [['EBR-1', 'EBR-2', 'EBR-3'], false, 0], '...and its late answer is thrown away');
+
+    await up();
+    p = D._refresh();
+    D._refreshing = null;   // as leaving the issue view does
+    const p2 = D._refresh();
+    await answer(1, ['EBR-77'], null);
+    eq([keysNow(), await p], [['EBR-1', 'EBR-2', 'EBR-3'], false], 'the answer to a refresh that was dropped is not swapped in, though the query is the same');
+    ok(D._refreshing !== null, '...and does not end the refresh that followed it');
+    await answer(2, ['EBR-5'], null);
+    eq([keysNow(), await p2], [['EBR-5'], true], '...whose own answer is');
+
+    await up();
+    p = D._refresh();
+    jqlPosts()[1].reject(new Error('HTTP 502'));
+    await settle();
+    eq([await p, keysNow(), D._error, D._refreshing], [false, ['EBR-1', 'EBR-2', 'EBR-3'], null, null], 'Jira not answering leaves the list as it is, and no error is shown');
+    D._refresh();
+    eq(jqlPosts().length, 3, '...the next refresh simply asks again');
+
+    await up();
+    D._merge = () => { throw new Error('boom'); };
+    p = D._refresh();
+    await answer(1, ['EBR-1'], null);
+    eq([await p, D._refreshing], [false, null], 'a refresh that fails inside ends too, so the next one can run');
+
+    await up();
+    D._refresh();
+    D._page(D._gen);
+    eq(jqlPosts().length, 2, 'scrolling to the end during a refresh waits for it');
+    await answer(1, ['EBR-1', 'EBR-2', 'EBR-3'], 'T9');
+    eq([jqlPosts().length, jqlPosts()[2] && jqlPosts()[2].body.nextPageToken, jqlPosts()[2] && jqlPosts()[2].body.maxResults], [3, 'T9', D.PAGE_SIZE],
+        '...and then asks for the next page with the token the refresh brought');
+    await answer(2, ['EBR-4', 'EBR-5'], null);
+    eq(keysNow(), ['EBR-1', 'EBR-2', 'EBR-3', 'EBR-4', 'EBR-5'], 'which is appended as ever');
+
+    // -- the issue being read stays
+    await up(null, null);
+    D._activeKey = 'EBR-2';
+    D._refresh();
+    await answer(1, ['EBR-1', 'EBR-3'], null);
+    eq(keysNow(), ['EBR-1', 'EBR-2(gone)', 'EBR-3'], 'the issue being read stays where it was though it left the list');
+    eq(gets.map((g) => g.path), ['/rest/api/3/issue/EBR-2?fields=' + D.FIELDS.join(',')], '...and is read by itself, to show why it left');
+    eq(asks().length, 0, 'the whole list was read, so Jira is not asked whether the query still holds it');
+    eq(store[D.CACHE_KEY].issues.map((i) => i.key), ['EBR-1', 'EBR-3'], 'the cache does not keep it');
+    gets[0].resolve(full('EBR-2', closed));
+    await settle();
+    eq([D._issues[1].done, D._issues[1].status, D._issues[1].gone], [true, 'Closed', true], 'it was closed: its key is struck through, and it is still marked as gone');
+    ok(!D._touched['EBR-2'].it.gone, 'what was read of it is kept apart from the mark');
+    D._refresh();
+    await answer(2, ['EBR-1', 'EBR-3'], null);
+    eq([keysNow(), gets.length, D._issues[1].done], [['EBR-1', 'EBR-2(gone)', 'EBR-3'], 1, true], 'it stays as long as it is being read, and is not read again at every refresh');
+    D._activeKey = 'EBR-3';
+    D._refresh();
+    await answer(3, ['EBR-1', 'EBR-3'], null);
+    eq(keysNow(), ['EBR-1', 'EBR-3'], 'the first refresh after moving on takes it away');
+
+    await up(null, null);
+    D._activeKey = 'EBR-2';
+    D._refresh();
+    await answer(1, [], null);
+    eq([keysNow(), store[D.CACHE_KEY].issues.map((i) => i.key)], [['EBR-2(gone)'], ['EBR-1', 'EBR-2', 'EBR-3']], 'a list left with only the issue being read stores no empty cache');
+
+    await up(['EBR-1', 'EBR-2', 'EBR-3', 'EBR-4'], null);
+    D._activeKey = 'EBR-3';
+    D._refresh();
+    await answer(1, ['EBR-4', 'EBR-1'], null);
+    eq(keysNow(), ['EBR-4', 'EBR-1', 'EBR-3(gone)'], 'it stands after the nearest issue before it that is still listed');
+    await up(null, null);
+    D._activeKey = 'EBR-1';
+    D._refresh();
+    await answer(1, ['EBR-3', 'EBR-2'], null);
+    eq(keysNow(), ['EBR-1(gone)', 'EBR-3', 'EBR-2'], '...or first, with none before it');
+    await up(null, null);
+    D._activeKey = 'EBR-2';
+    D._refresh();
+    await answer(1, ['EBR-3', 'EBR-2'], null);
+    eq([keysNow(), gets.length], [['EBR-3', 'EBR-2'], 0], 'an open issue the list still holds is just listed');
+    await up(null, null);
+    D._activeKey = 'EBR-50';
+    D._refresh();
+    await answer(1, ['EBR-1'], null);
+    eq([keysNow(), gets.length], [['EBR-1'], 0], 'an open issue the list never held is not added');
+
+    await up();   // more below what is loaded
+    D._activeKey = 'EBR-2';
+    D._refresh();
+    await answer(1, ['EBR-1', 'EBR-3', 'EBR-4'], 'T9');
+    eq(keysNow(), ['EBR-1', 'EBR-2', 'EBR-3', 'EBR-4'], 'where the list goes on below what was read, the issue is kept but not yet called gone');
+    eq([asks().map((q) => q.body.jql), gets.length], [['(project = EBR) AND key = "EBR-2"'], 1], '...Jira is asked whether the query still holds it');
+    asks()[0].resolve({ count: 0 });
+    await settle();
+    eq([keysNow(), renders.patch], [['EBR-1', 'EBR-2(gone)', 'EBR-3', 'EBR-4'], 2], 'it does not: now its card says so');
+    D._refresh();
+    await answer(2, ['EBR-1', 'EBR-3', 'EBR-4'], 'T9');
+    eq([asks().length, gets.length], [1, 1], '...and that is settled: nothing is asked again');
+
+    await up();
+    D._activeKey = 'EBR-2';
+    D._refresh();
+    await answer(1, ['EBR-1', 'EBR-3', 'EBR-4'], 'T9');
+    asks()[0].resolve({ count: 1 });
+    await settle();
+    eq([keysNow(), renders.patch], [['EBR-1', 'EBR-2', 'EBR-3', 'EBR-4'], 1], 'the query still holds it (it only moved further down): it is not called gone');
+    eq([D._issues[1].kept, store[D.CACHE_KEY].issues.map((i) => i.key)], [true, ['EBR-1', 'EBR-3', 'EBR-4']], '...but it is listed for its reader only, and the cache does not keep it');
+    D._refresh();
+    eq(jqlPosts()[2].body.maxResults, 3, '...nor does it make the list a card deeper at every refresh');
+    await answer(2, ['EBR-1', 'EBR-3', 'EBR-4'], 'T9');
+    eq(asks().length, 2, '...and it is asked about again at the next refresh');
+    asks()[1].reject(new Error('HTTP 400'));
+    await settle();
+    eq(keysNow(), ['EBR-1', 'EBR-2', 'EBR-3', 'EBR-4'], 'a question Jira cannot answer leaves it as it is');
+    D._refresh();
+    await answer(3, ['EBR-1', 'EBR-3', 'EBR-4'], 'T9');
+    asks()[2].resolve({});
+    await settle();
+    eq(keysNow(), ['EBR-1', 'EBR-2', 'EBR-3', 'EBR-4'], '...so does an answer without a count');
+
+    await up();
+    D._activeKey = 'EBR-2';
+    D._refresh();
+    await answer(1, ['EBR-1', 'EBR-3', 'EBR-4'], 'T9');
+    D._load().jql = 'project = EDR'; D._run(true);
+    asks()[0].resolve({ count: 0 });
+    await settle();
+    eq(keysNow(), ['EBR-1', 'EBR-2', 'EBR-3', 'EBR-4'], 'an answer about the query before marks nothing');
+
+    await up();
+    D._activeKey = 'EBR-2';
+    D._refresh();
+    await answer(1, ['EBR-1', 'EBR-3', 'EBR-4'], 'T9');
+    D._activeKey = 'EBR-3';
+    D._refresh();
+    await answer(2, ['EBR-1', 'EBR-3', 'EBR-4'], 'T9');
+    asks()[0].resolve({ count: 0 });
+    await settle();
+    eq(keysNow(), ['EBR-1', 'EBR-3', 'EBR-4'], 'an answer about an issue no longer listed marks nothing either');
+
+    // The footer counts the list, not the one kept though it left.
+    {
+        const foot = { textContent: '' }, byId0 = document.getElementById;
+        document.getElementById = (id) => (id === 'jdv-foot' ? foot : null);
+        await up(null, null);
+        D._issues[1].kept = true; D._total = 2;
+        PRISTINE._renderFoot();
+        eq(foot.textContent, '2 of 2', 'the footer counts the list without the issue that left it');
+        D._total = null; D._more = true;
+        PRISTINE._renderFoot();
+        eq(foot.textContent, '2+ issues', '...also where the total is not known');
+        D._issues.forEach((it) => { it.kept = true; }); D._more = false;
+        PRISTINE._renderFoot();
+        eq(foot.textContent, '', '...and says nothing of a list that holds only that one');
+        document.getElementById = byId0;
+    }
+
+    // -- one issue read by itself
+    await up(null, null);
+    eq([await D._touch('EBR-99'), await D._touch(''), gets.length], [false, false, 0], 'an issue the list does not hold is not read');
+    D._mounted = false;
+    eq([await D._touch('EBR-1'), gets.length], [false, 0], 'nor any while the list is not up');
+    D._mounted = true;
+    let t = D._touch('EBR-1');
+    eq(gets[0].path, '/rest/api/3/issue/EBR-1?fields=summary,issuetype,assignee,status', 'one issue is read with the fields of the list');
+    gets[0].resolve(full('EBR-1', { assignee: { displayName: 'Kim' } }));
+    eq([await t, D._issues[0].who, renders.patch], [true, 'Kim', 1], 'its card is brought up to date');
+    eq([store[D.CACHE_KEY].issues[0].who, D._touched['EBR-1'].at], ['Kim', now], '...the cache too, and the read is remembered with its time');
+    t = D._touch('EBR-1'); gets[1].resolve(full('EBR-1000', closed));
+    eq([await t, D._issues[0].done, renders.patch], [false, false, 1], 'an answer under another key (the issue was moved) is not taken for it');
+    t = D._touch('EBR-1'); gets[2].resolve(null);
+    eq(await t, false, 'nor an empty answer');
+    t = D._touch('EBR-1'); gets[3].reject(new Error('HTTP 404'));
+    eq(await t, false, 'an issue that cannot be read is left as it is');
+    t = D._touch('EBR-1'); list(['EBR-2']); gets[4].resolve(full('EBR-1', closed));
+    eq([await t, keysNow()], [false, ['EBR-2']], 'an issue that left the list meanwhile is not put back');
+    await up(null, null);
+    t = D._touch('EBR-1'); D._load().jql = 'project = EDR'; D._run(true); gets[0].resolve(full('EBR-1', closed));
+    eq([await t, D._issues[0].done], [false, false], 'nor is an answer that belongs to the query before');
+    await up(null, null);
+    const t1 = D._touch('EBR-1'), t2 = D._touch('EBR-1');
+    gets[1].resolve(full('EBR-1', closed));
+    await settle();
+    gets[0].resolve(full('EBR-1'));
+    eq([await t1, await t2, D._issues[0].done], [false, true, true], 'of two reads of one issue the later one counts, whichever answers first');
+    await up(null, null);
+    D._issues[1].kept = true; D._issues[1].gone = true;
+    t = D._touch('EBR-2'); gets[0].resolve(full('EBR-2', closed));
+    eq([await t, D._issues[1].kept, D._issues[1].gone, D._issues[1].done], [true, true, true, true], 'an issue kept though it left stays marked when it is read');
+    await up(null, null);
+    D._issues[1].kept = true;
+    t = D._touch('EBR-2'); gets[0].resolve(full('EBR-2'));
+    eq([await t, D._issues[1].kept, !!D._issues[1].gone], [true, true, false], '...and one kept but not known to be gone is not called gone by it');
+
+    // -- a search that lags does not turn back what was just read
+    await up(null, null);
+    let ch = D.changed('EBR-2');
+    D._liveStop();
+    gets[0].resolve(full('EBR-2', closed));
+    eq([await ch, D._issues[1].done], [true, true], 'an issue closed here is struck through at once');
+    D._refresh();
+    await answer(1, ['EBR-1', 'EBR-2', 'EBR-3'], null);   // the search still calls it Open
+    eq([D._issues[1].done, D._issues[1].status], [true, 'Closed'], 'a search that has not heard of it yet does not turn it back');
+    ok(D._issues[1] !== D._touched['EBR-2'].it, '...the list holds its own copy of that read');
+    advance(D.LIVE_TRUST_MS - 1);
+    D._refresh();
+    await answer(2, ['EBR-1', 'EBR-2', 'EBR-3'], null);
+    eq(D._issues[1].done, true, '...for LIVE_TRUST_MS');
+    advance(1);
+    D._refresh();
+    await answer(3, ['EBR-1', 'EBR-2', 'EBR-3'], null);
+    eq([D._issues[1].done, D._touched['EBR-2']], [false, undefined], 'after that the search is believed again, and the single read is forgotten');
+
+    // -- told of a change
+    await up(null, null);
+    ch = D.changed('EBR-2');
+    eq(gets.map((g) => g.path.split('?')[0]), ['/rest/api/3/issue/EBR-2'], 'an issue of the list that was changed is read at once');
+    gets[0].resolve(full('EBR-2', closed));
+    await ch;
+    advance(D.LIVE_AFTER_MS - 1);
+    eq(jqlPosts().length, 1, 'the list itself waits LIVE_AFTER_MS...');
+    advance(1);
+    eq(jqlPosts().length, 2, '...and is then read again, when the search knows too');
+    await answer(1, ['EBR-1', 'EBR-3'], null);
+    advance(D.LIVE_MS - 1);
+    eq(jqlPosts().length, 2, 'from then on it is read');
+    advance(1);
+    eq(jqlPosts().length, 3, '...every LIVE_MS again');
+
+    await up(null, null);
+    eq([await D.changed('EBR-99'), gets.length, timers.length], [false, 0, 0], 'an issue the list does not hold changes nothing');
+    eq([await D.changed(''), await D.changed(null), await D.changed(undefined), await D.changed([]), gets.length, timers.length], [false, false, false, false, 0, 0], 'no key, nothing');
+    D._mounted = false;
+    eq([await D.changed('EBR-1'), gets.length, timers.length], [false, 0, 0], 'nor anything while the list is not up');
+    D._mounted = true;
+    ch = D.changed(['EBR-1', 'EBR-99', 'EBR-3', 'EBR-1']);
+    eq(gets.map((g) => g.path.split('?')[0].split('/').pop()), ['EBR-1', 'EBR-3'], 'several at once: each one the list holds is read, once');
+    gets[0].reject(new Error('x')); gets[1].resolve(full('EBR-3', closed));
+    eq([await ch, D._issues[2].done], [true, true], '...and it tells when any card was brought up to date');
+    await up(deep(10), null);
+    ch = D.changed(deep(D.LIVE_SINGLE + 1));
+    eq([await ch, gets.length, timers.length], [false, 0, 1], 'more than LIVE_SINGLE at once are left to the one read of the list');
+    await up(deep(10), null);
+    D.changed(deep(D.LIVE_SINGLE));
+    eq(gets.length, D.LIVE_SINGLE, '...LIVE_SINGLE are still read one by one');
+    await up(null, null);
+    document.visibilityState = 'hidden';
+    eq([await D.changed('EBR-1'), gets.length, timers.length, D._readAt], [false, 0, 0, 0], 'a tab nobody looks at asks nothing, and its list counts as old');
+    document.visibilityState = 'visible';
+    D._onVisible();
+    eq(jqlPosts().length, 2, '...so it is read on coming back');
+    await up(null, null);
+    D._touch = () => { throw new Error('boom'); };
+    eq(await D.changed('EBR-1'), false, 'whatever goes wrong inside, the action that told of the change is not disturbed');
+
+    // -- when
+    await up(null, null);
+    D._liveArm(D.LIVE_MS);
+    advance(D.LIVE_MS - 1);
+    eq(jqlPosts().length, 1, 'the list is left alone for LIVE_MS');
+    advance(1);
+    eq([jqlPosts().length, timers.length], [2, 1], 'then it is read again, and the next read is set');
+    await answer(1, ['EBR-1', 'EBR-2', 'EBR-3'], null);
+    D._liveArm(500); D._liveArm(900);
+    eq(timers.length, 1, 'setting it again replaces the one before');
+    D._liveArm(D.LIVE_MS);
+    document.visibilityState = 'hidden';
+    advance(D.LIVE_MS * 3);
+    eq([jqlPosts().length, timers.length], [2, 1], 'a hidden tab asks nothing, however long');
+    document.visibilityState = 'visible';
+    D._onVisible();
+    eq(jqlPosts().length, 3, 'back on the tab the list is read at once');
+    await answer(2, ['EBR-1', 'EBR-2', 'EBR-3'], null);
+    advance(D.LIVE_BACK_MS - 1);
+    D._onVisible();
+    eq(jqlPosts().length, 3, 'a look away shorter than LIVE_BACK_MS does not read it again');
+    advance(1);
+    D._onVisible();
+    eq(jqlPosts().length, 4, '...one as long does');
+    await answer(3, ['EBR-1', 'EBR-2', 'EBR-3'], null);
+    advance(D.LIVE_MS - 1);
+    eq(jqlPosts().length, 4, 'a read on coming back sets the clock anew');
+    advance(1);
+    eq(jqlPosts().length, 5, '...to a full LIVE_MS');
+    await answer(4, ['EBR-1', 'EBR-2', 'EBR-3'], null);
+    D._load().collapsed = true;
+    advance(D.LIVE_MS * 2);
+    D._onVisible();
+    eq(jqlPosts().length, 5, 'a list folded away asks nothing either');
+    D._place = () => {}; D._markSidebar = () => {};
+    D._toggleCollapse();
+    eq([D._load().collapsed, jqlPosts().length], [false, 6], '...and is read when it is opened again');
+    await answer(5, ['EBR-1', 'EBR-2', 'EBR-3'], null);
+    D._liveStop();
+    eq([timers.length, D._liveTimer], [0, null], 'stopping takes the timer away');
+    D._liveArm(10); D._mounted = false; advance(10);
+    eq([timers.length, jqlPosts().length], [0, 6], 'a tick that finds the list gone sets no further one');
+    D._readAt = 0; D._onVisible();
+    eq(timers.length, 0, '...nor does coming back to a tab whose list is gone');
+    D._mounted = true;
+    document.visibilityState = 'hidden'; D._readAt = 0; D._onVisible();
+    eq([jqlPosts().length, timers.length], [6, 0], 'becoming hidden reads nothing');
+    document.visibilityState = 'visible';
+    ok(/document\.addEventListener\('visibilitychange', function \(\) \{ try \{ D\._onVisible\(\); \}/.test(src), 'coming back to the tab is listened for');
+
+    // Leaving the issue view stops it all; coming back sets it up again.
+    await up(null, null);
+    if (!HTML.style) { HTML.style = { props: {}, setProperty(k, v) { this.props[k] = v; }, removeProperty(k) { delete this.props[k]; } }; }
+    D._liveArm(D.LIVE_MS); D._refresh(); D._markSidebar = () => {};
+    D._openSeen = { key: 'EBR-1', status: 'Closed', at: now }; D._openTimer = setTimeout(() => {}, 500);
+    D.unmount();
+    eq([timers.length, D._liveTimer, D._refreshing, D._openSeen, D._openTimer], [0, null, null, null, null], 'leaving the issue view stops the timer and drops the refresh under way');
+    {
+        const mkM = (tag) => ({ tagName: String(tag).toUpperCase(), className: '', textContent: '', title: '', hidden: false, children: [], attrs: {},
+            appendChild(c) { this.children.push(c); return c; }, insertAdjacentHTML() {}, addEventListener() {}, setAttribute(k, v) { this.attrs[k] = String(v); } });
+        const hadCreate = document.createElement, hadAppend = BODY.appendChild;
+        document.createElement = mkM; BODY.appendChild = () => {};
+        const mount = () => { D._bound = true; D._injectCss = () => {}; D._mount(); };
+        await up(null, null);
+        advance(25000);
+        mount();
+        eq([jqlPosts().length, timers.map((x) => x.at - now)], [1, [D.LIVE_MS - 25000]], 'back on an issue page with the list still in memory: it is read again when its minute is up');
+        await up(null, null);
+        advance(D.LIVE_MS * 3);
+        mount();
+        eq(timers.map((x) => x.at - now), [0], '...at once when that has long passed');
+        advance(0);
+        eq(jqlPosts().length, 2, '...which it then is');
+        reset(); scriptPost(); scriptGet();
+        store[D.STATE_KEY] = { mode: 'jql', jql: JQL };
+        mount();
+        eq([jqlPosts().length, timers.map((x) => x.at - now)], [1, [D.LIVE_MS]], 'a list just loaded is read again after LIVE_MS');
+        reset(); scriptPost(); scriptGet();
+        store[D.STATE_KEY] = { mode: 'jql', jql: JQL };
+        store[D.CACHE_KEY] = { jql: JQL, at: now, total: 1, issues: [{ key: 'EBR-1', summary: 'S' }] };
+        mount();
+        eq([jqlPosts().length, timers.map((x) => x.at - now)], [1, [D.LIVE_MS]], '...a list shown from the cache as well');
+        if (hadCreate) { document.createElement = hadCreate; } else { delete document.createElement; }
+        if (hadAppend) { BODY.appendChild = hadAppend; } else { delete BODY.appendChild; }
+    }
+
+    // -- the issue on screen shows another status than its card
+    const onPage = async (key, card, shown) => {
+        await up(null, null);
+        D._issues[1].status = card;
+        domSel.CRUMB = { textContent: ' ' + key + ' ' };
+        location.pathname = '/browse/' + key;
+        statusText = shown;
+    };
+    await onPage('EBR-2', 'Open', 'Open');
+    D._watchOpen();
+    eq([gets.length, timers.length], [0, 0], 'the page and the card agree: nothing to do');
+    await onPage('EBR-2', 'In Progress', 'IN PROGRESS');
+    D._watchOpen();
+    eq([gets.length, timers.length], [0, 0], '...however the status is cased on the page');
+    await onPage('EBR-2', 'Open', 'Closed');
+    D._watchOpen();
+    eq([gets.length, timers.length], [0, 1], 'the page shows another status than the card: not believed at first sight');
+    advance(D.LIVE_SURE_MS - 1);
+    eq(gets.length, 0, '...nor before LIVE_SURE_MS');
+    advance(1);
+    eq(gets.map((g) => g.path.split('?')[0]), ['/rest/api/3/issue/EBR-2'], 'still there after LIVE_SURE_MS: the card is read again');
+    advance(D.LIVE_AFTER_MS);
+    eq(jqlPosts().length, 2, '...and the list a moment later');
+    D._watchOpen(); advance(D.LIVE_SURE_MS * 2); D._watchOpen();
+    eq(gets.length, 1, 'once for an issue and status: a status worded differently on the page costs one read, not one per look');
+    gets[0].resolve(full('EBR-2', closed));
+    await settle();
+    statusText = 'Open';   // reopened
+    D._watchOpen(); advance(D.LIVE_SURE_MS);
+    eq(gets.length, 2, 'another change of the same issue is followed again');
+
+    await onPage('EBR-2', 'Open', 'Closed');
+    D._watchOpen();
+    advance(300); D._watchOpen(); advance(300); D._watchOpen();
+    eq([gets.length, timers.length], [0, 1], 'looks in between neither hurry it nor start the wait anew');
+    advance(100);
+    eq(gets.length, 1, '...LIVE_SURE_MS after it was first seen the card is read');
+
+    await onPage('EBR-2', 'Open', 'Closed');
+    D._watchOpen();
+    advance(300);
+    statusText = 'Open';   // the page had only been showing the issue before for a moment
+    D._watchOpen();
+    advance(D.LIVE_SURE_MS * 3);
+    eq([gets.length, timers.length], [0, 0], 'a status that only flashed by while the page went from one issue to the next is not acted on');
+
+    await onPage('EBR-2', 'Open', 'Closed');
+    D._watchOpen();
+    advance(300);
+    statusText = 'Attached';
+    D._watchOpen();
+    advance(D.LIVE_SURE_MS - 1);
+    eq(gets.length, 0, 'a status that changes again is waited for afresh');
+    advance(1);
+    eq(gets.length, 1, '...and then followed');
+
+    await onPage('EBR-2', 'Open', 'Closed');
+    D._watchOpen();
+    advance(300);
+    domSel.CRUMB = { textContent: 'EBR-3' }; location.pathname = '/browse/EBR-3';   // on to the next issue, which shows Closed too
+    D._watchOpen();
+    advance(D.LIVE_SURE_MS - 1);
+    eq(gets.length, 0, 'another issue showing the same status is waited for afresh');
+    advance(1);
+    eq(gets.map((g) => g.path.split('?')[0]), ['/rest/api/3/issue/EBR-3'], '...and it is that issue whose card is read');
+
+    const quiet = async (label, spoil) => {
+        await onPage('EBR-2', 'Open', 'Closed');
+        spoil();
+        D._watchOpen(); advance(D.LIVE_SURE_MS * 2);
+        eq([gets.length, timers.length], [0, 0], label);
+    };
+    await quiet('the address already names another issue than the page shows: not looked at', () => { location.pathname = '/browse/EBR-3'; });
+    await quiet('an issue the list does not hold: not looked at', () => { domSel.CRUMB = { textContent: 'EBR-77' }; location.pathname = '/browse/EBR-77'; });
+    await quiet('a page that shows no status: not looked at', () => { statusText = ''; });
+    await quiet('a card with no status (from an older cache): not looked at', () => { D._issues[1].status = ''; });
+    await quiet('a hidden tab: not looked at', () => { document.visibilityState = 'hidden'; });
+    document.visibilityState = 'visible';
+    await quiet('the list not up: nothing is read', () => { D._mounted = false; });
+    await onPage('EBR-2', 'Open', 'Closed');
+    D._watchOpen();
+    document.visibilityState = 'hidden';
+    D._watchOpen();
+    eq([timers.length, D._openSeen], [0, null], 'a look that finds nothing to wait for clears the wait');
+    document.visibilityState = 'visible';
+    ok(/D\._markSidebar\(\);\n        D\._watchOpen\(\);\n    \},/.test(src), 'the page is looked at whenever it changes (ensure)');
+    await onPage('EBR-2', 'Open', 'Closed');
+    D._refresh = () => Promise.resolve(false);
+    D._liveArm(D.LIVE_MS); advance(D.LIVE_MS);
+    eq(timers.length, 2, '...and at every tick of the list');
+
+    // -- drawing: only what changed
+    {
+        const sigOf = (o) => PRISTINE._sig(Object.assign({ key: 'EBR-1', summary: 'S', type: 'T', icon: 'i', who: 'W', avatar: 'a', status: 'Open', done: false }, o));
+        const base = sigOf({});
+        eq([{ summary: 'S2' }, { type: 'T2' }, { icon: 'i2' }, { who: 'W2' }, { avatar: 'a2' }, { status: 'Closed' }, { done: true }, { gone: true }].map((o) => sigOf(o) !== base),
+            [true, true, true, true, true, true, true, true], 'whatever a card shows of its issue tells two cards apart');
+        eq([sigOf({ key: 'EBR-2' }) === base, sigOf({ gone: false }) === base, sigOf({ done: 0 }) === base], [true, true, true], '...and nothing else does');
+
+        let moves = 0, removed = 0, top = 0, tops = 0;
+        const box = { children: [],
+            get scrollTop() { return top; }, set scrollTop(v) { top = v; tops++; },
+            insertBefore(el, ref) { moves++; const at = this.children.indexOf(el); if (at >= 0) { this.children.splice(at, 1); }
+                const i = ref ? this.children.indexOf(ref) : -1; if (i >= 0) { this.children.splice(i, 0, el); } else { this.children.push(el); } return el; },
+            removeChild(el) { removed++; const at = this.children.indexOf(el); if (at >= 0) { this.children.splice(at, 1); } return el; } };
+        const mkC = (tag) => ({ tagName: String(tag).toUpperCase(), className: '', textContent: '', title: '', children: [], attrs: {},
+            appendChild(c) { this.children.push(c); return c; }, setAttribute(k, v) { this.attrs[k] = String(v); }, getAttribute(k) { return Object.prototype.hasOwnProperty.call(this.attrs, k) ? this.attrs[k] : null; },
+            set innerHTML(v) { this._html = v; }, get offsetTop() { return box.children.indexOf(this) * 50; }, offsetHeight: 50 });
+        const hadCreate = document.createElement, byId0 = document.getElementById;
+        document.createElement = mkC;
+        document.getElementById = (id) => (id === 'jdv-list' ? box : null);
+        const it = (k, o) => Object.assign({ key: k, summary: 'S ' + k, type: '', icon: '', who: '', avatar: '', status: 'Open', done: false }, o || {});
+        const show = (items) => { D._issues = items; D._reindex(); };
+        const draw = () => { D._patchList = PRISTINE._patchList; D._patchList(); };
+        const shown = () => box.children.map((c) => (c.attrs && c.attrs['data-k']) || c.className);
+        const fresh0 = (items) => { reset(); box.children = []; top = 0; show(items); draw(); moves = 0; removed = 0; tops = 0; renders.active = 0; renders.list = 0; };
+
+        fresh0([it('EBR-1'), it('EBR-2'), it('EBR-3')]);
+        eq(shown(), ['EBR-1', 'EBR-2', 'EBR-3'], 'an empty box is filled in order');
+        const el1 = box.children[0], el2 = box.children[1], el3 = box.children[2];
+        show([it('EBR-1'), it('EBR-2'), it('EBR-3')]);   // new objects, the same content
+        draw();
+        eq([moves, removed, tops, box.children[0] === el1 && box.children[1] === el2 && box.children[2] === el3], [0, 0, 0, true], 'a list that reads the same touches nothing at all');
+        eq(renders.active, 1, '...but for the mark on the open issue');
+        show([it('EBR-1'), it('EBR-2', { done: true, status: 'Closed' }), it('EBR-3')]);
+        draw();
+        eq([box.children[0] === el1, box.children[1] === el2, box.children[2] === el3, box.children[1].className, shown()], [true, false, true, 'jdv-card done', ['EBR-1', 'EBR-2', 'EBR-3']],
+            'a changed issue gets a new card in its place, the others keep theirs');
+        show([it('EBR-3'), it('EBR-9'), it('EBR-1')]);
+        draw();
+        eq([shown(), box.children[0] === el3, box.children[2] === el1], [['EBR-3', 'EBR-9', 'EBR-1'], true, true], 'gone cards leave, new ones come, and the order follows the list - with the cards that stay');
+
+        fresh0([]);
+        box.children = [Object.assign(mkC('div'), { className: 'jdv-empty' })];
+        show([it('EBR-1')]);
+        draw();
+        eq(shown(), ['EBR-1'], 'the "no issues" line goes when an issue comes');
+        show([]);
+        D._patchList = PRISTINE._patchList; D._patchList();
+        eq(renders.list, 1, 'a list that became empty is drawn as one, with its message');
+
+        const ten = () => deep(10).map((k) => it(k));
+        fresh0(ten());
+        top = 120; tops = 0;   // EBR-3 is the first card on screen, 20 px of it scrolled off
+        show(ten().slice(2));
+        draw();
+        eq(top, 20, 'cards going above what is on screen do not move it: the first card on screen keeps its place');
+        fresh0(ten());
+        top = 120;
+        show([it('EBR-77'), it('EBR-78')].concat(ten()));
+        draw();
+        eq(top, 220, '...nor do cards coming above it');
+        fresh0(ten());
+        top = 120;
+        show(ten().filter((x) => x.key !== 'EBR-3'));
+        draw();
+        eq(top, 70, 'the first card on screen is itself gone: the next one keeps its place instead');
+        fresh0(ten());
+        top = 120; tops = 0;
+        show(ten().slice(0, 3).concat([it('EBR-77')], ten().slice(3)));
+        draw();
+        eq([top, tops], [120, 0], 'a card coming right below the first one on screen leaves that one where it is');
+        fresh0(ten());
+        top = 120; tops = 0;
+        show(ten().slice(0, 9));
+        draw();
+        eq([top, tops], [120, 0], 'a change below what is on screen leaves the scroll position alone');
+        fresh0(ten());
+        top = 0; tops = 0;
+        show([it('EBR-77')].concat(ten()));
+        draw();
+        eq(top, 50, 'at the very top the reader still keeps the card they were on');
+        fresh0(ten());
+        top = 120;
+        show([it('EBR-50'), it('EBR-51')]);
+        draw();
+        eq([shown(), top], [['EBR-50', 'EBR-51'], 120], 'with none of the cards on screen left there is nothing to hold on to');
+
+        const cardOf = (o) => PRISTINE._card(it('EBR-4', o));
+        eq([cardOf({ gone: true }).className, cardOf({ gone: true }).title, cardOf({ gone: true, done: true }).className, cardOf({}).title],
+            ['jdv-card gone', 'No longer in this list', 'jdv-card done gone', ''], 'the issue kept though it left the list is marked, and says so on hover');
+        eq(cardOf({ status: 'Closed' })._jdvSig, PRISTINE._sig(it('EBR-4', { status: 'Closed' })), 'every card carries what it shows');
+        ok(/a\.jdv-card\.gone \{ opacity: \.55; \}/.test(src), '...and is dimmed');
+        if (hadCreate) { document.createElement = hadCreate; } else { delete document.createElement; }
+        document.getElementById = byId0;
+    }
+
+    // -- JiTA's own actions tell the list
+    {
+        const told = [];
+        const had = { ev: global.JITA_REFRESH_EVENT, ce: global.CustomEvent, key: global.jitaCurrentKey, disp: document.dispatchEvent };
+        global.JITA_REFRESH_EVENT = 'legacy_refreshIssuePage';
+        global.CustomEvent = function (type) { this.type = type; };
+        global.jitaCurrentKey = () => 'EBR-2';
+        const fired = [];
+        document.dispatchEvent = (e) => { fired.push(e.type); };
+        (0, eval)(require('./source').fn(src, 'jitaRefreshIssueView'));
+        reset();
+        D.changed = (k) => { told.push(k); return Promise.resolve(true); };
+        jitaRefreshIssueView();
+        eq([fired, told], [['legacy_refreshIssuePage'], ['EBR-2']], 'an action that has Jira read the issue again tells the list which issue it was');
+        D.changed = () => { throw new Error('boom'); };
+        let threw = false;
+        try { jitaRefreshIssueView(); } catch (e) { threw = true; }
+        ok(!threw, '...and goes on whatever the list makes of it');
+        const body = src.slice(src.indexOf('    _ebrRemoved: function (keys, fromRemote) {'));
+        const head = body.slice(0, body.indexOf('if (fromRemote)'));
+        ok(/try \{ JiTA\.dv\.changed\(keys\); \} catch \(e\)/.test(head), 'reports that left the open set (attached, closed, found closed) are told to the list, in this tab and the others');
+        global.JITA_REFRESH_EVENT = had.ev; global.CustomEvent = had.ce; global.jitaCurrentKey = had.key; document.dispatchEvent = had.disp;
+    }
     }
 
     console.log('\n' + (fail ? 'RED' : 'GREEN') + '  dv-check  ' + pass + ' passed, ' + fail + ' failed');

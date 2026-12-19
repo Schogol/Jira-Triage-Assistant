@@ -1846,6 +1846,118 @@ function dvChecks(m) {
     ok(t + ': its x drops the filter: the button reads Saved filters, with no x and a button\'s own corners', !!e && e.cls === 'jdv-scope solo' && e.text === 'Saved filters' && e.n === 1 && e.radius === '3px' && m.bare.pickers === 1, J(e));
 }
 
+// ================= 14b. The detail view's list, read again =================
+// The same list, long enough to scroll, with Jira's answers changed under it: cards leave and come while the one first
+// on screen stays where it is, the issue being read stays though it left, and a closed issue is struck through at once.
+async function dvLiveView(data) {
+    const { waitFor } = window.__lc;
+    const q = (s, root) => (root || document).querySelector(s), qa = (s, root) => Array.prototype.slice.call((root || document).querySelectorAll(s));
+    const frame = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+    const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+    GM_setValue('sdZdFirst', false);
+    GM_setValue('sdZdComments', false);
+    document.body.insertAdjacentHTML('beforeend', data.html);
+    const D = JiTA.dv, st = (name, cat) => ({ name: name, statusCategory: { key: cat } }), type = { name: 'EVE Bug Report' };
+    const open = D._crumbKey(), lozenge = jitaStatusText();   // the issue the made-up page shows, and its status
+    const mk = (k, o) => ({ key: k, fields: Object.assign({ summary: 'A made-up report, number ' + k.split('-')[1], issuetype: type, status: st(lozenge || 'Open', 'new') }, o || {}) });
+    const shut = { status: st('Closed', 'done') };
+    let LIST = [];
+    for (let i = 1; i <= 30; i++) { LIST.push(mk(i === 12 ? open : 'EBR-' + (2000 + i))); }
+    const single = {}, gets = [];
+    let searches = 0;
+    D._post = (path) => { if (path === '/rest/api/3/search/jql') { searches++; return Promise.resolve({ issues: LIST }); } return Promise.resolve({ count: LIST.length }); };
+    D._get = (path) => { gets.push(path); const k = (/\/issue\/([^?]+)/.exec(path) || [])[1]; return Promise.resolve(k && single[k] ? single[k] : {}); };
+    const read = (k) => gets.filter((g) => g.indexOf('/issue/' + k + '?') >= 0).length;
+    D._locKey = () => open;
+    GM_setValue(D.STATE_KEY, { mode: 'jql', jql: 'project = EBR ORDER BY created DESC', basic: null, scope: null, filterName: '', filterId: '', collapsed: false });
+    D._state = null;
+    D.ensure();
+    await waitFor(() => qa('#jdv-list a.jdv-card').length === 30, 'the list');
+    const list = q('#jdv-list'), cards = () => qa('#jdv-list a.jdv-card'), cardOf = (k) => q('#jdv-list a.jdv-card[data-k="' + k + '"]');
+    const keyLine = (k) => getComputedStyle(q('.jdv-key', cardOf(k))).textDecorationLine;
+    const lit = () => { const a = q('#jdv-list a.jdv-card.on'); return a ? a.getAttribute('data-k') : null; };
+    const firstSeen = () => {
+        const top = list.getBoundingClientRect().top, a = cards().filter((c) => c.getBoundingClientRect().bottom > top + 0.5)[0];
+        return { key: a.getAttribute('data-k'), top: a.getBoundingClientRect().top - top };
+    };
+    cards().forEach((a) => { a.__known = true; });   // to know an element again
+    const m = { open: open, lozenge: lozenge, vis: document.visibilityState, timer: D._liveTimer != null, anchor: getComputedStyle(list).overflowAnchor };
+
+    // ---- read again: cards leave above and come on top, one on screen was closed ----
+    list.scrollTop = cardOf('EBR-2010').offsetTop + 7;
+    await frame();
+    m.before = { first: firstSeen(), scroll: list.scrollTop, lit: lit() };
+    LIST = [mk('EBR-2101'), mk('EBR-2102')].concat(LIST.filter((it) => ['EBR-2002', 'EBR-2003', 'EBR-2005'].indexOf(it.key) < 0))
+        .map((it) => (it.key === 'EBR-2011' ? mk('EBR-2011', shut) : it));
+    m.refreshed = await D._refresh();
+    await frame();
+    m.after = { first: firstSeen(), scroll: list.scrollTop, lit: lit(), n: cards().length, top: cards().slice(0, 3).map((a) => a.getAttribute('data-k')),
+        same: cards().filter((a) => a.__known).length, gone: ['EBR-2002', 'EBR-2003', 'EBR-2005'].filter((k) => !!cardOf(k)).length,
+        closed: { fresh: !cardOf('EBR-2011').__known, line: keyLine('EBR-2011') }, foot: q('#jdv-foot').textContent };
+    cards().forEach((a) => { a.__known = true; });
+    m.again = await D._refresh();   // nothing changed this time
+    await frame();
+    m.quiet = { same: cards().filter((a) => a.__known).length, scroll: list.scrollTop };
+
+    // ---- the page shows the open issue closed (Jira's own status menu): its card follows by itself ----
+    const btn = $(SELECTORS.STATUS_FIELD_WRAP).find('button').first()[0];
+    m.watch = null;
+    if (btn && lozenge) {
+        single[open] = mk(open, shut);
+        btn.textContent = 'Closed';
+        D._watchOpen();
+        const atOnce = read(open);
+        await waitFor(() => read(open) > 0, 'the open issue read by itself');
+        await frame();
+        m.watch = { atOnce: atOnce, reads: read(open), line: keyLine(open), lit: lit() };
+    }
+
+    // ---- the issue being read is no longer in the query: its card stays, dimmed ----
+    LIST = LIST.filter((it) => it.key !== open);
+    const before = read(open);
+    await D._refresh();
+    await sleep(100);   // its own read answers at once here; no waiting for it, so a list that dropped the card is told as such
+    await frame();
+    const kept = cardOf(open);
+    m.kept = kept ? { reads: read(open) - before, cls: kept.className, title: kept.title, opacity: getComputedStyle(kept).opacity, n: cards().length, foot: q('#jdv-foot').textContent, line: keyLine(open),
+        after: cards()[cards().indexOf(kept) - 1].getAttribute('data-k') } : null;
+
+    // ---- an issue of the list closed by one of JiTA's own actions: struck through before any search knows ----
+    const s0 = searches;
+    single['EBR-2020'] = mk('EBR-2020', shut);
+    m.told = await D.changed('EBR-2020');
+    await frame();
+    m.struck = { line: keyLine('EBR-2020'), searches: searches - s0 };
+    await waitFor(() => searches > s0, 'the list read again after the change');
+    await sleep(100);
+    await frame();
+    m.lag = { line: keyLine('EBR-2020'), n: cards().length };   // the search still calls it open
+    return m;
+}
+function dvLiveChecks(m) {
+    const t = 'Detail view, read again', J = JSON.stringify;
+    ok(t + ': the list is up on a page that is looked at, and set to read itself again', m.vis === 'visible' && m.timer === true && !!m.open, m.vis + ' / ' + m.timer + ' / ' + m.open);
+    ok(t + ': the browser\'s own scroll anchoring is off for the list (ours holds the place)', m.anchor === 'none', m.anchor);
+    ok(t + ': read again, the cards gone and come are, 29 in all', m.refreshed === true && m.after.n === 29 && m.after.gone === 0 && m.after.top.join() === 'EBR-2101,EBR-2102,EBR-2001', J(m.after.top) + ' ' + m.after.n);
+    ok(t + ': ...and the card first on screen has not moved, though three went and two came above it', m.after.first.key === m.before.first.key && near(m.after.first.top, m.before.first.top) && Math.abs(m.after.scroll - m.before.scroll) > 10,
+        J(m.before.first) + ' -> ' + J(m.after.first) + ', scrolled ' + r1(m.before.scroll) + ' -> ' + r1(m.after.scroll));
+    ok(t + ': cards that show the same are the same elements still', m.after.same === 26, m.after.same + ' of 26');
+    ok(t + ': the issue closed meanwhile has a new card, its key struck through', m.after.closed.fresh === true && m.after.closed.line === 'line-through', J(m.after.closed));
+    ok(t + ': the open issue keeps its mark, the footer counts anew', m.before.lit === m.open && m.after.lit === m.open && m.after.foot === '29 of 29', m.after.lit + ' / ' + m.after.foot);
+    ok(t + ': a read that finds nothing changed touches nothing', m.again === true && m.quiet.same === 29 && near(m.quiet.scroll, m.after.scroll), J(m.quiet));
+    ok(t + ': the made-up page shows a status to watch', !!m.watch, String(m.lozenge));
+    if (m.watch) {
+        ok(t + ': the page shows the open issue closed: not believed at first sight, then its card is read and struck through', m.watch.atOnce === 0 && m.watch.reads === 1 && m.watch.line === 'line-through' && m.watch.lit === m.open, J(m.watch));
+    }
+    ok(t + ': the issue being read stays though the query no longer holds it, and is read by itself', !!m.kept && m.kept.n === 29 && m.kept.after === 'EBR-2011' && m.kept.reads === 1, J(m.kept));
+    if (m.kept) {
+        ok(t + ': ...dimmed, marked as the open one, and saying why on hover', /\bgone\b/.test(m.kept.cls) && /\bon\b/.test(m.kept.cls) && Math.abs(parseFloat(m.kept.opacity) - 0.55) < 0.01 && m.kept.title === 'No longer in this list', J(m.kept));
+        ok(t + ': ...the footer counts the list without it', m.kept.foot === '28 of 28', m.kept.foot);
+    }
+    ok(t + ': an issue closed by an action is struck through at once, before any search', m.told === true && m.struck.line === 'line-through' && m.struck.searches === 0, J(m.struck));
+    ok(t + ': ...and stays so when the search that follows still calls it open', m.lag.line === 'line-through' && m.lag.n === 29, J(m.lag));
+}
+
 const ISSUE_PAGES = require('./issuepage-fixture.js');
 // What the two Zendesk views are given: the page, Jira's part of it (run in the page), and what Jira draws and answers.
 const ZD_PAGE = { page: zendeskPage.toString(), html: ISSUE_PAGES.NEW, menu: ISSUE_PAGES.APPS_MENU, panel: ISSUE_PAGES.ZENDESK_PANEL, comments: ISSUE_PAGES.COMMENTS, commentsView: ISSUE_PAGES.COMMENTS_VIEW };
@@ -1868,7 +1980,8 @@ const VIEWS = [
     { title: 'Zendesk room', page: zdRoomView, check: zdRoomChecks, data: ZD_PAGE },
     { title: 'Zendesk write', page: zdWriteView, check: zdWriteChecks, data: ZD_PAGE },
     { title: 'Zendesk given up', page: zdGaveUpView, check: zdGaveUpChecks, data: ZD_PAGE },
-    { title: 'Detail view', page: dvView, check: dvChecks, data: { html: ISSUE_PAGES.NEW } }
+    { title: 'Detail view', page: dvView, check: dvChecks, data: { html: ISSUE_PAGES.NEW } },
+    { title: 'Detail view, read again', page: dvLiveView, check: dvLiveChecks, data: { html: ISSUE_PAGES.NEW } }
 ];
 // The files Tampermonkey fetches with the script (@resource), as the page's GM_getResourceText hands them out.
 const RESOURCES = { settingswindow: fs.readFileSync(path.join(__dirname, '..', 'settings-window.json'), 'utf8') };
