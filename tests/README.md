@@ -181,6 +181,12 @@ first on screen stays where it is while cards leave and come above it, cards tha
 were, the issue being read stays (dimmed) though the query no longer holds it, the open issue shown closed on the page
 has its card struck through, and so has an issue closed by an action, before and after a search that still calls it
 open.
+"Cards, hover card" docks the Triage Assistant at the right of the page and sends its cards the events a pointer would:
+the hover card comes a moment after the pointer came to rest (none while it only crosses), stands left of the whole
+panel from either column and lets the pointer through to what lies under it; a click on a card pins it (it then takes
+the pointer, its bar stays in sight over a long description, its buttons press the card's own), and Esc, a press
+elsewhere, the same card or another one let go. `tiprows-check.js` runs the same rules on a made-up page with a clock
+of its own, for every list that shows this card.
 They wait a set time for each step and then measure, so a breakage that keeps a step from happening costs no timeout.
 `browser.js` drives the browser over the DevTools
 protocol with Node's own WebSocket (Node 22 or later, no npm package); jQuery comes from the script's `@require`,

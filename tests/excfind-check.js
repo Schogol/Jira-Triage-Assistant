@@ -479,10 +479,10 @@ const A = fp('KeyError: 2', FA), A2 = fp('KeyError: 2', FA2), B = fp('ValueError
     X._sweep = realSweep;
 
     // ================= the window =================
-    let built = [], loads = 0, tips = 0, tipBox = null;
+    let built = [], loads = 0;
     JiTA.ui.injectCss = () => {};
     JiTA.ui.toast = (t) => { toasts.push(t); };
-    JiTA.ui._showTip = (r, a, meta, box) => { tips++; tipBox = box; };
+    JiTA.ui._tipFor = (el, get) => { (el && el[0] ? el[0] : el).tipGet = get; };   // what a row's hover card shows (tip-check.js covers the card itself)
     JiTA.ui._hideTip = () => {};
     JiTA.ui._collapseRow = (el, done) => { if (el && el.parentNode) { el.parentNode.removeChild(el); } if (done) { done(); } };
     JiTA.ui._attachReportButton = (key, opts) => { built.push({ key, opts }); return $('<span class="jita-sd-link">Attach</span>'); };
@@ -547,8 +547,8 @@ const A = fp('KeyError: 2', FA), A2 = fp('KeyError: 2', FA2), B = fp('ValueError
     ok('...the user, muted', who1.textContent === 'assigned to you' && who1.hasCls('mine') && who1.getAttribute('title') === '');
     bo1.who(null, 'me');
     ok('...nobody, nothing', who1.textContent === '' && !who1.hasCls('mine'));
-    click(row1, 'mouseenter');
-    ok('...and the hover card, beside the window', tips === 1 && !!tipBox && tipBox === st.node.kids[0] && st.box === tipBox);
+    const card1 = row1.tipGet();
+    ok('...and the hover card of that report, beside the window', !!card1 && card1.r.key === 'EBR-1' && !!card1.box && card1.box === st.node.kids[0] && st.box === card1.box, JSON.stringify(card1 && card1.r));
     ok('...whose overlay keeps the room for it', st.node.hasCls('jx-overlay'));
     click(boxes[1], 'change');   // checked is still false: unticked by hand, a no-op
     boxes[1].checked = true;

@@ -42,8 +42,7 @@ Object.assign(JiTA.util, eval('({' + member('    isResolved: function (status, r
 const UI_AT = once('\nJiTA.ui = {');
 Object.assign(JiTA.ui, eval('({' + line('    SYM: {') + line('    PROGRESS_RE: ') + member('    _mark: function (cls, glyph, title, count) {') + object('    STATUS_CAT: {') + member('    _statusCat: function (r) {') +
     member('    _meta: function (r) {') + member('    _foot: function (r, opts) {') + member('    _row: function (r, target, action, opts) {') + '})'));
-JiTA.ui._showTip = (r, el, meta) => { tips.push(meta); };
-JiTA.ui._hideTip = () => {};
+JiTA.ui._tipFor = (el, get) => { el.tipGet = get; };   // what the row's hover card shows (tip-check.js covers the card itself)
 const T_AT = once('\nJiTA.trend = {');
 JiTA.trend = eval('({' + line('    WINDOW_DAYS: ', T_AT) + line('    BASE_DAYS: ', T_AT) + line('    MIN: ', T_AT) + line('    AFTER_FIX_MIN: ', T_AT) + line('    STALE_MS: ', T_AT) +
     line('    V: ', T_AT) + line('    LABEL: ', T_AT) + line('    usual: function (base) {', T_AT) + member('    countFor: function (key) {', T_AT) + member('    badge: function (key) {', T_AT) + '_data: null })');
@@ -120,8 +119,8 @@ ok('a card is its top line, the summary and the footer, in that order', li.kids.
 ok('...the top line holds the key, the % and the control', top.kids[0].tag === 'a' && top.kids[0].text() === 'EDR-9' && top.kids[1].has('jita-sd-score') && top.kids[1].text() === '87%' &&
     top.kids[2].has('jita-sd-link'), top.kids.map((k) => k.text()).join(' | '));
 ok('...no status, exception or Created line any more', !all(li).some((k) => k.has('jita-sd-meta') || k.has('jita-sd-exc') || k.has('jita-sd-date')));
-li.on.mouseenter.call({});
-ok('the hover preview still gets the whole meta line', tips.length === 1 && tips[0] === 'Open · fixed 2y before report · rising', JSON.stringify(tips));
+tips.push(li.tipGet());
+ok('the hover preview still gets the whole meta line, and the row it is of', tips.length === 1 && tips[0].meta === 'Open · fixed 2y before report · rising' && tips[0].r.key === 'EDR-9', JSON.stringify(tips));
 const tli = U._row({ key: 'EDR-9', count: 9, status: 'Open', trend: 'up', base: 6 }, '_self', () => El('<span></span>'), { score: '9 in 14d' });
 ok('a trending row\'s top line shows its count, its footer no ▲', tli.kids[0].kids[1].text() === '9 in 14d' && !find(tli, 'jita-hot').length && find(tli, 'jita-mark-up').length === 1);
 const rli = U._row({ key: 'EBR-5', status: 'Closed', closed: true, created: '2026-01-02T00:00:00.000+0000' }, '_self', () => El('<span></span>'), { noScore: true });

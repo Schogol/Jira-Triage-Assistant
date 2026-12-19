@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name        Jira Triage Assistant
-// @version     3.70.0
+// @version     3.71.0
 // @author      ISD BH Schogol, ISD Tulwar
 // @description Adds a Translate, Assign to GM, Convert to Defect and Close button to Jira, parses Log Files submitted from the EVE client, suggests similar existing defects on bug reports, and (on a defect) lists the open bug reports that best match it, brings back Jira's detail view (the issue list beside the open issue), and reads + translates text you select in screenshot attachments (in-browser OCR)
 // @updateURL   https://github.com/Schogol/Jira-Triage-Assistant/raw/main/JiTA.user.js
@@ -11,8 +11,8 @@
 // @match       https://fenriscreations.atlassian.net/wiki*
 // @match       https://*.cdn.prod.atlassian-dev.net/*
 // @require     https://ajax.googleapis.com/ajax/libs/jquery/3.7.1/jquery.min.js#sha256=/JqT3SQfawRcv/BIHPThkBvs0OEvtFFmqPF/lYI/Cxo=
-// @resource    changelog https://raw.githubusercontent.com/Schogol/Jira-Triage-Assistant/main/CHANGELOG.md?v=3.70.0
-// @resource    settingswindow https://raw.githubusercontent.com/Schogol/Jira-Triage-Assistant/main/settings-window.json?v=3.70.0
+// @resource    changelog https://raw.githubusercontent.com/Schogol/Jira-Triage-Assistant/main/CHANGELOG.md?v=3.71.0
+// @resource    settingswindow https://raw.githubusercontent.com/Schogol/Jira-Triage-Assistant/main/settings-window.json?v=3.71.0
 // @resource    eveplaces https://raw.githubusercontent.com/Schogol/Jira-Triage-Assistant/main/eve-places.json?v=2026-12-06
 // @resource    evetypes https://raw.githubusercontent.com/Schogol/Jira-Triage-Assistant/main/eve-types.json?v=2026-12-06
 // @resource    evemessages https://raw.githubusercontent.com/Schogol/Jira-Triage-Assistant/main/eve-messages.json?v=2026-12-06
@@ -6843,11 +6843,7 @@ JiTA.logsig = {
             row.appendChild(rel);
         }
         if (extraEl) { row.appendChild(extraEl); }
-        row.addEventListener('mouseenter', function () { JiTA.logsig._showDefectTip(member.key, row); });
-        row.addEventListener('mouseleave', function () {
-            JiTA.logsig._hoverKey = null;
-            if (JiTA.ui && JiTA.ui._hideTip) { JiTA.ui._hideTip(); }
-        });
+        if (JiTA.ui && JiTA.ui._tipFor) { JiTA.ui._tipFor(row, function () { return JiTA.logsig._defectTip(member.key); }); }
         return row;
     },
 
@@ -6945,11 +6941,7 @@ JiTA.logsig = {
             }
 
             // Hover preview: show what the defect is about (same styled card as the Similar Defects panel).
-            mainEl.addEventListener('mouseenter', function () { JiTA.logsig._showDefectTip(key, mainEl); });
-            mainEl.addEventListener('mouseleave', function () {
-                JiTA.logsig._hoverKey = null;
-                if (JiTA.ui && JiTA.ui._hideTip) { JiTA.ui._hideTip(); }
-            });
+            if (JiTA.ui && JiTA.ui._tipFor) { JiTA.ui._tipFor(mainEl, function () { return JiTA.logsig._defectTip(key); }); }
             li.appendChild(mainEl);
 
             // The rest of this defect's cluster - every OTHER defect that reported the same exception - behind
@@ -7009,25 +7001,22 @@ JiTA.logsig = {
 
     // Hover preview for a panel entry: look up the defect in the local DB and show the SAME styled card the
     // Similar Defects panel uses (key + summary + status/resolution + description), so you can tell what a
-    // logged defect is about without leaving the log. Cached per defect; guarded by _hoverKey so a slow DB
-    // read can't pop a tip after the mouse has already left the row.
+    // logged defect is about without leaving the log. Cached per defect. Answers what JiTA.ui._tipFor asks of a
+    // row: the card's content, at once when the defect was read before, else a promise of it (a read that fails
+    // still shows the key).
     _defCache: {},
-    _hoverKey: null,
-    _showDefectTip: function (key, anchor) {
-        if (!JiTA.ui || !JiTA.ui._showTip) { return; }
-        JiTA.logsig._hoverKey = key;
-        var show = function (rec) {
-            if (JiTA.logsig._hoverKey !== key) { return; }   // mouse already left before the read returned
+    _defectTip: function (key) {
+        var tip = function (rec) {
             rec = rec || { key: key };
             var meta = rec.status || '';
             if (rec.resolution) { meta += (meta ? ' · ' : '') + rec.resolution; }
-            JiTA.ui._showTip({ key: rec.key || key, summary: rec.summary, description: rec.description }, anchor, meta);
+            return { r: { key: key, summary: rec.summary, description: rec.description }, meta: meta };
         };
-        if (Object.prototype.hasOwnProperty.call(JiTA.logsig._defCache, key)) { show(JiTA.logsig._defCache[key]); return; }
-        JiTA.db.getDefect(key).then(function (rec) {
+        if (Object.prototype.hasOwnProperty.call(JiTA.logsig._defCache, key)) { return tip(JiTA.logsig._defCache[key]); }
+        return JiTA.db.getDefect(key).then(function (rec) {
             JiTA.logsig._defCache[key] = rec || null;
-            show(rec);
-        }, function () { show(null); });
+            return tip(rec);
+        }, function () { return tip(null); });
     },
 
     // Restore a saved {left, top}, clamped on-screen (same approach as the Similar Defects panel).
@@ -9999,10 +9988,18 @@ JiTA.ui = {
 #jita-sd-toast .jita-toast-h { color: #9aa4a9; font-size: 11px; font-weight: 600; margin-bottom: 2px; }\
 #jita-sd-toast .jita-toast-job { font-variant-numeric: tabular-nums; }\
 #jita-sd-toast .jita-toast-job + .jita-toast-msg { margin-top: 6px; padding-top: 6px; border-top: 1px solid #4a4f55; }\
-#jita-sd-tip { position: fixed; z-index: 10001; display: none; width: 420px; max-height: 60vh; overflow-y: auto;\
+#jita-sd-tip { position: fixed; z-index: 10001; display: none; width: 420px; max-height: 60vh; overflow-y: auto; pointer-events: none;\
   background: #14181b; color: #e6e6e6; border: 1px solid #3a434d; border-radius: 6px; box-shadow: 0 6px 24px rgba(0,0,0,.55);\
   padding: 10px 12px; font-family: -apple-system,BlinkMacSystemFont,"Segoe UI",Arial,sans-serif; font-size: 12px; line-height: 1.45; }\
 #jita-sd-tip.jita-sd-tip-side { width: 380px; box-sizing: border-box; max-height: 88vh; }\
+#jita-sd-tip.jita-sd-tip-pinned { pointer-events: auto; border-color: #4c9aff; }\
+#jita-sd-tip .jita-sd-tip-bar { position: sticky; top: -10px; z-index: 1; display: flex; align-items: flex-start; gap: 6px; margin: -10px 0 6px; padding: 8px 0 6px; background: #14181b; border-bottom: 1px solid #2c333a; }\
+#jita-sd-tip .jita-sd-tip-acts { display: flex; flex-wrap: wrap; gap: 6px; flex: 1 1 auto; min-width: 0; }\
+#jita-sd-tip .jita-sd-tip-act, #jita-sd-tip .jita-sd-tip-x { font: inherit; font-size: 11px; line-height: 16px; color: #e6e6e6; background: #232a31; border: 1px solid #3a434d; border-radius: 3px; padding: 1px 8px; cursor: pointer; }\
+#jita-sd-tip .jita-sd-tip-act:hover:not(:disabled), #jita-sd-tip .jita-sd-tip-x:hover { background: #2d3740; border-color: #4c9aff; }\
+#jita-sd-tip .jita-sd-tip-act:disabled { color: #7a8694; cursor: default; }\
+#jita-sd-tip .jita-sd-tip-x { flex: none; padding: 1px 6px; }\
+#jita-sd-tip .jita-sd-tip-title a { color: #4c9aff; }\
 #jita-sd-tip .jita-sd-tip-title { font-weight: 700; color: #fff; margin-bottom: 4px; }\
 #jita-sd-tip .jita-sd-tip-meta { color: #9fb4cc; font-size: 10px; margin-bottom: 6px; }\
 #jita-sd-tip .jita-sd-tip-desc { color: #cfd6dd; white-space: pre-wrap; word-break: break-word; }\
@@ -10604,23 +10601,37 @@ JiTA.ui = {
     // and the defect description WITH its original formatting (fetched as rendered HTML from Jira). The
     // flattened stored text is shown instantly as a placeholder, then upgraded to the formatted version when
     // the fetch returns. _tipKey guards the async swap so a slow fetch can't replace a tip we've moved off of.
+    //
+    // `box` (optional): the window to stand beside, with the narrow look that fits the room it keeps (the exception
+    // search). A row of the Triage Assistant panel stands beside the whole panel without being told, in its usual look
+    // (_tipHome). A card whose row was clicked is pinned (_tipFor): it takes the pointer, and carries the key as a
+    // link, the row's buttons and an x.
     _tipKey: null,
     _showTip: function (r, anchor, meta, box) {
         JiTA.ui.injectCss();
         JiTA.ui._tipKey = r.key;
-        if (JiTA.ui._tipHideTimer) { clearTimeout(JiTA.ui._tipHideTimer); JiTA.ui._tipHideTimer = null; }   // row-to-row / row-to-card moves keep the card alive
+        if (JiTA.ui._tipHideTimer) { clearTimeout(JiTA.ui._tipHideTimer); JiTA.ui._tipHideTimer = null; }   // the card of the row before was about to go: this one takes over
         var $tip = $('#jita-sd-tip');
-        if (!$tip.length) {
-            $tip = $('<div id="jita-sd-tip"></div>').appendTo(document.body);
-            // The card is interactive (long descriptions scroll): entering it cancels the grace-delayed hide
-            // from the row's mouseleave; leaving it hides for real. Wired ONCE - the element is reused.
-            $tip.on('mouseenter', function () { if (JiTA.ui._tipHideTimer) { clearTimeout(JiTA.ui._tipHideTimer); JiTA.ui._tipHideTimer = null; } });
-            $tip.on('mouseleave', function () { JiTA.ui._hideTip(true); });
-        }
+        if (!$tip.length) { $tip = $('<div id="jita-sd-tip"></div>').appendTo(document.body); }   // one element, used again for every card
+        var pinned = !!anchor && JiTA.ui._tipPin === anchor, beside = box || JiTA.ui._tipHome(anchor);
         $tip.empty();
         $tip.toggleClass('jita-sd-tip-side', !!box);   // beside a window: as wide as the room it keeps, and as tall as the window
+        $tip.toggleClass('jita-sd-tip-pinned', pinned);
         JiTA.ui._watchMedia($tip[0]);   // arm the media killer for this tip (catches Jira's async hydration)
-        $('<div class="jita-sd-tip-title"></div>').text(r.key + ' - ' + (r.summary || '')).appendTo($tip);
+        var $title = $('<div class="jita-sd-tip-title"></div>');
+        if (pinned) {
+            var $bar = $('<div class="jita-sd-tip-bar"></div>').appendTo($tip);
+            $('<span class="jita-sd-tip-acts"></span>').appendTo($bar);
+            $('<button type="button" class="jita-sd-tip-x"></button>').text('×').attr('title', 'Let go of this card (Esc)')
+                .on('click', function (ev) { ev.preventDefault(); ev.stopPropagation(); JiTA.ui._hideTipNow(); }).appendTo($bar);
+            $('<a target="_blank" rel="noopener"></a>').attr('href', '/browse/' + r.key).attr('title', 'Open ' + r.key + ' in a new tab').text(r.key).appendTo($title);
+            $title.append(document.createTextNode(' - ' + (r.summary || '')));
+        } else { $title.text(r.key + ' - ' + (r.summary || '')); }
+        $title.appendTo($tip);
+        if (pinned) {
+            JiTA.ui._tipActs();
+            if (!JiTA.ui._tipPinTimer) { JiTA.ui._tipPinTimer = setInterval(JiTA.ui._tipWatch, JiTA.ui.TIP_WATCH_MS); }
+        }
         if (meta) { $('<div class="jita-sd-tip-meta"></div>').text(meta).appendTo($tip); }
         var $desc = $('<div class="jita-sd-tip-desc"></div>').appendTo($tip);
 
@@ -10645,14 +10656,14 @@ JiTA.ui = {
         if (typeof cached === 'string') {
             if (cached) { paintHtml($desc, cached); }
             else { $desc.addClass('jita-sd-tip-dim').text('(no description)'); }
-            JiTA.ui._positionTip($tip, anchor, box);
+            JiTA.ui._positionTip($tip, anchor, beside);
             return;
         }
 
         // Placeholder: the flattened stored text, shown immediately so there's no hover lag.
         var flat = (r.description || '').replace(/\s+/g, ' ').trim();
         if (flat) { $desc.text(flat); } else { $desc.addClass('jita-sd-tip-dim').text('Loading…'); }
-        JiTA.ui._positionTip($tip, anchor, box);
+        JiTA.ui._positionTip($tip, anchor, beside);
 
         JiTA.ui._getRendered(r.key).then(function (htmlStr) {
             if (JiTA.ui._tipKey !== r.key) { return; }   // mouse moved to another row already
@@ -10664,23 +10675,165 @@ JiTA.ui = {
             // A row redrawn under the pointer (Lead duties swaps a row in place) leaves this anchor detached, and a
             // detached element measures as 0,0: the replacement's own hover is placing the card, so leave it be.
             if (anchor && anchor.isConnected === false) { return; }
-            JiTA.ui._positionTip($live, anchor, box);
+            JiTA.ui._positionTip($live, anchor, beside);
         });
     },
 
-    // Hide the hover card. DEFAULT is a short grace delay so the pointer can travel from the row INTO the
-    // card (long descriptions scroll there); entering the card cancels the pending hide. Pass true to hide
-    // immediately (navigation, teardown, action clicks).
+    // Take the card away, pinned or not: an action was taken, a menu opens, the page moves on. A row that is merely left
+    // goes through _tipLeave instead, which leaves a pinned card alone.
     _tipHideTimer: null,
-    _hideTip: function (now) {
-        if (JiTA.ui._tipHideTimer) { clearTimeout(JiTA.ui._tipHideTimer); JiTA.ui._tipHideTimer = null; }
-        if (now === true) { JiTA.ui._hideTipNow(); return; }
-        JiTA.ui._tipHideTimer = setTimeout(function () { JiTA.ui._tipHideTimer = null; JiTA.ui._hideTipNow(); }, 250);
-    },
+    _hideTip: function () { JiTA.ui._hideTipNow(); },
     _hideTipNow: function () {
-        JiTA.ui._tipKey = null;
-        if (JiTA.ui._tipMediaObs) { try { JiTA.ui._tipMediaObs.disconnect(); } catch (e) { /* ignore */ } JiTA.ui._tipMediaObs = null; }
-        $('#jita-sd-tip').css('display', 'none');
+        var U = JiTA.ui;
+        clearTimeout(U._tipShowTimer); U._tipShowTimer = null;
+        clearTimeout(U._tipHideTimer); U._tipHideTimer = null;
+        if (U._tipPinTimer) { clearInterval(U._tipPinTimer); U._tipPinTimer = null; }
+        U._tipKey = null; U._tipWant = null; U._tipPin = null;
+        if (U._tipMediaObs) { try { U._tipMediaObs.disconnect(); } catch (e) { /* ignore */ } U._tipMediaObs = null; }
+        $('#jita-sd-tip').removeClass('jita-sd-tip-pinned').css('display', 'none');
+    },
+
+    // ---- the hover card's rows ------------------------------------------------------------------------------
+    // Every list whose rows show the card wires them through _tipFor. get() answers what this row's card shows:
+    // { r, meta, box } as _showTip takes them, a promise of that, or nothing for no card.
+    //  - The card comes TIP_SHOW_MS after the pointer came to rest on a row, so crossing a list shows none; one that
+    //    is up stays until the next row's replaces it, and goes TIP_HIDE_MS after the last row was left.
+    //  - It takes no pointer (CSS), so it is never in the way of what lies under it, and entering it holds nothing.
+    //  - A click on a row - not on one of its links or buttons, and not one that marked text - pins its card: it
+    //    stays, takes the pointer, scrolls, and carries the row's buttons (_tipActs). Hovering other rows changes
+    //    nothing then. Esc, a click elsewhere or on the same row lets go; a click on another row pins that one. A
+    //    pinned row that left the page counts as let go.
+    TIP_SHOW_MS: 150,
+    TIP_HIDE_MS: 150,
+    TIP_WATCH_MS: 400,   // a pinned card looks this often whether its row is still there, and what its buttons say
+    TIP_OWN: 'a, button, input, select, textarea, label, summary, [role="button"], [contenteditable="true"], .jita-sd-link, .jita-sd-hide',   // what in a row keeps its own click
+    TIP_ACTS: 'button, [role="button"], .jita-sd-link, .jita-sd-hide',   // what of a row its pinned card offers as buttons
+    _tipShowTimer: null,
+    _tipPinTimer: null,
+    _tipWant: null,    // { row }: the row whose card is asked for (waiting out the delay, or its read under way)
+    _tipPin: null,     // the row whose card is pinned
+    _tipBound: false,
+    _tipFor: function (el, get) {
+        var U = JiTA.ui, row = (el && el.jquery) ? el[0] : el;
+        if (!row || !row.addEventListener) { return; }
+        row.addEventListener('mouseenter', function () { U._tipEnter(row, get); });
+        row.addEventListener('mouseleave', function () { U._tipLeave(row); });
+        row.addEventListener('click', function (ev) { U._tipClick(row, get, ev); });
+    },
+    // Whether a card is pinned. One whose row has left the page (its list was drawn again) is let go here.
+    _tipPinned: function () {
+        var U = JiTA.ui;
+        if (U._tipPin && U._tipPin.isConnected === false) { U._hideTipNow(); }
+        return !!U._tipPin;
+    },
+    _tipEnter: function (row, get) {
+        var U = JiTA.ui;
+        if (U._tipPinned()) { return; }
+        clearTimeout(U._tipHideTimer); U._tipHideTimer = null;   // on to the next row: the card that is up stays until this row's replaces it
+        clearTimeout(U._tipShowTimer);
+        var want = U._tipWant = { row: row };
+        U._tipShowTimer = setTimeout(function () { U._tipShowTimer = null; U._tipOpen(want, get); }, U.TIP_SHOW_MS);
+    },
+    _tipLeave: function (row) {
+        var U = JiTA.ui;
+        if (U._tipPinned()) { return; }
+        if (U._tipWant && U._tipWant.row === row) { U._tipWant = null; clearTimeout(U._tipShowTimer); U._tipShowTimer = null; }   // not rested on long enough, or its read is still out
+        clearTimeout(U._tipHideTimer);
+        U._tipHideTimer = setTimeout(function () { U._tipHideTimer = null; U._hideTipNow(); }, U.TIP_HIDE_MS);
+    },
+    // Ask the row what its card shows and put it up: at once, or when its read comes back and the card is still wanted.
+    _tipOpen: function (want, get) {
+        var U = JiTA.ui, got = null;
+        var show = function (t) {
+            if (U._tipWant !== want) { return; }   // the pointer has moved on, or another row was pinned meanwhile
+            if (!t || !t.r || !t.r.key || want.row.isConnected === false) { U._hideTipNow(); return; }   // nothing to show: the card of the row before goes, and nothing stays pinned
+            U._showTip(t.r, want.row, t.meta, t.box);
+        };
+        try { got = get(); } catch (e) { got = null; }
+        if (got && typeof got.then === 'function') { got.then(show, function () { show(null); }); } else { show(got); }
+    },
+    _tipSelecting: function () {
+        var sel = (typeof window.getSelection === 'function') ? window.getSelection() : null;
+        return !!(sel && String(sel).trim());
+    },
+    _tipClick: function (row, get, ev) {
+        var U = JiTA.ui, t = ev.target, own = (t && t.closest) ? t.closest(U.TIP_OWN) : null;
+        if (ev.defaultPrevented || (ev.button != null && ev.button !== 0)) { return; }
+        if (own && own !== row && row.contains(own)) { return; }   // one of its links or buttons: that click is theirs
+        if (U._tipSelecting()) { return; }   // text of the row was marked with the mouse: no click on it
+        if (U._tipPin === row) { U._hideTipNow(); return; }   // the pinned row again: let go
+        clearTimeout(U._tipShowTimer); U._tipShowTimer = null;
+        clearTimeout(U._tipHideTimer); U._tipHideTimer = null;
+        U._tipBind();
+        U._tipPin = row;
+        var want = U._tipWant = { row: row };
+        U._tipOpen(want, get);
+    },
+    // Esc and a click elsewhere let go of a pinned card. Esc is taken on the window, in the capture phase: before the
+    // Esc of a JiTA window the list is in, which would close the window with the card.
+    _tipBind: function () {
+        var U = JiTA.ui;
+        if (U._tipBound) { return; }
+        U._tipBound = true;
+        window.addEventListener('keydown', U._tipOnKey, true);
+        document.addEventListener('mousedown', U._tipOnDown, true);
+    },
+    _tipOnKey: function (ev) {
+        var U = JiTA.ui;
+        if (ev.key !== 'Escape' || !U._tipPinned()) { return; }
+        ev.preventDefault();
+        ev.stopPropagation();
+        ev.stopImmediatePropagation();
+        U._hideTipNow();
+    },
+    _tipOnDown: function (ev) {
+        var U = JiTA.ui;
+        if (!U._tipPinned()) { return; }
+        var tip = document.getElementById('jita-sd-tip'), t = ev.target;
+        if ((tip && tip.contains(t)) || U._tipPin.contains(t)) { return; }   // in the card, or in its row (whose own click lets go)
+        U._hideTipNow();
+    },
+    // Every TIP_WATCH_MS while a card is pinned: is its row still there (_tipPinned lets go if not), and do its
+    // buttons still say what the card's say (an Attach that became "attached").
+    _tipWatch: function () {
+        if (JiTA.ui._tipPinned()) { JiTA.ui._tipActs(); }
+    },
+    _tipActLabel: function (b) {
+        var t = String(b.textContent || '').replace(/\s+/g, ' ').trim();
+        return t || String(b.getAttribute('aria-label') || b.title || '').trim().split(/\s+/)[0] || '?';   // an icon: the first word of what it says on hover
+    },
+    // The buttons of a pinned card: one for each button of its row, saying the same, and pressing that one - so what
+    // happens is what the row's own does (its questions, its checks, its messages). Drawn again only when the row's
+    // have changed.
+    _tipActs: function () {
+        var U = JiTA.ui, row = U._tipPin, box = document.querySelector('#jita-sd-tip .jita-sd-tip-acts');
+        if (!row || !box) { return; }
+        var own = Array.prototype.filter.call(row.querySelectorAll(U.TIP_ACTS), function (b) { return !b.hidden; });
+        var sig = JSON.stringify(own.map(function (b) { return [U._tipActLabel(b), b.title || '', String(b.className || ''), !!b.disabled]; }));
+        if (box._jitaSig === sig) { return; }
+        box._jitaSig = sig;
+        box.textContent = '';
+        own.forEach(function (b) {
+            var mine = document.createElement('button');
+            mine.type = 'button';
+            mine.className = 'jita-sd-tip-act';
+            mine.textContent = U._tipActLabel(b);
+            mine.title = b.title || '';
+            mine.disabled = !!b.disabled || /(^|\s)jita-sd-(linking|linked|noattach)(\s|$)/.test(String(b.className || ''));   // as the row's own: busy, done or refused
+            mine.addEventListener('click', function (ev) {
+                ev.preventDefault();
+                ev.stopPropagation();
+                if (!U._tipPinned() || !row.contains(b)) { return; }   // the row was drawn again meanwhile
+                b.click();
+                U._tipActs();   // what the row's button says now
+            });
+            box.appendChild(mine);
+        });
+    },
+    // The Triage Assistant panel a row is in (docked in the issue's side column, or floating), or null. Its card
+    // stands beside the whole panel, so it never lies over the columns of cards between the row and the panel's edge.
+    _tipHome: function (anchor) {
+        return (anchor && anchor.closest) ? anchor.closest('#jita-side-group, #jita-sd-panel') : null;
     },
 
     // Strip any playing / hydratable media from the hover card, replacing each with a static placeholder.
@@ -11822,8 +11975,7 @@ JiTA.ui = {
         if (r.closed) { $li.addClass('jita-sd-closed'); }                  // a closed report among this reporter's reports
         // Feature C: hover preview - a styled card (built in _showTip) showing the summary, full description
         // (incl. reproduction steps) and status, so the triager can judge a match without navigating.
-        $li.on('mouseenter', function () { JiTA.ui._showTip(r, this, meta); });
-        $li.on('mouseleave', function () { JiTA.ui._hideTip(); });
+        JiTA.ui._tipFor($li, function () { return { r: r, meta: meta }; });
         var $top = $('<div class="jita-sd-top"></div>').appendTo($li);
         $('<a></a>').attr('href', '/browse/' + r.key).attr('target', target).text(r.key).appendTo($top);
         if (opts && opts.score) { $('<span class="jita-sd-score"></span>').text(opts.score).appendTo($top); }
@@ -12093,8 +12245,7 @@ JiTA.ui = {
                     JiTA.ui._markDupButton(k).appendTo($li);   // same one-click "Mark dup" as the suggestions
                     JiTA.ui._hideButton(k).appendTo($li);      // temporarily ignore this defect (also hides it from Similar defects)
                     $('<span class="count"></span>').text(found[k].count + '×').appendTo($li);
-                    $li.on('mouseenter', function () { JiTA.logsig._showDefectTip(k, this); });
-                    $li.on('mouseleave', function () { JiTA.logsig._hoverKey = null; if (JiTA.ui._hideTip) { JiTA.ui._hideTip(); } });
+                    JiTA.ui._tipFor($li, function () { return JiTA.logsig._defectTip(k); });
                     $ul.append($li);
                 });
                 $b.addClass('has-hits');
@@ -15515,7 +15666,6 @@ JiTA.dupfind = {
     _links: {},       // key -> { otherKey: true }: issue links read since the view opened or the last Recompute (_fresh)
     _missing: {},     // keys Jira answered 404 for (deleted, or out of this user's sight): never suggested
     _renderGen: 0,    // render()s and compute()s in turn: an older one never paints over a newer one
-    _hovered: null,   // the row the mouse is on: a hover card that comes after it left is not shown
     _moved: {},       // oldKey -> currentKey: MOVED issues (Jira resolves the alias; detected free in _fetchLinks).
                       // A moved key's local record is a GHOST (pre-move copy the sync can never refresh or prune) -
                       // it pairs at ~100% with its own current-key twin. Pairs touching one are dropped and the
@@ -15804,16 +15954,12 @@ JiTA.dupfind = {
                         if (st) { $('<span class="jd-st"></span>').text(st).appendTo($row); }
                         $('<span class="jd-sum"></span>').text(m.summary || '').appendTo($row);
                         // Feature C hover preview (full description from the local DB, fetched lazily per hover).
-                        $row.on('mouseenter', function () {
-                            var self = this;
-                            D._hovered = self;
-                            JiTA.db.getDefect(k).then(function (rec) {
-                                if (D._hovered !== self) { return; }   // the mouse left before the read came back: the card would stay
-                                var r = { key: k, summary: m.summary || (rec && rec.summary) || '', description: (rec && rec.description) || '', created: (rec && rec.created) || null };
-                                JiTA.ui._showTip(r, self, st);
-                            }).catch(function () { /* no tip */ });
+                        // (a read that fails shows no card; one that comes back after the pointer left shows none either: _tipFor)
+                        JiTA.ui._tipFor($row, function () {
+                            return JiTA.db.getDefect(k).then(function (rec) {
+                                return { r: { key: k, summary: m.summary || (rec && rec.summary) || '', description: (rec && rec.description) || '', created: (rec && rec.created) || null }, meta: st };
+                            });
                         });
-                        $row.on('mouseleave', function () { if (D._hovered === this) { D._hovered = null; } JiTA.ui._hideTip(); });
                         $card.append($row);
                     });
                     if (cl.keys.length > 2) {
@@ -16198,8 +16344,7 @@ JiTA.trend = {
         }
         $('<a class="jtr-rep" target="_blank" rel="noopener">reports ↗</a>').attr('href', T.reportsUrl(r.key))
             .attr('title', 'The attached reports from the last ' + T.WINDOW_DAYS + ' days, in Jira').appendTo($row);
-        $row.on('mouseenter', function () { JiTA.ui._showTip(r, this, st); });
-        $row.on('mouseleave', function () { JiTA.ui._hideTip(); });
+        JiTA.ui._tipFor($row, function () { return { r: r, meta: st }; });
         return $row;
     },
 
@@ -19326,8 +19471,7 @@ JiTA.excfind = {
             }));
         }
         $('<div class="jx-why"></div>').appendTo($row);
-        $row.on('mouseenter', function () { JiTA.ui._showTip({ key: rep.key, summary: rep.summary, description: '' }, this, rep.status, st.box); });
-        $row.on('mouseleave', function () { JiTA.ui._hideTip(); });
+        JiTA.ui._tipFor($row, function () { return { r: { key: rep.key, summary: rep.summary, description: '' }, meta: rep.status, box: st.box }; });
         return row;
     },
     // Who has a listed report, beside its Attach control; nothing when nobody does.
@@ -24767,17 +24911,15 @@ JiTA.leadduty.ui = {
         // is why reports used to have no card at all. _showTip does not actually need the DB though: it
         // fetches the RENDERED description from Jira itself (cached per key) and paints it in, so the DB
         // record is only a head start. Hand it what we have and let it fill in the rest.
-        $row.on('mouseenter', function () {
-            var self = this;
+        JiTA.ui._tipFor($row, function () {
             function tip(r) {
-                JiTA.ui._showTip({
+                return { r: {
                     key: it.key, summary: (r && r.summary) || it.summary,
                     description: (r && r.description) || '', created: (r && r.created) || it.created
-                }, self, it.status);
+                }, meta: it.status };
             }
-            JiTA.db.getDefect(it.key).then(tip, function () { tip(null); });
+            return JiTA.db.getDefect(it.key).then(tip, function () { return tip(null); });
         });
-        $row.on('mouseleave', function () { try { JiTA.ui._hideTip(); } catch (e) { /* ignore */ } });
         var $act = $('<span class="ld-act"></span>').appendTo($row);
         if (done && L.qc.undoable(done, L.qc.flagFor(ctx.flags, it.key, ym), ym)) {
             $('<button class="jita-btn ld-mini">Undo</button>')

@@ -66,7 +66,7 @@ global.JiTA = {
     db: { getMeta: () => Promise.resolve(null), setMeta: () => Promise.resolve(), deleteDefects: () => Promise.resolve(),
         getDefect: (k) => (defectReads[k] ? defectReads[k].promise : Promise.resolve({ key: k, summary: 'S ' + k, description: 'd' })) },
     worker: { usable: () => true, call: () => { const d = deferred(); scans.push(d); return d.promise; } },
-    ui: { _showTip: (r) => { tips.push(r.key); }, _hideTip() {} },
+    ui: { _tipFor: (el, get) => { el.tipGet = get; }, _hideTip() {} },   // what a row's hover card shows (tip-check.js covers the card itself)
     menu: { _openOverlay: () => ({ $menu: El() }) }
 };
 eval(S.top(src, 'JiTA.dupfind'));
@@ -147,17 +147,18 @@ const PAIR = [{ a: 'EDR-1', b: 'EDR-2', cos: 0.96 }];
     // ================= the hover card =================
     const row = rowsOf(cards()[0])[0], k1 = row.attrs['data-key'];
     defectReads[k1] = deferred();
-    tips = [];
-    row.handlers.mouseenter.forEach((f) => f.call(row));
-    row.handlers.mouseleave.forEach((f) => f.call(row));   // off it before the read came back
-    defectReads[k1].resolve({ key: k1, summary: 's', description: 'd' });
-    await flush();
-    ok('a hover card that comes back after the mouse left its row is not shown (it stayed on screen)', tips.length === 0, tips.join());
+    const cardAsked = row.tipGet();
+    defectReads[k1].resolve({ key: k1, summary: 's', description: 'the description', created: '2026-01-02' });
+    const card = await cardAsked;
+    ok('a row tells the hover card what to show once the defect is read: its key, the description, when it was made, its status',
+        !!card && card.r.key === k1 && card.r.description === 'the description' && card.r.created === '2026-01-02' && typeof card.r.summary === 'string' && typeof card.meta === 'string', JSON.stringify(card));
     defectReads[k1] = deferred();
-    row.handlers.mouseenter.forEach((f) => f.call(row));
-    defectReads[k1].resolve({ key: k1, summary: 's', description: 'd' });
-    await flush();
-    ok('...while one for the row still hovered is (control)', tips.join() === k1, tips.join());
+    const failed = row.tipGet();
+    defectReads[k1].reject(new Error('the database is shut'));
+    let none = false;
+    await failed.then(() => {}, () => { none = true; });
+    ok('...and a read that fails shows no card', none === true);
+    delete defectReads[k1];
 
     // ================= the scan time =================
     D._last = scan(PAIR);   // scanned at 14:05 UTC
