@@ -14,6 +14,14 @@ with JiTA.changelog.parse; tests/changelog-check.js fails the build on any line 
 node tests/release.js patch --fix "..." (or minor --feature "...") does the first three: see tests/README.md.
 -->
 
+## 3.69.0 (2026-12-19)
+
+### New features
+
+- Detail view: the filter's name at the left of the bar now lists your starred filters (it no longer switches to JQL); with no filter it reads Saved filters. The separate button at the right end is gone.
+- Detail view: a closed issue in the list has its key struck through, as Jira shows it. Hover the key for its status.
+- Detail view: drag the list's right edge to make the list wider or narrower. The width is kept; a double click on the edge brings the automatic width back.
+
 ## 3.68.0 (2026-12-18)
 
 ### New features

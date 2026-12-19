@@ -173,6 +173,9 @@ first" (a bug report put on Zendesk Support once its switch is on, the reader le
 (the comments drawn beside it, and what a comment's HTML may not bring along), "Zendesk room" (how wide each of the two
 is, and when they go one above the other), "Zendesk write" (Write a comment or Reply, and back once it is saved) and
 "Zendesk given up" (back as well, a moment later, where the comment box is shut with nothing saved).
+"Detail view" mounts the list beside the made-up issue, Jira's search and starred filters answered from memory: the key
+of a closed issue struck through, the list's edge dragged with real pointer events (wider, held at its limits, the issue
+moved over, a double click back to automatic) and the bar's one filter button with its list of filters under it.
 They wait a set time for each step and then measure, so a breakage that keeps a step from happening costs no timeout.
 `browser.js` drives the browser over the DevTools
 protocol with Node's own WebSocket (Node 22 or later, no npm package); jQuery comes from the script's `@require`,

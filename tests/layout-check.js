@@ -1735,6 +1735,117 @@ function zdGaveUpChecks(m) {
     ok(t + ': ...its comments beside it, read anew', m.then.asked === 1 && m.then.cards === 3, J(m.then));
 }
 
+// ================= 14. The detail view =================
+// The list beside the issue (JiTA.dv) on the made-up issue page, Jira's search and starred filters answered from memory:
+// the cards of closed issues, the grip that sets the list's width, and the bar's one filter button.
+async function dvView(data) {
+    const { box, waitFor } = window.__lc;
+    const q = (s, root) => (root || document).querySelector(s), qa = (s, root) => Array.prototype.slice.call((root || document).querySelectorAll(s));
+    const frame = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+    GM_setValue('sdZdFirst', false);
+    GM_setValue('sdZdComments', false);
+    document.body.insertAdjacentHTML('beforeend', data.html);
+    const D = JiTA.dv, st = (name, cat) => ({ name: name, statusCategory: { key: cat } }), type = { name: 'EVE Bug Report' };
+    const LIST = [
+        { key: 'EBR-1001', fields: { summary: 'A made-up report about a drone bay', issuetype: type, status: st('Open', 'new') } },
+        { key: 'EBR-1002', fields: { summary: 'Closed since: the overview loses its columns after every jump through a gate, and again after docking', issuetype: type, status: st('Closed', 'done') } },
+        { key: 'EBR-1003', fields: { summary: 'Attached to a defect', issuetype: type, status: st('Attached', 'done') } },
+        { key: 'EBR-1004', fields: { summary: 'Still open', issuetype: type, status: st('Open', 'new') } }
+    ];
+    const posts = [];
+    D._post = (path, body) => { posts.push({ path: path, fields: body && body.fields }); return Promise.resolve(path === '/rest/api/3/search/jql' ? { issues: LIST } : { count: LIST.length }); };
+    D._get = (path) => Promise.resolve(path === '/rest/api/3/filter/favourite' ? [{ id: 10500, name: 'BH - Backlog', jql: 'project = EBR ORDER BY created DESC' }, { id: 10501, name: 'Another filter', jql: 'project = EDR' }] : {});
+    D._locKey = () => 'EBR-1001';
+    GM_setValue(D.STATE_KEY, { mode: 'basic', jql: 'project = EBR ORDER BY created DESC', basic: null, scope: { where: 'project = EBR', name: 'BH - Backlog', id: '10500' },
+        filterName: 'BH - Backlog', filterId: '10500', collapsed: false });
+    D._state = null;
+    D.ensure();
+    await waitFor(() => qa('#jdv-list a.jdv-card').length === LIST.length, 'the list');
+    const bar = q('#jdv-bar'), col = q('#jdv-col'), host = D._host, grip = q('#jdv-grip');
+    const search = posts.filter((p) => p.path === '/rest/api/3/search/jql')[0];
+    const m = { fields: search ? search.fields : null, host: !!host };
+
+    // ---- the cards: a closed issue has its key struck through ----
+    m.cards = qa('#jdv-list a.jdv-card').map((a) => {
+        const k = q('.jdv-key', a), s = q('.jdv-sum', a);
+        return { key: k.textContent, cls: a.className, line: getComputedStyle(k).textDecorationLine, title: k.title, sum: getComputedStyle(s).textDecorationLine };
+    });
+
+    // ---- the grip: the list as wide as it is dragged, the issue moved over with it ----
+    const pad = () => parseFloat(getComputedStyle(host).paddingLeft), crumb = () => box(q(issueItem));
+    const stored = () => GM_getValue(D.WIDTH_KEY, null);
+    const now = () => ({ col: box(col), pad: pad(), crumb: crumb(), stored: stored(), lit: grip.classList.contains('on'), bar: box(bar), host: box(host) });
+    const pe = (type, x) => grip.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, clientX: x, clientY: 300, pointerId: 1, button: 0, isPrimary: true }));
+    m.grip = { box: box(grip), cursor: getComputedStyle(grip).cursor, title: grip.title };
+    m.before = now();
+    const gx = m.grip.box.l + 3;
+    pe('pointerdown', gx); pe('pointermove', gx + 60); pe('pointermove', gx + 120);
+    await frame();
+    m.dragged = now();
+    pe('pointerup', gx + 120);
+    await frame();
+    m.kept = now();
+    pe('pointerdown', gx + 120); pe('pointermove', 5000);
+    await frame();
+    pe('pointerup', 5000);
+    await frame();
+    m.wide = now();
+    m.wide.window = window.innerWidth;
+    grip.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true }));
+    await frame();
+    m.auto = now();
+
+    // ---- the bar: one filter button, at the left ----
+    const kids = () => Array.prototype.map.call(bar.children, (c) => ({ cls: c.className, tag: c.tagName, r: box(c).r }));
+    const scope = () => {
+        const p = q('#jdv-bar .jdv-scope'), b = p && p.children[0];
+        return p ? { cls: p.className, text: b.textContent.trim(), n: p.children.length, anchor: b.getAttribute('data-f'), title: b.title, box: box(b), radius: getComputedStyle(b).borderTopRightRadius } : null;
+    };
+    const pickers = () => qa('#jdv-bar [data-f="saved"]').length;
+    m.basic = { kids: kids(), scope: scope(), pickers: pickers(), bar: box(bar) };
+    q('#jdv-bar .jdv-scope .jdv-btn').click();
+    await waitFor(() => qa('.jdv-pop .jdv-item').length === 2, 'the starred filters');
+    m.pop = { box: box(q('.jdv-pop')), items: qa('.jdv-pop .jdv-item').map((i) => i.textContent + (i.classList.contains('on') ? '*' : '')), mode: D._load().mode };
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    m.pop.shut = !q('.jdv-pop');
+    D._setMode('jql');
+    m.jql = { pickers: pickers(), scope: !!q('#jdv-bar .jdv-scope'), kids: kids().map((k) => k.cls) };
+    D._setMode('basic');
+    qa('#jdv-bar .jdv-scope .jdv-btn')[1].click();   // the x: no filter any more
+    m.bare = { scope: scope(), pickers: pickers() };
+    return m;
+}
+function dvChecks(m) {
+    const t = 'Detail view', J = JSON.stringify;
+    ok(t + ': the list is drawn beside the issue, the status asked for with it', m.host === true && Array.isArray(m.fields) && m.fields.indexOf('status') >= 0 && m.cards.length === 4, J(m.fields));
+    if (m.cards.length !== 4) { return; }
+    ok(t + ': the key of a closed issue is struck through, Closed and Attached alike', m.cards.map((c) => c.line).join() === 'none,line-through,line-through,none', m.cards.map((c) => c.key + ' ' + c.line).join(', '));
+    ok(t + ': ...its title is not', m.cards.every((c) => c.sum === 'none'), m.cards.map((c) => c.sum).join());
+    ok(t + ': the key names the status on hover', m.cards.map((c) => c.title).join() === 'Open,Closed,Attached,Open', m.cards.map((c) => c.title).join());
+    const g = m.grip.box, c0 = m.before.col;
+    // centred on the list's 1 px border: 3 px of it over the list, 3 px over the issue
+    ok(t + ': the grip lies on the list\'s right border, top to bottom, 6 px wide', near(g.w, 6) && near(g.l + 3, c0.r - 1) && near(g.t, c0.t) && near(g.h, c0.h), J(g) + ' on ' + J(c0));
+    ok(t + ': ...with the resize pointer and a word on what it does', m.grip.cursor === 'col-resize' && /double click/.test(m.grip.title), m.grip.cursor + ' / ' + m.grip.title);
+    ok(t + ': never dragged, the list has its automatic width', near(c0.w, 240) && m.before.stored === null, r1(c0.w) + ' / ' + J(m.before.stored));
+    const clear = (s) => s.crumb.l >= s.col.r - PX && near(s.pad - s.col.w, m.before.pad - c0.w);
+    ok(t + ': dragged 120 px to the right, the list is 120 px wider, while the button is still down', near(m.dragged.col.w, c0.w + 120) && m.dragged.lit === true && m.dragged.stored === null, J(m.dragged.col) + ' ' + J(m.dragged.stored));
+    ok(t + ': ...and the issue moved over by as much, nothing of it under the list', clear(m.before) && clear(m.dragged), 'breadcrumb at ' + r1(m.dragged.crumb.l) + ', list to ' + r1(m.dragged.col.r) + ', padding ' + r1(m.dragged.pad));
+    ok(t + ': the bar keeps the full width', near(m.dragged.bar.w, m.before.bar.w) && near(m.dragged.bar.l, m.before.bar.l), J(m.dragged.bar));
+    ok(t + ': let go, the width is kept and stored', near(m.kept.col.w, c0.w + 120) && m.kept.stored === 360 && m.kept.lit === false, J(m.kept.col) + ' ' + J(m.kept.stored));
+    ok(t + ': dragged off the screen, the list stops at 45 % of the window', near(m.wide.col.w, Math.round(m.wide.window * 0.45)) && m.wide.stored === Math.round(m.wide.window * 0.45) && clear(m.wide), r1(m.wide.col.w) + ' of ' + m.wide.window);
+    ok(t + ': a double click on the grip: the automatic width again', near(m.auto.col.w, 240) && m.auto.stored === 0 && clear(m.auto), r1(m.auto.col.w) + ' / ' + J(m.auto.stored));
+    const b = m.basic, s = b.scope;
+    ok(t + ': the filter button stands at the left of the bar, after Basic | JQL, named after the filter', !!s && b.kids[0].cls === 'jdv-seg' && b.kids[1].cls === 'jdv-scope' && s.text === 'BH - Backlog' && s.n === 2, J(b.kids.map((k) => k.cls)) + ' ' + J(s));
+    if (!s) { return; }
+    ok(t + ': it is the one filter picker, and nothing stands at the right end', b.pickers === 1 && s.anchor === 'saved' && Math.max.apply(null, b.kids.map((k) => k.r)) < b.bar.r - 100, b.pickers + ' picker(s), bar to ' + r1(b.bar.r) + ', last thing to ' + r1(Math.max.apply(null, b.kids.map((k) => k.r))));
+    ok(t + ': a click on it lists the starred filters under it, the one shown lit, Basic kept', m.pop.items.join('|') === 'Another filter|BH - Backlog*' && m.pop.mode === 'basic' && near(m.pop.box.l, s.box.l) && m.pop.box.t >= s.box.b - PX,
+        m.pop.items.join('|') + ' at ' + J(m.pop.box) + ', button ' + J(s.box));
+    ok(t + ': Esc shuts the list of filters', m.pop.shut === true, String(m.pop.shut));
+    ok(t + ': in JQL mode there is no filter button, only the query and Search', m.jql.pickers === 0 && m.jql.scope === false && m.jql.kids.join('|') === 'jdv-seg|jdv-jqlwrap|jdv-btn jdv-primary', J(m.jql));
+    const e = m.bare.scope;
+    ok(t + ': its x drops the filter: the button reads Saved filters, with no x and a button\'s own corners', !!e && e.cls === 'jdv-scope solo' && e.text === 'Saved filters' && e.n === 1 && e.radius === '3px' && m.bare.pickers === 1, J(e));
+}
+
 const ISSUE_PAGES = require('./issuepage-fixture.js');
 // What the two Zendesk views are given: the page, Jira's part of it (run in the page), and what Jira draws and answers.
 const ZD_PAGE = { page: zendeskPage.toString(), html: ISSUE_PAGES.NEW, menu: ISSUE_PAGES.APPS_MENU, panel: ISSUE_PAGES.ZENDESK_PANEL, comments: ISSUE_PAGES.COMMENTS, commentsView: ISSUE_PAGES.COMMENTS_VIEW };
@@ -1756,7 +1867,8 @@ const VIEWS = [
     { title: 'Zendesk comments', page: zdCommentsView, check: zdCommentsChecks, data: ZD_PAGE },
     { title: 'Zendesk room', page: zdRoomView, check: zdRoomChecks, data: ZD_PAGE },
     { title: 'Zendesk write', page: zdWriteView, check: zdWriteChecks, data: ZD_PAGE },
-    { title: 'Zendesk given up', page: zdGaveUpView, check: zdGaveUpChecks, data: ZD_PAGE }
+    { title: 'Zendesk given up', page: zdGaveUpView, check: zdGaveUpChecks, data: ZD_PAGE },
+    { title: 'Detail view', page: dvView, check: dvChecks, data: { html: ISSUE_PAGES.NEW } }
 ];
 // The files Tampermonkey fetches with the script (@resource), as the page's GM_getResourceText hands them out.
 const RESOURCES = { settingswindow: fs.readFileSync(path.join(__dirname, '..', 'settings-window.json'), 'utf8') };

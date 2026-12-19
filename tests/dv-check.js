@@ -591,8 +591,27 @@ const issues = (keys) => keys.map((k) => ({ key: k, fields: { summary: 'S ' + k 
     ok(!D._cacheOk(Object.assign({}, c, { at: now - D.CACHE_MAX_MS - 1 }), 'a'), 'a stale cache is not');
     ok(!D._cacheOk(Object.assign({}, c, { issues: [] }), 'a') && !D._cacheOk(null, 'a'), 'an empty or missing cache is not');
     eq(D._map({ key: 'EBR-1', fields: { summary: 'S', issuetype: { name: 'EVE Bug Report', iconUrl: 'i' }, assignee: { displayName: 'Kim', avatarUrls: { '24x24': 'a24', '32x32': 'a32' } } } }),
-        { key: 'EBR-1', summary: 'S', type: 'EVE Bug Report', icon: 'i', who: 'Kim', avatar: 'a24' }, 'an issue maps to a card');
-    eq(D._map({ key: 'EBR-2', fields: {} }), { key: 'EBR-2', summary: '', type: '', icon: '', who: '', avatar: '' }, 'an unassigned, bare issue maps without errors');
+        { key: 'EBR-1', summary: 'S', type: 'EVE Bug Report', icon: 'i', who: 'Kim', avatar: 'a24', status: '', done: false }, 'an issue maps to a card');
+    eq(D._map({ key: 'EBR-2', fields: {} }), { key: 'EBR-2', summary: '', type: '', icon: '', who: '', avatar: '', status: '', done: false }, 'an unassigned, bare issue maps without errors');
+    // Closed issues: told by the status category, shown by the key struck through.
+    ok(D.FIELDS.indexOf('status') >= 0, 'the list asks Jira for the status');
+    const stOf = (name, cat) => D._map({ key: 'EBR-3', fields: { status: { name: name, statusCategory: cat ? { key: cat } : undefined } } });
+    eq([stOf('Closed', 'done').status, stOf('Closed', 'done').done], ['Closed', true], 'a closed issue keeps its status name and counts as done');
+    eq([stOf('Attached', 'done').done, stOf('Open', 'new').done, stOf('In Progress', 'indeterminate').done], [true, false, false], '...by the status category: Attached is done too, Open and In Progress are not');
+    eq(stOf('Closed', null).done, false, 'a status with no category is not taken for closed');
+    {
+        const mkEl = (tag) => ({ tagName: String(tag).toUpperCase(), className: '', textContent: '', title: '', children: [], attrs: {},
+            appendChild(c) { this.children.push(c); return c; }, setAttribute(k, v) { this.attrs[k] = String(v); }, set innerHTML(v) { this._html = v; } });
+        const had = document.createElement;
+        document.createElement = mkEl;
+        const cardOf = (it) => { const a = PRISTINE._card(it); return { cls: a.className, key: a.children[1].children.filter((n) => n.className === 'jdv-key')[0] }; };
+        const open = cardOf({ key: 'EBR-4', summary: 'S', status: 'Open', done: false }), shut = cardOf({ key: 'EBR-5', summary: 'S', status: 'Closed', done: true });
+        eq([open.cls, shut.cls], ['jdv-card', 'jdv-card done'], 'a closed issue has its card marked, an open one not');
+        eq([open.key.textContent, shut.key.title, open.key.title], ['EBR-4', 'Closed', 'Open'], 'the key names its status on hover');
+        eq(cardOf({ key: 'EBR-6', summary: 'S' }).cls, 'jdv-card', 'a card from a list cached before this version (no status) is drawn as open');
+        ok(/a\.jdv-card\.done \.jdv-key \{[^}]*line-through/.test(src), 'the key of a closed issue is struck through, the title left alone');
+        if (had) { document.createElement = had; } else { delete document.createElement; }
+    }
     eq(D._errText({ status: 400, responseJSON: { errorMessages: ['Bad JQL.'], errors: { jql: 'Near "x".' } } }), 'Bad JQL. Near "x".', 'Jira\'s own error messages are shown');
     ok(/logged in/.test(D._errText({ status: 401 })), 'a 401 says to check the login');
     eq(D._errText({ status: 502 }), 'Jira did not answer (HTTP 502).', 'anything else names the status');
@@ -877,7 +896,7 @@ const issues = (keys) => keys.map((k) => ({ key: k, fields: { summary: 'S ' + k 
     await p;
     const st = D._load();
     ok(st.mode === 'jql' && st.jql === 'assignee = currentUser() ORDER BY updated DESC', 'the list switches to that filter\'s JQL');
-    eq(st.filterName, 'BH - Schogol - Worklist', '...the Saved filters button names it');
+    eq(st.filterName, 'BH - Schogol - Worklist', '...the list is known by its name');
     eq(store[D.STATE_KEY] && store[D.STATE_KEY].jql, 'assignee = currentUser() ORDER BY updated DESC', '...it is remembered for the next /browse/ page');
     ok(jqlPosts().length === 1 && jqlPosts()[0].body.jql === 'assignee = currentUser() ORDER BY updated DESC', '...and the list is fetched for it');
     ok(/window\.addEventListener\('click', D\._onLinkClick, true\)/.test(src), 'the click hook sits on the window, in the capture phase (ahead of Jira\'s router)');
@@ -1355,22 +1374,136 @@ const issues = (keys) => keys.map((k) => ({ key: k, fields: { summary: 'S ' + k 
     document.createElement = mk;
     document.getElementById = (id) => (id === 'jdv-bar' ? barEl : null);
     fresh(); D._renderBar = PRISTINE._renderBar;
+    let opened = [];
+    D._openSaved = (anchor) => { opened.push(anchor); };
+    const pillOf = () => walk(barEl, []).filter((n) => /^jdv-scope( |$)/.test(n.className))[0];
+    const lblOf = (p) => { const l = p ? walk(p.children[0], []).filter((n) => n.className === 'jdv-lbl')[0] : null; return l ? l.textContent : null; };
     pick(); D._setMode('basic');
     let nodes = walk(barEl, []);
-    const pill = nodes.filter((n) => n.className === 'jdv-scope')[0];
-    ok(!!pill, 'in Basic, the scope shows as a pill in the bar');
-    const lbl = pill ? walk(pill, []).filter((n) => n.className === 'jdv-lbl')[0] : null;
-    eq(lbl && lbl.textContent, 'BH - All Defects', '...named after its filter');
+    let pill = pillOf();
+    ok(!!pill, 'in Basic, the list\'s filter shows as a button in the bar');
+    eq([pill && pill.className, lblOf(pill), pill && pill.children.length], ['jdv-scope', 'BH - All Defects', 2], '...named after its filter, with an x beside it');
     ok(!!pill && pill.children[0].title.indexOf(DEFECTS) >= 0, '...with its query on hover');
+    eq(pill && pill.children[0].attrs['data-f'], 'saved', '...and it is the button the list of filters hangs under');
     eq((nodes.filter((n) => n.tagName === 'INPUT')[0] || {}).placeholder, 'Search this list', 'the search box says it searches this list');
+    if (pill) { pill.children[0].onclick(); }
+    eq([opened.length, opened[0] === (pill && pill.children[0]), D._load().mode], [1, true, 'basic'], 'a click on the name lists the starred filters under it, and stays in Basic');
+    eq(nodes.filter((n) => n.attrs && n.attrs['data-f'] === 'saved').length, 1, 'there is one filter picker in the bar, not a second one at the right end');
+    ok(!nodes.some((n) => n.className === 'jdv-gap'), '...and nothing pushed to the right end');
     if (pill) { pill.children[1].onclick(); }
     nodes = walk(barEl, []);
-    ok(!nodes.some((n) => n.className === 'jdv-scope'), 'the x removes the pill');
+    pill = pillOf();
+    eq([pill && pill.className, lblOf(pill), pill && pill.children.length], ['jdv-scope solo', 'Saved filters', 1], 'the x drops the filter: the button reads "Saved filters", with no x');
+    eq(pill && pill.children[0].attrs['data-f'], 'saved', '...and still opens the list of filters');
+    opened = [];
+    if (pill) { pill.children[0].onclick(); }
+    eq(opened.length, 1, '...on a click');
     eq((nodes.filter((n) => n.tagName === 'INPUT')[0] || {}).placeholder, 'Search work', '...and the search box searches all work again');
+    fresh(); D._renderBar = PRISTINE._renderBar;
+    store[D.STATE_KEY] = { mode: 'jql', jql: 'assignee = currentUser() ORDER BY key', basic: null };
+    D._setMode('basic');
+    eq(lblOf(pillOf()), 'JQL query', 'a query typed by hand is named "JQL query"');
     pick();
     D._setMode('jql');
-    ok(!walk(barEl, []).some((n) => n.className === 'jdv-scope'), 'JQL mode shows no pill: the query is in the box');
+    nodes = walk(barEl, []);
+    ok(!pillOf(), 'JQL mode shows no filter button: the query is in the box');
+    ok(!nodes.some((n) => n.attrs && n.attrs['data-f'] === 'saved'), '...and no filter picker at the right end either');
+    ok(nodes.some((n) => n.tagName === 'TEXTAREA') && nodes.some((n) => n.className === 'jdv-btn jdv-primary'), '...just the query box and Search');
     document.getElementById = byId; delete document.createElement;
+
+    // The list of starred filters: the one the list shows is lit by its id, also while Basic narrows it.
+    const popEl = mk('div');
+    const lit = async (state, favs) => {
+        fresh(); store[D.STATE_KEY] = state;
+        document.createElement = mk;
+        D._togglePop = () => false; D._popover = () => { D._pop = popEl; return popEl; };
+        D._get = () => Promise.resolve(favs);
+        PRISTINE._openSaved({});
+        await settle();
+        delete document.createElement;
+        return popEl.children.filter((n) => /^jdv-item/.test(n.className)).map((n) => n.textContent + (/ on$/.test(n.className) ? '*' : ''));
+    };
+    const FAVS = [{ id: 10500, name: 'BH - All Defects', jql: DEFECTS + ORDER }, { id: 10501, name: 'Another', jql: 'project = EO' }];
+    eq(await lit({ mode: 'basic', jql: '(' + DEFECTS + ') AND text ~ "frigate"' + ORDER, basic: { text: 'frigate', project: [], assignee: [], type: [], status: [] },
+        scope: { where: DEFECTS, name: 'BH - All Defects', id: '10500' }, filterName: 'BH - All Defects', filterId: '10500' }, FAVS),
+        ['Another', 'BH - All Defects*'], 'the filter the list shows is lit in the list of filters, narrowed or not');
+    eq(await lit({ mode: 'jql', jql: 'project = EO', basic: null, filterName: 'Renamed since', filterId: '10501' }, FAVS),
+        ['Another*', 'BH - All Defects'], '...by its id, whatever it is called now');
+    eq(await lit({ mode: 'jql', jql: 'project = EO', basic: null, filterName: 'Another' }, FAVS),
+        ['Another*', 'BH - All Defects'], 'a state from before filters had an id is lit by name and query, as it was');
+    eq(await lit({ mode: 'jql', jql: 'project = EO AND x = 1', basic: null, filterName: 'Another' }, FAVS),
+        ['Another', 'BH - All Defects'], '...and not once its query was edited');
+    }
+
+    // ---- 22b. the list's width can be dragged ----------------------------------------------------------------------
+    section('22b. the list is as wide as it was dragged');
+    {
+    let rafs = [], placed = 0;
+    global.requestAnimationFrame = (fn) => { rafs.push(fn); return rafs.length; };
+    const frame = () => { const r = rafs; rafs = []; r.forEach((fn) => fn()); };
+    const grip = () => ({ cls: {}, captured: null, classList: { add(c) { this.o.cls[c] = true; }, remove(c) { delete this.o.cls[c]; }, o: null },
+        setPointerCapture(id) { this.captured = id; }, releasePointerCapture() { this.captured = null; } });
+    const mkGrip = () => { const g = grip(); g.classList.o = g; return g; };
+    const ev = (g, x, extra) => Object.assign({ currentTarget: g, clientX: x, pointerId: 7, button: 0, preventDefault() { this.stopped = true; } }, extra || {});
+    const start = () => { reset(); D._place = () => { placed++; }; placed = 0; rafs = []; window.innerWidth = 1600; };
+
+    start();
+    eq(D._colW(), 272, 'never dragged: 17 % of the window');
+    window.innerWidth = 1000; eq(D._colW(), 240, '...not under 240 px');
+    window.innerWidth = 3000; eq(D._colW(), 340, '...nor over 340 px');
+
+    start();
+    const g = mkGrip(), down = ev(g, 500);
+    D._gripDown(down);
+    eq([down.stopped, g.captured, g.cls.on], [true, 7, true], 'a press on the grip takes the pointer and selects no text');
+    D._gripMove(ev(g, 560)); D._gripMove(ev(g, 628));
+    eq([rafs.length, placed], [1, 0], 'moves are laid out once per frame');
+    frame();
+    eq([D._colW(), placed], [400, 1], 'the list follows the pointer: 272 + 128');
+    D._gripMove(ev(g, 628)); frame();
+    eq(placed, 2, '...frame after frame');
+    eq(store[D.WIDTH_KEY], undefined, '...nothing stored while the drag is on');
+    D._gripUp(ev(g, 628));
+    eq([store[D.WIDTH_KEY], g.captured, g.cls.on, D._colW()], [400, null, undefined, 400], 'let go: the width is stored and the pointer released');
+    D._gripMove(ev(g, 900)); frame();
+    eq(D._colW(), 400, 'a move after letting go changes nothing');
+    D._ownW = undefined;
+    eq(D._colW(), 400, 'the next page load reads the stored width');
+
+    start(); store[D.WIDTH_KEY] = 400;
+    const g2 = mkGrip();
+    D._gripDown(ev(g2, 100)); D._gripMove(ev(g2, 0)); frame();
+    eq(D._colW(), 300, 'dragged left it narrows, from the width it has');
+    D._gripMove(ev(g2, -400)); frame();
+    eq(D._colW(), D.W_MIN, '...but never under the least width');
+    D._gripMove(ev(g2, 3000)); frame();
+    eq(D._colW(), 720, '...nor over 45 % of the window');
+    D._gripUp(ev(g2, 3000));
+    eq(store[D.WIDTH_KEY], 720, 'what is stored is the width it had, inside its limits');
+    window.innerWidth = 1000;
+    eq(D._colW(), 450, 'a narrower window holds a stored width to its own 45 %');
+
+    start(); store[D.WIDTH_KEY] = 400;
+    const g3 = mkGrip();
+    D._gripDown(ev(g3, 100)); D._gripUp(ev(g3, 100));
+    eq([store[D.WIDTH_KEY], D._colW()], [400, 400], 'a click on the grip with no move changes nothing');
+    D._gripDown(ev(g3, 100, { button: 2 }));
+    eq(D._drag, null, 'another mouse button does not drag');
+    placed = 0;
+    D._gripReset();
+    eq([store[D.WIDTH_KEY], D._colW(), placed > 0], [0, 272, true], 'a double click goes back to the automatic width, at once');
+    D._ownW = undefined;
+    eq(D._colW(), 272, '...and stays there on the next page');
+    start();
+    const g4 = mkGrip();
+    D._gripDown(ev(g4, 100)); D._gripUp(ev(g4, 100));
+    eq([store[D.WIDTH_KEY], D._ownW], [undefined, null], 'a click on the grip of a list never dragged leaves it automatic');
+    start(); store[D.WIDTH_KEY] = 'wide';
+    eq(D._colW(), 272, 'a stored width that is no number is ignored');
+    ok(/grip\.addEventListener\('pointerdown', D\._gripDown\)/.test(src) && /grip\.addEventListener\('dblclick', D\._gripReset\)/.test(src) &&
+        /grip\.addEventListener\('pointercancel', D\._gripUp\)/.test(src), 'the grip is wired for a drag, its end and a double click');
+    ok(/#jdv-grip \{[^}]*cursor: col-resize/.test(src), '...and shows the resize pointer');
+    delete global.requestAnimationFrame;
     }
 
     // ---- 23. a query the user changes is not paged through for the issue already open -----------------------

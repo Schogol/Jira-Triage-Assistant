@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name        Jira Triage Assistant
-// @version     3.68.0
+// @version     3.69.0
 // @author      ISD BH Schogol, ISD Tulwar
 // @description Adds a Translate, Assign to GM, Convert to Defect and Close button to Jira, parses Log Files submitted from the EVE client, suggests similar existing defects on bug reports, and (on a defect) lists the open bug reports that best match it, brings back Jira's detail view (the issue list beside the open issue), and reads + translates text you select in screenshot attachments (in-browser OCR)
 // @updateURL   https://github.com/Schogol/Jira-Triage-Assistant/raw/main/JiTA.user.js
@@ -11,8 +11,8 @@
 // @match       https://fenriscreations.atlassian.net/wiki*
 // @match       https://*.cdn.prod.atlassian-dev.net/*
 // @require     https://ajax.googleapis.com/ajax/libs/jquery/3.7.1/jquery.min.js#sha256=/JqT3SQfawRcv/BIHPThkBvs0OEvtFFmqPF/lYI/Cxo=
-// @resource    changelog https://raw.githubusercontent.com/Schogol/Jira-Triage-Assistant/main/CHANGELOG.md?v=3.68.0
-// @resource    settingswindow https://raw.githubusercontent.com/Schogol/Jira-Triage-Assistant/main/settings-window.json?v=3.68.0
+// @resource    changelog https://raw.githubusercontent.com/Schogol/Jira-Triage-Assistant/main/CHANGELOG.md?v=3.69.0
+// @resource    settingswindow https://raw.githubusercontent.com/Schogol/Jira-Triage-Assistant/main/settings-window.json?v=3.69.0
 // @resource    eveplaces https://raw.githubusercontent.com/Schogol/Jira-Triage-Assistant/main/eve-places.json?v=2026-12-06
 // @resource    evetypes https://raw.githubusercontent.com/Schogol/Jira-Triage-Assistant/main/eve-types.json?v=2026-12-06
 // @resource    evemessages https://raw.githubusercontent.com/Schogol/Jira-Triage-Assistant/main/eve-messages.json?v=2026-12-06
@@ -20137,7 +20137,10 @@ JiTA.dv = {
     RUN_DEBOUNCE_MS: 350,           // ticking several boxes in a filter runs one query, not one per box
     RAIL_W: 22,
     BAR_H: 48,
-    FIELDS: ['summary', 'issuetype', 'assignee'],
+    FIELDS: ['summary', 'issuetype', 'assignee', 'status'],
+    WIDTH_KEY: 'jitaDvWidth',       // the list's width in px once it was dragged (nothing stored = the automatic width)
+    W_MIN: 200,                     // a dragged list is never narrower than this...
+    W_MAX_PART: 0.45,               // ...nor wider than this part of the window
     // Offered in the sort menu. Anything else a JQL orders by still shows, under its own name.
     SORTS: [['created', 'Created'], ['updated', 'Updated'], ['priority', 'Priority'], ['status', 'Status'],
         ['key', 'Key'], ['assignee', 'Assignee'], ['summary', 'Summary'], ['rank', 'Rank']],
@@ -20156,7 +20159,7 @@ JiTA.dv = {
     },
 
     _state: null,
-    _issues: [],        // [{ key, summary, type, icon, who, avatar }] in list order
+    _issues: [],        // [{ key, summary, type, icon, who, avatar, status, done }] in list order
     _index: {},         // key -> position in _issues
     _total: null,       // approximate size of the whole query (null = not known yet)
     _token: null,       // nextPageToken of the next page (null = none left)
@@ -20394,6 +20397,14 @@ JiTA.dv = {
         var list = D._el('div'); list.id = 'jdv-list';
         var foot = D._el('div'); foot.id = 'jdv-foot';
         col.appendChild(head); col.appendChild(list); col.appendChild(foot);
+        var grip = D._el('div'); grip.id = 'jdv-grip';
+        grip.title = 'Drag to make the list wider or narrower - double click for the automatic width';
+        grip.addEventListener('pointerdown', D._gripDown);
+        grip.addEventListener('pointermove', D._gripMove);
+        grip.addEventListener('pointerup', D._gripUp);
+        grip.addEventListener('pointercancel', D._gripUp);
+        grip.addEventListener('dblclick', D._gripReset);
+        col.appendChild(grip);
         var rail = D._el('div'); rail.id = 'jdv-rail'; rail.hidden = true;
         var ex = D._btn('jdv-sub jdv-icon', '', D.ICON.right, 'Show the issue list');
         ex.onclick = D._toggleCollapse;
@@ -20470,7 +20481,52 @@ JiTA.dv = {
         return Math.max(0, z);
     },
 
-    _colW: function () { return Math.round(Math.max(240, Math.min(340, (window.innerWidth || 1600) * 0.17))); },
+    // The list's width: the one it was dragged to (kept between pages, and held inside the window as it is now), else a
+    // share of the window. _dragW leads while a drag is on, so the list follows the pointer before anything is stored.
+    _ownW: undefined,   // the stored width, read once (null = none: the automatic width)
+    _dragW: null,
+    _drag: null,        // { x, w, id }: where a drag of the grip started
+    _dragRaf: 0,
+    _colW: function () {
+        var D = JiTA.dv, vw = window.innerWidth || 1600;
+        if (D._ownW === undefined) { var v = gmGet(D.WIDTH_KEY, 0); D._ownW = (typeof v === 'number' && v > 0) ? v : null; }
+        var own = D._dragW != null ? D._dragW : D._ownW;
+        if (own != null) { return Math.round(Math.max(D.W_MIN, Math.min(own, vw * D.W_MAX_PART))); }
+        return Math.round(Math.max(240, Math.min(340, vw * 0.17)));
+    },
+    // The grip on the list's right edge: drag it to set the list's width, double click for the automatic one again.
+    _gripDown: function (e) {
+        var D = JiTA.dv, g = e.currentTarget;
+        if (e.button != null && e.button !== 0) { return; }
+        e.preventDefault();   // no text selected on the way
+        D._drag = { x: e.clientX, w: D._colW(), id: e.pointerId };
+        try { g.setPointerCapture(e.pointerId); } catch (err) { /* not capturable: the moves still come while over the grip */ }
+        g.classList.add('on');
+    },
+    _gripMove: function (e) {
+        var D = JiTA.dv, d = D._drag;
+        if (!d) { return; }
+        D._dragW = d.w + (e.clientX - d.x);
+        if (D._dragRaf) { return; }   // one layout per frame, however many moves arrive
+        D._dragRaf = requestAnimationFrame(function () { D._dragRaf = 0; D._placed = ''; D._place(); });
+    },
+    _gripUp: function (e) {
+        var D = JiTA.dv, d = D._drag, g = e.currentTarget;
+        if (!d) { return; }
+        D._drag = null;
+        try { g.releasePointerCapture(d.id); } catch (err) { /* was not captured */ }
+        g.classList.remove('on');
+        // Stored as it stands, inside its limits. A press with no move (a click, the first half of a double click) stores nothing.
+        if (D._dragW != null) { D._ownW = D._colW(); gmSet(D.WIDTH_KEY, D._ownW); }
+        D._dragW = null;
+        D._placed = ''; D._place();
+    },
+    _gripReset: function () {
+        var D = JiTA.dv;
+        D._drag = null; D._dragW = null; D._ownW = null;
+        gmSet(D.WIDTH_KEY, 0);
+        D._placed = ''; D._place();
+    },
 
     // Lay the bar and the column over the host's box and pad the host by the same amounts.
     _place: function () {
@@ -20557,8 +20613,11 @@ JiTA.dv = {
 
     _map: function (it) {
         var f = (it && it.fields) || {}, t = f.issuetype || {}, a = f.assignee || null, av = (a && a.avatarUrls) || {};
+        var st = f.status || {}, cat = st.statusCategory || {};
+        // done: by the status category, as the cards of the Triage Assistant judge it (a reopened issue keeps its resolution).
         return { key: it.key, summary: f.summary || '', type: t.name || '', icon: t.iconUrl || '',
-            who: a ? (a.displayName || '') : '', avatar: av['24x24'] || av['32x32'] || '' };
+            who: a ? (a.displayName || '') : '', avatar: av['24x24'] || av['32x32'] || '',
+            status: st.name || '', done: cat.key === 'done' };
     },
     _add: function (list) {
         var D = JiTA.dv;
@@ -20840,7 +20899,7 @@ JiTA.dv = {
 
     _card: function (it) {
         var D = JiTA.dv, a = document.createElement('a');
-        a.className = 'jdv-card';
+        a.className = 'jdv-card' + (it.done ? ' done' : '');   // a closed issue: its key struck through, as Jira shows one
         a.href = '/browse/' + it.key;
         a.setAttribute('data-k', it.key);
         a.setAttribute('draggable', 'false');
@@ -20851,7 +20910,9 @@ JiTA.dv = {
             ic.src = it.icon; ic.alt = ''; ic.title = it.type || '';
             meta.appendChild(ic);
         }
-        meta.appendChild(D._el('span', 'jdv-key', it.key));
+        var ke = D._el('span', 'jdv-key', it.key);
+        if (it.status) { ke.title = it.status; }
+        meta.appendChild(ke);
         var av;
         if (it.avatar) { av = D._el('img', 'jdv-av'); av.src = it.avatar; av.alt = ''; }
         else { av = D._el('span', 'jdv-av'); av.innerHTML = D.ICON.nobody; }
@@ -20996,15 +21057,20 @@ JiTA.dv = {
         seg.appendChild(bB); seg.appendChild(bJ);
         bar.appendChild(seg);
         if (s.mode === 'basic') {
-            if (s.scope) {   // what Basic is narrowing: the filter's name, its query on hover
-                var scw = D._el('span', 'jdv-scope');
-                var scb = D._btn('on', s.scope.name || 'JQL query', '', 'Searching within:\n' + s.scope.where + '\n\nClick to show it as JQL');
-                scb.onclick = function () { D._setMode('jql'); };
+            // The list's filter, and the one place to pick another: the name of what Basic is narrowing (its query on
+            // hover), "JQL query" for one typed by hand, "Saved filters" with none. A click lists the starred filters.
+            var scw = D._el('span', 'jdv-scope' + (s.scope ? '' : ' solo'));
+            var scb = D._btn(s.scope ? 'on' : '', s.scope ? (s.scope.name || 'JQL query') : 'Saved filters', D.ICON.down,
+                s.scope ? ('Searching within:\n' + s.scope.where + '\n\nClick to pick another starred filter') : 'Your starred filters');
+            scb.setAttribute('data-f', 'saved');
+            scb.onclick = function () { D._openSaved(scb); };
+            scw.appendChild(scb);
+            if (s.scope) {   // the x: stop narrowing that query
                 var scx = D._btn('on jdv-icon', '', D.ICON.close, 'Stop searching within ' + (s.scope.name ? '"' + s.scope.name + '"' : 'this query'));
                 scx.onclick = D._dropScope;
-                scw.appendChild(scb); scw.appendChild(scx);
-                bar.appendChild(scw);
+                scw.appendChild(scx);
             }
+            bar.appendChild(scw);
             var sw = D._el('div', 'jdv-search');
             sw.insertAdjacentHTML('beforeend', D.ICON.search);
             var inp = D._el('input');
@@ -21041,11 +21107,6 @@ JiTA.dv = {
             go.onclick = function () { D._setJql(ta.value); };
             bar.appendChild(go);
         }
-        bar.appendChild(D._el('span', 'jdv-gap'));
-        var sv = D._btn('jdv-sub', s.filterName || 'Saved filters', D.ICON.down, s.filterName ? ('Starred filter: ' + s.filterName) : 'Your starred filters');
-        sv.setAttribute('data-f', 'saved');
-        sv.onclick = function () { D._openSaved(sv); };
-        bar.appendChild(sv);
         if (D._pop && D._popFor) { D._anchorPop(bar.querySelector('[data-f="' + D._popFor + '"]')); }
     },
 
@@ -21312,8 +21373,11 @@ JiTA.dv = {
             if (!list.length) { pop.appendChild(D._el('div', 'jdv-optmsg', 'No starred filters yet. Star a filter in Jira and it shows up here.')); return; }
             list.sort(function (a, b) { return String(a.name || '').localeCompare(String(b.name || '')); });
             var s = D._load();
+            // Lit by its id: narrowed by the search box or a chip, the list's query is no longer the filter's own. A state
+            // from before filters had an id is told by name and query, as it was.
+            var lit = function (f) { return s.filterId ? s.filterId === String(f.id) : (s.filterName === f.name && s.jql === String(f.jql || '').trim()); };
             list.forEach(function (f) {
-                var it = D._el('div', 'jdv-item' + (s.filterName === f.name && s.jql === String(f.jql || '').trim() ? ' on' : ''), f.name || ('Filter ' + f.id));
+                var it = D._el('div', 'jdv-item' + (lit(f) ? ' on' : ''), f.name || ('Filter ' + f.id));
                 if (f.jql) { it.title = f.jql; }
                 it.onclick = function () {
                     D._closePop();
@@ -21499,6 +21563,8 @@ JiTA.dv = {
             '#jdv-rail { display: flex; flex-direction: column; align-items: center; padding-top: 8px; background: var(--ds-surface-sunken, #F7F8F9);' +
             ' border-right: 1px solid var(--ds-border, #091E4224); }' +
             '#jdv-rail .jdv-btn { width: 20px; padding: 0; }' +
+            '#jdv-grip { position: absolute; top: 0; right: -3px; width: 6px; height: 100%; cursor: col-resize; touch-action: none; }' +
+            '#jdv-grip:hover, #jdv-grip.on { background: var(--ds-border-focused, #388BFF); opacity: .45; }' +
             '#jdv-head { display: flex; align-items: center; gap: 2px; padding: 8px 8px 6px; flex: none; }' +
             '#jdv-list { position: relative; flex: 1 1 auto; overflow-y: auto; padding: 2px 8px 96px; }' +
             '#jdv-foot { flex: none; padding: 6px 8px; text-align: center; font-size: 12px; color: var(--ds-text-subtlest, #626F86);' +
@@ -21517,6 +21583,7 @@ JiTA.dv = {
             '.jdv-meta { display: flex; align-items: center; gap: 6px; margin-top: 6px; }' +
             '.jdv-ti { width: 16px; height: 16px; flex: none; }' +
             '.jdv-key { flex: 1 1 auto; font-size: 12px; color: var(--ds-text-subtle, #44546F); white-space: nowrap; }' +
+            'a.jdv-card.done .jdv-key { text-decoration: line-through; }' +
             '.jdv-av { width: 24px; height: 24px; border-radius: 50%; flex: none; display: inline-flex; }' +
             '.jdv-btn { display: inline-flex; align-items: center; justify-content: center; gap: 4px; height: 32px; padding: 0 10px; margin: 0;' +
             ' border: none; border-radius: 3px; background: var(--ds-background-neutral, #091E420F); color: var(--ds-text, #172B4D);' +
@@ -21539,6 +21606,7 @@ JiTA.dv = {
             '.jdv-scope { display: inline-flex; flex: none; }' +
             '.jdv-scope .jdv-btn { border-radius: 3px 0 0 3px; padding-right: 8px; }' +
             '.jdv-scope .jdv-btn.jdv-icon { width: 28px; padding: 0; border-radius: 0 3px 3px 0; border-left: 1px solid var(--ds-border, #091E4224); }' +
+            '.jdv-scope.solo .jdv-btn { border-radius: 3px; padding-right: 10px; }' +
             '.jdv-search { position: relative; flex: 0 1 220px; min-width: 110px; }' +
             '.jdv-search svg { position: absolute; left: 8px; top: 8px; color: var(--ds-icon-subtle, #626F86); pointer-events: none; }' +
             '.jdv-search input, .jdv-pop input.jdv-q { width: 100%; height: 32px; box-sizing: border-box; padding: 0 8px 0 30px; font: inherit; font-size: 14px;' +
