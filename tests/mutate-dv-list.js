@@ -15,8 +15,8 @@ const muts = [
     ['every issue counts as closed', "done: cat.key === 'done' };", "done: true };"],
     ['the status name is dropped', "status: st.name || '', done:", "status: '', done:"],
     ['a status with no category is not survived', "var st = f.status || {}, cat = st.statusCategory || {};", "var st = f.status || {}, cat = st.statusCategory;"],
-    ['a closed card is not marked', "a.className = 'jdv-card' + (it.done ? ' done' : '');", "a.className = 'jdv-card';"],
-    ['every card is marked closed', "a.className = 'jdv-card' + (it.done ? ' done' : '');", "a.className = 'jdv-card done';"],
+    ['a closed card is not marked', "a.className = 'jdv-card' + (it.done ? ' done' : '') + (it.gone", "a.className = 'jdv-card' + (it.gone"],
+    ['every card is marked closed', "a.className = 'jdv-card' + (it.done ? ' done' : '') + (it.gone", "a.className = 'jdv-card done' + (it.gone"],
     ['the key does not name its status', "if (it.status) { ke.title = it.status; }", "/* mutated */"],
     ['the key is not struck through', "'a.jdv-card.done .jdv-key { text-decoration: line-through; }' +", "'a.jdv-card.done .jdv-key { }' +"],
     // the width

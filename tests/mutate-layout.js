@@ -17,7 +17,7 @@ const LC = 'layout-check.js';
 // (JITA_LAYOUT_ONLY): run with every view, each breakage took 13 s or more, most of it in views it never touches.
 const MEM = 'Members', QC = 'Quality control', CARDS = 'Cards', SET = 'Settings', LDT = 'Lead duties tabs', SETV = 'Settings window',
     PA = 'Player actions', PCARD = 'Player actions, hover card', PJUMP = 'Player actions, rows to lines', PDRAW = 'Player actions, drawn again',
-    SETVH = 'Settings window, highlighted file', ISSUE = 'Issue page', OLDP = 'Issue page as it was', ZF = 'Zendesk first', ZC = 'Zendesk comments', ZR = 'Zendesk room', ZW = 'Zendesk write', ZG = 'Zendesk given up', DV = 'Detail view';
+    SETVH = 'Settings window, highlighted file', ISSUE = 'Issue page', OLDP = 'Issue page as it was', ZF = 'Zendesk first', ZC = 'Zendesk comments', ZR = 'Zendesk room', ZW = 'Zendesk write', ZG = 'Zendesk given up', DV = 'Detail view', DVL = 'Detail view, read again';
 const NEWPAGE = "function jitaNewIssuePage() { return !!document.querySelector('[data-testid=\"work-item-layout.columns\"]'); }";
 const muts = [
     [MEM, 'the note columns are sized by their notes again (v3.49.0)', "'.jita-leadduty-view .ld-mnote { flex: 1 1 0;", "'.jita-leadduty-view .ld-mnote { flex: 1 1 auto;"],
@@ -203,6 +203,19 @@ const muts = [
     [DV, 'the issue is not moved over with a wider list', "root.setProperty('--jdv-w', w + 'px');", "root.setProperty('--jdv-w', (coll ? w : Math.min(w, 240)) + 'px');"],
     [DV, 'the lone Saved filters button keeps the square corner of a filter with an x', "'.jdv-scope.solo .jdv-btn { border-radius: 3px; padding-right: 10px; }' +", "'' +"],
     [DV, 'the list of filters opens away from its button', 'scb.onclick = function () { D._openSaved(scb); };', 'scb.onclick = function () { D._openSaved(bar); };'],
+    [DVL, 'the place on screen is not held when cards come and go above', "if (Math.abs(box.scrollTop - top) > 0.5) { box.scrollTop = top; }", "/* mutated */"],
+    [DVL, 'the place is held the wrong way round', "].offsetTop - marks[i][1];", "].offsetTop + marks[i][1];"],
+    [DVL, 'the browser\'s own scroll anchoring is left on', "overflow-y: auto; overflow-anchor: none; padding: 2px 8px 96px;", "overflow-y: auto; padding: 2px 8px 96px;"],
+    [DVL, 'every card is made anew at a read', "if (!el || el._jdvSig !== D._sig(it)) { el = D._card(it); }", "el = D._card(it);"],
+    [DVL, 'a changed issue keeps its old card', "if (!el || el._jdvSig !== D._sig(it)) { el = D._card(it); }", "if (!el) { el = D._card(it); }"],
+    [DVL, 'cards that left the list stay', "while (box.children.length > D._issues.length) { box.removeChild(box.children[box.children.length - 1]); }", "/* mutated */"],
+    [DVL, 'the issue being read goes with the others', "if (act && oldIdx[act] != null && at[act] == null) {", "if (false) {"],
+    [DVL, 'the kept card is not dimmed', "'a.jdv-card.gone { opacity: .55; }' +", "'' +"],
+    [DVL, 'the kept card does not say why', "if (it.gone) { a.title = 'No longer in this list'; }", "/* mutated */"],
+    [DVL, 'the footer counts the kept issue', "{ if (!D._issues[i].kept) { n++; } }   // not the one the search no longer lists", "{ n++; }"],
+    [DVL, 'a search that lags turns a closed issue back', "if (t && now - t.at < D.LIVE_TRUST_MS) { fresh[i] = D._copyOf(t.it); }", "/* mutated */"],
+    [DVL, 'the status on the page is believed at first sight', "left = D.LIVE_SURE_MS - (Date.now() - since);", "left = 0;"],
+    [DVL, 'the list is not set to read itself again', "D._run(false);\n        }\n        D._liveArm(D.LIVE_MS);\n    },", "D._run(false);\n        }\n    },"],
     [ZC, 'the Settings switch turned does not look at the page', '                if (!JITA_NO_JIRA_UI) { JiTA.zdsplit.sync(); }\n', ''],
     [ZC, 'no number of comments in the heading', "        pane.querySelector('.jzc-n').textContent = String(c.total);\n", ''],
     [ZC, 'who wrote a comment is not drawn', '            who.textContent = one.who;\n', ''],
@@ -236,7 +249,7 @@ function check(text, views) {
 // go, the costliest first, each to the shard that costs least so far. A view costs a run of it (COST, in seconds, as
 // JITA_LAYOUT_TIMES=1 layout-check.js measured it with Edge, the browser's start included; 3 for a view not in it) for
 // each of its breakages and once for the control.
-const COST = { [MEM]: 1.2, [QC]: 1.2, [CARDS]: 1.1, [SET]: 1.1, [LDT]: 3.3, [SETV]: 2.5, [PA]: 3.2, [PCARD]: 1.5, [PJUMP]: 3.8, [PDRAW]: 6.7, [SETVH]: 1.0, [ISSUE]: 2.4, [OLDP]: 1.4, [ZF]: 4.8, [ZC]: 2.3, [ZR]: 3.9, [ZW]: 4.3, [ZG]: 3.5, [DV]: 1.6 };
+const COST = { [MEM]: 1.2, [QC]: 1.2, [CARDS]: 1.1, [SET]: 1.1, [LDT]: 3.3, [SETV]: 2.5, [PA]: 3.2, [PCARD]: 1.5, [PJUMP]: 3.8, [PDRAW]: 6.7, [SETVH]: 1.0, [ISSUE]: 2.4, [OLDP]: 1.4, [ZF]: 4.8, [ZC]: 2.3, [ZR]: 3.9, [ZW]: 4.3, [ZG]: 3.5, [DV]: 1.6, [DVL]: 3.3 };
 const SHARD = /^(\d+)\/(\d+)$/.exec(process.env.JITA_BREAK_SHARD || '0/1'), K = SHARD ? +SHARD[1] : 0, N = SHARD ? +SHARD[2] : 0;
 if (!SHARD || N < 1 || K >= N) { console.log('JITA_BREAK_SHARD must be k/n with 0 <= k < n, not ' + process.env.JITA_BREAK_SHARD); process.exit(2); }
 const byView = {}, shardOf = {}, load = new Array(N).fill(0);

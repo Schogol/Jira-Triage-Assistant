@@ -14,6 +14,13 @@ with JiTA.changelog.parse; tests/changelog-check.js fails the build on any line 
 node tests/release.js patch --fix "..." (or minor --feature "...") does the first three: see tests/README.md.
 -->
 
+## 3.70.0 (2026-12-19)
+
+### New features
+
+- The detail view's list keeps itself up to date: about once a minute, and when you come back to the tab, reports someone else took or closed leave it and new ones appear, without the list jumping.
+- A report you close, attach, convert or hand to the GMs is struck through in the list at once. The report you are reading stays in the list, dimmed, until you move on.
+
 ## 3.69.0 (2026-12-19)
 
 ### New features

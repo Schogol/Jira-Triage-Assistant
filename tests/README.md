@@ -176,6 +176,11 @@ is, and when they go one above the other), "Zendesk write" (Write a comment or R
 "Detail view" mounts the list beside the made-up issue, Jira's search and starred filters answered from memory: the key
 of a closed issue struck through, the list's edge dragged with real pointer events (wider, held at its limits, the issue
 moved over, a double click back to automatic) and the bar's one filter button with its list of filters under it.
+"Detail view, read again" makes that list long enough to scroll and changes Jira's answers under it: read again, the card
+first on screen stays where it is while cards leave and come above it, cards that show the same stay the elements they
+were, the issue being read stays (dimmed) though the query no longer holds it, the open issue shown closed on the page
+has its card struck through, and so has an issue closed by an action, before and after a search that still calls it
+open.
 They wait a set time for each step and then measure, so a breakage that keeps a step from happening costs no timeout.
 `browser.js` drives the browser over the DevTools
 protocol with Node's own WebSocket (Node 22 or later, no npm package); jQuery comes from the script's `@require`,
