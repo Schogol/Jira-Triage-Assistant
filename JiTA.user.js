@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name        Jira Triage Assistant
-// @version     3.69.0
+// @version     3.70.0
 // @author      ISD BH Schogol, ISD Tulwar
 // @description Adds a Translate, Assign to GM, Convert to Defect and Close button to Jira, parses Log Files submitted from the EVE client, suggests similar existing defects on bug reports, and (on a defect) lists the open bug reports that best match it, brings back Jira's detail view (the issue list beside the open issue), and reads + translates text you select in screenshot attachments (in-browser OCR)
 // @updateURL   https://github.com/Schogol/Jira-Triage-Assistant/raw/main/JiTA.user.js
@@ -11,8 +11,8 @@
 // @match       https://fenriscreations.atlassian.net/wiki*
 // @match       https://*.cdn.prod.atlassian-dev.net/*
 // @require     https://ajax.googleapis.com/ajax/libs/jquery/3.7.1/jquery.min.js#sha256=/JqT3SQfawRcv/BIHPThkBvs0OEvtFFmqPF/lYI/Cxo=
-// @resource    changelog https://raw.githubusercontent.com/Schogol/Jira-Triage-Assistant/main/CHANGELOG.md?v=3.69.0
-// @resource    settingswindow https://raw.githubusercontent.com/Schogol/Jira-Triage-Assistant/main/settings-window.json?v=3.69.0
+// @resource    changelog https://raw.githubusercontent.com/Schogol/Jira-Triage-Assistant/main/CHANGELOG.md?v=3.70.0
+// @resource    settingswindow https://raw.githubusercontent.com/Schogol/Jira-Triage-Assistant/main/settings-window.json?v=3.70.0
 // @resource    eveplaces https://raw.githubusercontent.com/Schogol/Jira-Triage-Assistant/main/eve-places.json?v=2026-12-06
 // @resource    evetypes https://raw.githubusercontent.com/Schogol/Jira-Triage-Assistant/main/eve-types.json?v=2026-12-06
 // @resource    evemessages https://raw.githubusercontent.com/Schogol/Jira-Triage-Assistant/main/eve-messages.json?v=2026-12-06
@@ -1007,6 +1007,7 @@ var JITA_NAV_GIVEUP_MS = 30000;    // ...and how long an issue still loading is 
 var JITA_NAV_NOTE_KEY = 'jitaNavFell';   // sessionStorage: why jitaOpenIssue fell back to a page load, said after it
 function jitaRefreshIssueView() {
     try { document.dispatchEvent(new CustomEvent(JITA_REFRESH_EVENT)); } catch (e) { /* the caller's fallback */ }
+    try { JiTA.dv.changed(jitaCurrentKey()); } catch (e2) { /* the detail view's list is not up */ }   // its card in the list follows
 }
 // jitaRefreshIssueView, then the page watched: `shown()` is looked at every JITA_REFRESH_STEP_MS, and `missed()` runs when
 // it is still false JITA_REFRESH_MS later (a Jira that no longer hears the event), unless `key` is no longer the issue
@@ -9073,6 +9074,8 @@ JiTA.sync = {
     // has dropped its indexes, so a caller that ranks again right after gets the list without the removed report.
     _ebrRemoved: function (keys, fromRemote) {
         JiTA.rank._dirtyEbr = true;
+        // The detail view's list holds them too, perhaps: their cards show it at once, in this tab and the others.
+        try { JiTA.dv.changed(keys); } catch (e) { /* the list is not up */ }
         if (fromRemote) { return Promise.resolve(); }
         var note = { keys: keys || [], ts: Date.now(), tabId: JiTA.sched.tabId };
         return JiTA.sync._invalidateWorker().then(function () { gmSet('sdEbrRemoved', note); });
@@ -20141,6 +20144,15 @@ JiTA.dv = {
     WIDTH_KEY: 'jitaDvWidth',       // the list's width in px once it was dragged (nothing stored = the automatic width)
     W_MIN: 200,                     // a dragged list is never narrower than this...
     W_MAX_PART: 0.45,               // ...nor wider than this part of the window
+    LIVE_MS: 60 * 1000,             // the list is read again this often while its tab is looked at (_refresh)
+    LIVE_BACK_MS: 20 * 1000,        // back on the tab: read again at once when the last read is older than this
+    LIVE_AFTER_MS: 2000,            // an issue of the list was changed here: Jira's search needs a moment to know
+    LIVE_TRUST_MS: 30 * 1000,       // how long an issue read by itself outranks what the search says of it (the search lags)
+    LIVE_PAGE: 100,                 // a refresh reads pages of this size...
+    LIVE_ASKS: 6,                   // ...and no more of them than this (Jira may hand out smaller pages than asked for)
+    LIVE_MAX: 300,                  // a list loaded deeper than this is not read again by itself (the Refresh button does)
+    LIVE_SINGLE: 3,                 // up to this many issues changed at once are each read by themselves (changed)
+    LIVE_SURE_MS: 700,              // a status on screen that differs from the card's is believed after reading so this long
     // Offered in the sort menu. Anything else a JQL orders by still shows, under its own name.
     SORTS: [['created', 'Created'], ['updated', 'Updated'], ['priority', 'Priority'], ['status', 'Status'],
         ['key', 'Key'], ['assignee', 'Assignee'], ['summary', 'Summary'], ['rank', 'Rank']],
@@ -20188,6 +20200,14 @@ JiTA.dv = {
     _pop: null,         // the open popover element (one at a time)
     _popFor: null,      // what it belongs to: a filter field, 'sort' or 'saved'
     _optCache: {},
+    _liveTimer: null,
+    _refreshing: null,  // { p }: the refresh in flight (one at a time; a new query drops it)
+    _readAt: 0,         // when the list was last read from Jira, page one or a refresh
+    _touched: {},       // key -> { it, at }: issues read by themselves a moment ago (changed)
+    _touchSeq: {},      // key -> the number of its latest read: an older answer coming late is dropped
+    _openSeen: null,    // { key, status, at }: the status the issue on screen shows against its card, and since when (_watchOpen)
+    _openTold: {},      // key -> the status on screen its card was last read again for
+    _openTimer: null,
 
     // ---- query text -------------------------------------------------------------------------------------------
     // A JQL string literal. Everything user-picked goes through here, so a status or a name with a quote in it
@@ -20357,6 +20377,7 @@ JiTA.dv = {
         D._syncFromLocation();
         D._renderCrumbNav();
         D._markSidebar();
+        D._watchOpen();
     },
 
     // Synchronous path from the observer: Jira replaced the layout we pad, so re-pad THIS tick rather than
@@ -20384,6 +20405,9 @@ JiTA.dv = {
         clearTimeout(D._navTimer);
         clearTimeout(D._stepTimer);
         D._stepTimer = null;
+        D._liveStop();
+        D._refreshing = null;
+        clearTimeout(D._openTimer); D._openTimer = null; D._openSeen = null;
     },
 
     _mount: function () {
@@ -20422,6 +20446,7 @@ JiTA.dv = {
         var s = D._load();
         if (D._runJql === s.jql && D._issues.length && Date.now() - D._runAt < D.CACHE_MAX_MS) {
             D._renderList(); D._renderFoot();   // back on an issue page in the same tab: the list is still in memory
+            D._liveArm(Math.max(0, D.LIVE_MS - (Date.now() - D._readAt)));   // ...and read again when its minute is up
             return;
         }
         var c = gmGet(D.CACHE_KEY, null);
@@ -20433,6 +20458,7 @@ JiTA.dv = {
         } else {
             D._run(false);
         }
+        D._liveArm(D.LIVE_MS);
     },
 
     _adopt: function (host) {
@@ -20567,7 +20593,7 @@ JiTA.dv = {
         D._place();
         D._renderCrumbNav();
         D._markSidebar();
-        if (!s.collapsed) { D._syncActive(true); }
+        if (!s.collapsed) { D._syncActive(true); D._onVisible(); }   // shown again: read again if it has been a while
     },
 
     _bindGlobal: function () {
@@ -20580,6 +20606,7 @@ JiTA.dv = {
         window.addEventListener('click', D._onLinkClick, true);      // window capture: a sidebar filter is ours before Jira's router sees it
         window.addEventListener('popstate', function () { setTimeout(function () { try { D.ensure(); } catch (e) { /* ignore */ } }, 0); });
         window.addEventListener('resize', function () { try { D._place(); } catch (e) { /* ignore */ } });
+        document.addEventListener('visibilitychange', function () { try { D._onVisible(); } catch (e) { /* ignore */ } });
     },
 
     // ---- fetching ---------------------------------------------------------------------------------------------
@@ -20641,7 +20668,8 @@ JiTA.dv = {
     _run: function (quiet, edited) {
         var D = JiTA.dv, s = D._load(), gen = ++D._gen;
         clearTimeout(D._runTimer); D._runTimer = null;
-        D._runJql = s.jql; D._runAt = Date.now();
+        D._runJql = s.jql; D._runAt = D._readAt = Date.now();
+        D._refreshing = null;   // a refresh of the list before is dropped: its answers belong to an older query
         D._token = null; D._more = false; D._pages = 0; D._loading = null; D._error = null; D._total = null;
         D._seekTag = (edited && D._activeKey) ? gen + ':' + D._activeKey : null;   // as if already looked for
         if (!quiet) { D._issues = []; D._index = {}; }
@@ -20660,6 +20688,8 @@ JiTA.dv = {
     _page: function (gen) {
         var D = JiTA.dv;
         if (gen !== D._gen) { return Promise.resolve(); }
+        // A refresh is reading the list again: the next page is asked for once it is in, with the token it brings.
+        if (D._refreshing) { return D._refreshing.p.then(function () { return D._page(gen); }); }
         if (D._loading) { return D._loading; }
         if (D._pages > 0 && !D._token) { return Promise.resolve(); }   // nothing left to load
         var body = { jql: D._runJql, fields: D.FIELDS, maxResults: D.PAGE_SIZE };
@@ -20743,11 +20773,230 @@ JiTA.dv = {
     _saveCache: function () {
         var D = JiTA.dv;
         if (!D._issues.length) { return; }
-        gmSet(D.CACHE_KEY, { jql: D._runJql, at: Date.now(), total: D._total, issues: D._issues.slice(0, D.CACHE_ISSUES) });
+        var keep = D._issues.filter(function (it) { return !it.kept; }).slice(0, D.CACHE_ISSUES);   // not the one the search no longer lists
+        if (!keep.length) { return; }
+        gmSet(D.CACHE_KEY, { jql: D._runJql, at: Date.now(), total: D._total, issues: keep });
     },
     _cacheOk: function (c, jql) {
         return !!(c && c.jql === jql && Array.isArray(c.issues) && c.issues.length && typeof c.at === 'number' &&
             Date.now() - c.at < JiTA.dv.CACHE_MAX_MS);
+    },
+
+    // ---- the list kept live -----------------------------------------------------------------------------------
+    // While its tab is looked at the list is read again every LIVE_MS, quietly: an issue someone else took or closed
+    // leaves it, a new one appears, and nothing else on screen moves (_patchList). The issue being read stays even
+    // when it has left the list, dimmed, until the reader has moved on. A hidden tab and a list folded away ask
+    // nothing; coming back reads at once when the last read is old.
+    _liveArm: function (ms) {
+        var D = JiTA.dv;
+        clearTimeout(D._liveTimer);
+        D._liveTimer = setTimeout(D._liveTick, ms);
+    },
+    _liveStop: function () {
+        var D = JiTA.dv;
+        clearTimeout(D._liveTimer);
+        D._liveTimer = null;
+    },
+    // Whether anyone is looking: the tab is on screen and the list is open.
+    _seen: function () { return document.visibilityState !== 'hidden' && !JiTA.dv._collapsed(); },
+    _liveTick: function () {
+        var D = JiTA.dv;
+        D._liveTimer = null;
+        if (!D._mounted) { return; }
+        D._liveArm(D.LIVE_MS);
+        if (!D._seen()) { return; }
+        D._watchOpen();
+        D._refresh();
+    },
+    _onVisible: function () {
+        var D = JiTA.dv;
+        if (!D._mounted || !D._seen() || Date.now() - D._readAt < D.LIVE_BACK_MS) { return; }
+        D._liveArm(D.LIVE_MS);
+        D._refresh();
+    },
+    _copyOf: function (it) {
+        var o = {};
+        for (var k in it) { if (Object.prototype.hasOwnProperty.call(it, k)) { o[k] = it[k]; } }
+        return o;
+    },
+
+    // Read the list again, as deep as it is loaded, and swap it in once all of it has arrived. Resolves true when it
+    // did. Never while a page is loading or the grip is dragged, never for a query that failed or has not answered
+    // yet, and not for a list loaded deeper than LIVE_MAX. A query changed meanwhile drops it (_run), so does leaving.
+    _refresh: function () {
+        var D = JiTA.dv, gen = D._gen;
+        if (!D._mounted || D._refreshing || D._loading || D._drag || D._pages === 0 || D._error) { return Promise.resolve(false); }
+        var want = 0;
+        for (var i = 0; i < D._issues.length; i++) { if (!D._issues[i].kept) { want++; } }   // not the one only kept for its reader
+        if (want > D.LIVE_MAX) { return Promise.resolve(false); }
+        want = Math.max(want, D.PAGE_SIZE);   // an empty list is asked about as well: an issue may have come
+        var run = { p: null }, fresh = [], seen = {}, token = null, asked = 0;
+        var next = function () {
+            // no more than is missing: the list stays as deep as it was, and what lies below is still paged in on scrolling
+            var body = { jql: D._runJql, fields: D.FIELDS, maxResults: Math.min(D.LIVE_PAGE, want - fresh.length) };
+            if (token) { body.nextPageToken = token; }
+            asked++;
+            return D._post('/rest/api/3/search/jql', body).then(function (d) {
+                if (D._refreshing !== run) { return false; }   // dropped meanwhile: a new query (_run), or the list left the page
+                ((d && d.issues) || []).forEach(function (raw) {
+                    var it = D._map(raw);
+                    if (it.key && !seen[it.key]) { seen[it.key] = true; fresh.push(it); }
+                });
+                token = (d && d.nextPageToken) || null;
+                if (token && fresh.length < want && asked < D.LIVE_ASKS) { return next(); }
+                D._merge(fresh, token);
+                D._count(gen);
+                return true;
+            });
+        };
+        var end = function (v) { if (D._refreshing === run) { D._refreshing = null; } return v; };
+        D._refreshing = run;
+        run.p = next().then(end, function () { return end(false); });   // Jira did not answer: the list stays as it is
+        return run.p;
+    },
+
+    // The list as a refresh found it becomes the list on screen.
+    _merge: function (fresh, token) {
+        var D = JiTA.dv, old = D._issues, oldIdx = D._index, act = D._activeKey, now = Date.now(), at = {}, i;
+        // An issue read by itself a moment ago is as that read found it: the search tells the old story for a while yet.
+        for (i = 0; i < fresh.length; i++) {
+            var t = D._touched[fresh[i].key];
+            if (t && now - t.at < D.LIVE_TRUST_MS) { fresh[i] = D._copyOf(t.it); }
+            at[fresh[i].key] = i;
+        }
+        Object.keys(D._touched).forEach(function (k) { if (now - D._touched[k].at >= D.LIVE_TRUST_MS) { delete D._touched[k]; } });
+        // The issue being read stays though it has left the list, after the nearest issue before it that is still there,
+        // so Up and Down go on from where the reader is. It goes with the first refresh after they have moved on.
+        // kept = listed only for its reader: it counts for nothing (depth, footer, cache). gone = dimmed as "no longer in
+        // this list", and only when that is sure: the whole list was read, or Jira says so (_left).
+        var ghost = null, isNew = false;
+        if (act && oldIdx[act] != null && at[act] == null) {
+            ghost = D._copyOf(old[oldIdx[act]]);
+            isNew = !ghost.gone;
+            ghost.kept = true;
+            if (!token) { ghost.gone = true; }
+            var pos = 0;
+            for (i = oldIdx[act] - 1; i >= 0; i--) { if (at[old[i].key] != null) { pos = at[old[i].key] + 1; break; } }
+            fresh.splice(pos, 0, ghost);
+        }
+        D._issues = fresh;
+        D._reindex();
+        D._token = token; D._more = !!token;
+        D._readAt = now;
+        D._patchList();
+        D._renderFoot();
+        D._saveCache();
+        if (isNew) { D._left(act, !!token); }
+    },
+
+    // The issue being read was not in the list as just read. Its card is read again by itself, which shows why: closed
+    // (its key struck through) or somebody else's now (their picture). Where the list goes on below what was read
+    // (ask), it may only have moved down there, so Jira is asked whether the query still holds it before it is dimmed.
+    _left: function (key, ask) {
+        var D = JiTA.dv, gen = D._gen;
+        D._touch(key);
+        if (!ask) { return Promise.resolve(true); }
+        var where = D._splitOrder(D._runJql).where;
+        return D._post('/rest/api/3/search/approximate-count', { jql: '(' + where + ') AND key = ' + D._q(key) }).then(function (d) {
+            var i = D._index[key];
+            if (gen !== D._gen || i == null || !d || d.count !== 0) { return false; }
+            D._issues[i].gone = true;
+            D._patchList();
+            return true;
+        }, function () { return false; });   // a key the query cannot be asked about: left as it is
+    },
+
+    // What a card shows of its issue: two issues with the same one are drawn the same.
+    _sig: function (it) { return JSON.stringify([it.summary, it.type, it.icon, it.who, it.avatar, it.status, !!it.done, !!it.gone]); },
+
+    // Draw the list as _issues has it now, touching only what changed: a card that shows the same stays the element it
+    // is (no flicker, no picture loaded again), and what the reader is looking at keeps its place on screen.
+    _patchList: function () {
+        var D = JiTA.dv, box = document.getElementById('jdv-list');
+        if (!box) { return; }
+        if (!D._issues.length) { D._renderList(); return; }
+        var have = {}, marks = [], kids = box.children, i, el, k;
+        for (i = 0; i < kids.length; i++) {
+            el = kids[i];
+            k = el.getAttribute ? el.getAttribute('data-k') : null;
+            if (!k) { continue; }
+            have[k] = el;
+            // from the first card on screen downwards: where each stood, so the first of them still there keeps its place
+            if (marks.length < 40 && (marks.length || el.offsetTop + el.offsetHeight > box.scrollTop)) { marks.push([k, el.offsetTop - box.scrollTop]); }
+        }
+        for (i = 0; i < D._issues.length; i++) {
+            var it = D._issues[i];
+            el = have[it.key];
+            if (!el || el._jdvSig !== D._sig(it)) { el = D._card(it); }
+            if (box.children[i] !== el) { box.insertBefore(el, box.children[i] || null); }
+        }
+        while (box.children.length > D._issues.length) { box.removeChild(box.children[box.children.length - 1]); }   // the ones gone, and a message
+        for (i = 0; i < marks.length; i++) {
+            if (D._index[marks[i][0]] == null) { continue; }
+            var top = box.children[D._index[marks[i][0]]].offsetTop - marks[i][1];
+            if (Math.abs(box.scrollTop - top) > 0.5) { box.scrollTop = top; }
+            break;
+        }
+        D._syncActive(false);
+    },
+
+    // One issue of the list read by itself, at once, and its card drawn again: the answer is the issue as it is now,
+    // where the search may need seconds to hear of a change. Resolves true when the card was brought up to date.
+    _touch: function (key) {
+        var D = JiTA.dv, gen = D._gen;
+        if (!D._mounted || D._index[key] == null) { return Promise.resolve(false); }
+        var seq = D._touchSeq[key] = (D._touchSeq[key] || 0) + 1;
+        return D._get('/rest/api/3/issue/' + encodeURIComponent(key) + '?fields=' + D.FIELDS.join(',')).then(function (d) {
+            var i = D._index[key];
+            // another query since, a newer read of it under way, no longer listed, or moved to another key
+            if (gen !== D._gen || D._touchSeq[key] !== seq || i == null || !d || d.key !== key) { return false; }
+            var it = D._map(d), mine = D._copyOf(it);
+            D._touched[key] = { it: it, at: Date.now() };
+            if (D._issues[i].kept) { mine.kept = true; }
+            if (D._issues[i].gone) { mine.gone = true; }
+            D._issues[i] = mine;
+            D._patchList();
+            D._saveCache();
+            return true;
+        }, function () { return false; });
+    },
+
+    // An issue was changed (closed, attached, converted, handed to the GMs), here or in another tab: its card shows it
+    // at once, and the list is read again a moment later, when Jira's search knows too. One key or several. Nothing to
+    // do for issues the list does not hold; a tab nobody is looking at asks nothing and reads the list on coming back;
+    // more than LIVE_SINGLE at once are left to that one read of the list. Never throws: the actions that call it go on
+    // whatever becomes of the list.
+    changed: function (key) {
+        var D = JiTA.dv;
+        try {
+            if (!D._mounted) { return Promise.resolve(false); }
+            var mine = [].concat(key).filter(function (k, i, all) { return D._index[k] != null && all.indexOf(k) === i; });
+            if (!mine.length) { return Promise.resolve(false); }
+            if (!D._seen()) { D._readAt = 0; return Promise.resolve(false); }
+            D._liveArm(D.LIVE_AFTER_MS);
+            if (mine.length > D.LIVE_SINGLE) { return Promise.resolve(false); }
+            return Promise.all(mine.map(D._touch)).then(function (r) { return r.indexOf(true) >= 0; });
+        } catch (e) { return Promise.resolve(false); }
+    },
+
+    // The issue on screen shows another status than its card in the list: closed here (the Close button, Jira's own
+    // status menu), attached, or changed by somebody else before it was opened. Its card follows. Told by the status
+    // lozenge, looked at whenever the page changes and at every tick, and believed only once it has read the same for
+    // LIVE_SURE_MS: a page going from one issue to the next may show the last one's status for a moment. Once per issue
+    // and status, so a status Jira words differently on the page than in its answers costs one read and no more.
+    _watchOpen: function () {
+        var D = JiTA.dv, was = D._openSeen;
+        D._openSeen = null;
+        clearTimeout(D._openTimer); D._openTimer = null;
+        if (!D._seen()) { return; }
+        var key = D._crumbKey(), st = jitaStatusText(), i = key ? D._index[key] : null;
+        if (!st || i == null || key !== D._locKey()) { return; }   // between two issues, not in the list, or no status shown
+        var card = D._issues[i].status;
+        if (!card || card.toLowerCase() === st.toLowerCase() || D._openTold[key] === st) { return; }
+        var since = (was && was.key === key && was.status === st) ? was.at : Date.now(), left = D.LIVE_SURE_MS - (Date.now() - since);
+        if (left <= 0) { D._openTold[key] = st; D.changed(key); return; }
+        D._openSeen = { key: key, status: st, at: since };
+        D._openTimer = setTimeout(D._watchOpen, Math.max(50, left));
     },
 
     // ---- moving between issues --------------------------------------------------------------------------------
@@ -20899,7 +21148,9 @@ JiTA.dv = {
 
     _card: function (it) {
         var D = JiTA.dv, a = document.createElement('a');
-        a.className = 'jdv-card' + (it.done ? ' done' : '');   // a closed issue: its key struck through, as Jira shows one
+        a.className = 'jdv-card' + (it.done ? ' done' : '') + (it.gone ? ' gone' : '');   // closed: its key struck through, as Jira shows one
+        a._jdvSig = D._sig(it);   // what it shows, so a refresh leaves an unchanged card alone (_patchList)
+        if (it.gone) { a.title = 'No longer in this list'; }
         a.href = '/browse/' + it.key;
         a.setAttribute('data-k', it.key);
         a.setAttribute('draggable', 'false');
@@ -20967,7 +21218,8 @@ JiTA.dv = {
     _renderFoot: function () {
         var D = JiTA.dv, f = document.getElementById('jdv-foot');
         if (!f) { return; }
-        var n = D._issues.length, t = '';
+        var n = 0, t = '';
+        for (var i = 0; i < D._issues.length; i++) { if (!D._issues[i].kept) { n++; } }   // not the one the search no longer lists
         if (n) {
             t = (D._total != null && D._total >= n) ? (n + ' of ' + D._total) : (n + (D._more ? '+' : '') + (n === 1 ? ' issue' : ' issues'));
             if (D._loading) { t += ' · loading…'; }
@@ -21566,7 +21818,8 @@ JiTA.dv = {
             '#jdv-grip { position: absolute; top: 0; right: -3px; width: 6px; height: 100%; cursor: col-resize; touch-action: none; }' +
             '#jdv-grip:hover, #jdv-grip.on { background: var(--ds-border-focused, #388BFF); opacity: .45; }' +
             '#jdv-head { display: flex; align-items: center; gap: 2px; padding: 8px 8px 6px; flex: none; }' +
-            '#jdv-list { position: relative; flex: 1 1 auto; overflow-y: auto; padding: 2px 8px 96px; }' +
+            // overflow-anchor: the place is held by _patchList alone, the same in every browser
+            '#jdv-list { position: relative; flex: 1 1 auto; overflow-y: auto; overflow-anchor: none; padding: 2px 8px 96px; }' +
             '#jdv-foot { flex: none; padding: 6px 8px; text-align: center; font-size: 12px; color: var(--ds-text-subtlest, #626F86);' +
             ' border-top: 1px solid var(--ds-border, #091E4224); }' +
             '.jdv-gap { flex: 1 1 auto; }' +
@@ -21584,6 +21837,7 @@ JiTA.dv = {
             '.jdv-ti { width: 16px; height: 16px; flex: none; }' +
             '.jdv-key { flex: 1 1 auto; font-size: 12px; color: var(--ds-text-subtle, #44546F); white-space: nowrap; }' +
             'a.jdv-card.done .jdv-key { text-decoration: line-through; }' +
+            'a.jdv-card.gone { opacity: .55; }' +
             '.jdv-av { width: 24px; height: 24px; border-radius: 50%; flex: none; display: inline-flex; }' +
             '.jdv-btn { display: inline-flex; align-items: center; justify-content: center; gap: 4px; height: 32px; padding: 0 10px; margin: 0;' +
             ' border: none; border-radius: 3px; background: var(--ds-background-neutral, #091E420F); color: var(--ds-text, #172B4D);' +
