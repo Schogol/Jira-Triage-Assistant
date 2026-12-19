@@ -39,7 +39,7 @@ global.JiTA = {
     embed: { WARM_WAIT_MS: 1500 },
     rank: { CAND: 50 },
     trend: { badge: () => null, AFTER_FIX_MIN: 2 },
-    ui: { _showTip: () => {}, _hideTip: () => {} },
+    ui: { _tipFor: () => {}, _hideTip: () => {} },
     util: {}
 };
 Object.assign(JiTA.util, eval('({' + member('    isResolved: function (status, resolution) {') + shu('isClosedStatus') +

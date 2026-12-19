@@ -19,8 +19,10 @@ const muts = [
     [H, 'a scan started does not stop the render in flight', "        D._renderGen++;   // a render still checking links would paint the old scan over \"Scanning\"\n", ''],
     [H, 'the links step paints whatever render it is', "                if (!cur()) { return; }   // closed, or a newer render or scan since\n                var fresh = [],", "                if (!document.getElementById('jd-body')) { return; }\n                var fresh = [],"],
     // ---- the hover card ----
-    [H, 'a hover card comes after the mouse left', "                                if (D._hovered !== self) { return; }   // the mouse left before the read came back: the card would stay\n", ''],
-    [H, 'leaving a row is never noted', "if (D._hovered === this) { D._hovered = null; } JiTA.ui._hideTip();", 'JiTA.ui._hideTip();'],
+    [H, 'the hover card without the description', "description: (rec && rec.description) || '', created: (rec && rec.created) || null }, meta: st };", "description: '', created: (rec && rec.created) || null }, meta: st };"],
+    [H, 'the hover card without the date', "description: (rec && rec.description) || '', created: (rec && rec.created) || null }, meta: st };", "description: (rec && rec.description) || '', created: null }, meta: st };"],
+    [H, 'the hover card of another defect', "return { r: { key: k, summary: m.summary || (rec && rec.summary) || ''", "return { r: { key: '', summary: m.summary || (rec && rec.summary) || ''"],
+    [H, 'a failed read shows an empty card', "created: (rec && rec.created) || null }, meta: st };\n                            });\n", "created: (rec && rec.created) || null }, meta: st };\n                            }, function () { return { r: { key: k }, meta: st }; });\n"],
     // ---- the scan time ----
     [H, 'the scan time is UTC again', '        var when = D._scannedAt(D._last.computedAt);', "        var when = String(D._last.computedAt || '').replace('T', ' ').slice(0, 16);"],
     [H, 'the scan time in UTC hours', "p2(t.getHours()) + ':' + p2(t.getMinutes());", "p2(t.getUTCHours()) + ':' + p2(t.getMinutes());"],

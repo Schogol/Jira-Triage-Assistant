@@ -14,6 +14,13 @@ with JiTA.changelog.parse; tests/changelog-check.js fails the build on any line 
 node tests/release.js patch --fix "..." (or minor --feature "...") does the first three: see tests/README.md.
 -->
 
+## 3.71.0 (2026-12-19)
+
+### New features
+
+- Hover cards no longer get in the way: one comes a moment after the pointer rests on a row, lets the pointer through, and goes when you leave the row. In the Triage Assistant it stands left of the whole panel.
+- Click a row to pin its hover card: it stays, can be scrolled, and carries the row's buttons (Attach and so on) and its key as a link. Esc, a click elsewhere or on the same row lets go. In every list with such cards.
+
 ## 3.70.0 (2026-12-19)
 
 ### New features

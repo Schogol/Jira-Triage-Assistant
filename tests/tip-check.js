@@ -104,8 +104,8 @@ function fake() {
     return n;
 }
 let lastTip = null;
-async function late(detach, box, cache) {
-    const tip = fake(), placed = [];
+async function late(detach, box, cache, home) {
+    const tip = fake(), placed = [], row = { isConnected: true };
     lastTip = tip;
     let land = () => {};
     global.document = { body: {} };
@@ -115,9 +115,9 @@ async function late(detach, box, cache) {
     Object.assign(global.JiTA.ui, {
         injectCss() {}, _watchMedia() {}, _killMedia() {}, _renderedCache: cache || {},
         _getRendered: () => new Promise((res) => { land = res; }),
-        _positionTip: (t, a, b) => { placed.push(b === undefined ? a : [a, b]); }
+        _positionTip: (t, a, b) => { placed.push(b == null ? a : [a, b]); },
+        _tipPin: null, _tipHideTimer: null, _tipHome: (a) => (a === row ? (home || null) : null)   // the row's Triage Assistant panel, if it is in one
     });
-    const row = { isConnected: true };
     global.JiTA.ui._showTip({ key: 'EBR-9', summary: 'one', description: 'the stored text' }, row, 'Closed', box);
     if (detach) { row.isConnected = false; }
     land('<p>rendered</p>');
@@ -135,6 +135,14 @@ async function late(detach, box, cache) {
     ok('...and the card is the narrower one', lastTip.side === true);
     const cached = await late(false, win, { 'EBR-9': '<p>cached</p>' });
     ok('...a description already fetched is placed once, beside the window too', cached.length === 1 && Array.isArray(cached[0]) && cached[0][1] === win, JSON.stringify(cached));
+    // A row of the Triage Assistant stands beside the whole panel (v3.71.0), in the card's usual look.
+    const panel = { id: 'panel' }, inPanel = await late(false, undefined, undefined, panel);
+    ok('a row of the Triage Assistant: its panel goes along to every placing, both of them', inPanel.length === 2 && inPanel.every((x) => Array.isArray(x) && x[1] === panel), JSON.stringify(inPanel));
+    ok('...in the usual width, not the narrower one', lastTip.side === false);
+    const panelCached = await late(false, undefined, { 'EBR-9': '<p>cached</p>' }, panel);
+    ok('...and to the one placing of a description already fetched', panelCached.length === 1 && Array.isArray(panelCached[0]) && panelCached[0][1] === panel, JSON.stringify(panelCached));
+    const both = await late(false, win, undefined, panel);
+    ok('a window named for the card goes before the panel', both.length === 2 && both.every((x) => Array.isArray(x) && x[1] === win) && lastTip.side === true, JSON.stringify(both));
     console.log('\n' + (fail ? fail + ' FAILURE(S)' : 'hover-card placement checks passed.'));
     process.exit(fail ? 1 : 0);
 })().catch((e) => { console.log('CRASH ' + (e && e.stack || e)); process.exit(2); });

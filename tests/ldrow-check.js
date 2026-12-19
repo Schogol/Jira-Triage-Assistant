@@ -75,11 +75,12 @@ global.gmGet = (k, d) => (k in gm ? gm[k] : d);
 global.gmSet = (k, v) => { gm[k] = v; };
 const meta = {};
 let hides = 0;
+const tipGets = [];   // what each row drawn tells its hover card to show (tip-check.js covers the card itself)
 global.JiTA = {
     HOST: 'https://x.atlassian.net', PAGE_SIZE: 100, PAGE_DELAY_MS: 0, MAX_RETRIES: 5,
     credits: { LEADS: { schogol: 1, solnichka: 1, lookuptable: 1 } },
     dlog: () => {}, link: {}, sync: {}, util: {}, worker: {},
-    ui: { _tipKey: null, _hideTip: (now) => { if (now === true) { hides++; } }, _showTip: () => {} },
+    ui: { _tipKey: null, _hideTip: (now) => { if (now === true) { hides++; } }, _tipFor: (el, get) => { tipGets.push(get); } },
     db: {
         getMeta: (k) => Promise.resolve(k in meta ? JSON.parse(JSON.stringify(meta[k])) : null),
         setMeta: (k, v) => { meta[k] = JSON.parse(JSON.stringify(v)); return Promise.resolve(); },

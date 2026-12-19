@@ -337,6 +337,177 @@ function cardsChecks(m) {
     ok('Cards: the date ends at the right edge of its card', dated.length === 5 && !off.length, dated.length + ' dated; ' + off.join('; '));
 }
 
+// ================= 2b. The hover card of a result card =================
+// The Triage Assistant docked at the right of the page, six cards in two columns. The card of each stands left of the
+// whole panel (never over the other column), comes a moment after the pointer came to rest, takes no pointer until its
+// row is clicked, and a pinned one carries the row's buttons. Events are dispatched as the browser would send them.
+async function cardTipView() {
+    const { box } = window.__lc, wait = (ms) => new Promise((r) => setTimeout(r, ms)), U = JiTA.ui;
+    let escSeen = 0;
+    window.addEventListener('keydown', (e) => { if (e.key === 'Escape') { escSeen++; } });   // what a JiTA window behind would hear
+    window.addEventListener('click', (e) => { if (e.target.closest && e.target.closest('a')) { e.preventDefault(); } });   // after the rows heard it: no link is followed
+    U.injectCss();
+    document.body.insertAdjacentHTML('beforeend', '<div id="page-under" style="position: absolute; left: 0; top: 0; width: 960px; height: 900px;">the issue</div>');
+    const $g = $('<div id="jita-side-group"></div>').css({ position: 'absolute', right: '20px', top: '20px', width: '400px' }).appendTo(document.body);
+    const $ul = $('<ul id="jita-sd-list"></ul>').appendTo($g);
+    const long = new Array(260).join('Steps to reproduce: warp to the bookmark, wait for the session change, open the overview. ');
+    [
+        { key: 'EDR-48213', pct: 91, status: 'Open', created: '2026-06-12T10:00:00.000+0000', summary: 'Ships warping to a bookmark inside a wormhole land 200 km off grid', description: 'The first one.' },
+        { key: 'EDR-3', pct: 74, status: 'Ready for Deployment', created: '2025-03-06T10:00:00.000+0000', summary: 'Short', description: long },
+        { key: 'EO-777', pct: 63, status: 'Closed', resolution: 'Fixed', created: null, summary: 'A defect with no created date at all', description: 'The third one.' },
+        { key: 'PLAT-31', pct: 58, status: 'In Test', created: '2026-10-01T10:00:00.000+0000', summary: 'Launcher update loops at 99%', description: 'The fourth one.' },
+        { key: 'EDR-91', pct: 42, status: 'In Progress', created: '2026-09-20T10:00:00.000+0000', summary: 'The fitting window drops a module', description: 'The fifth one.' },
+        { key: 'EDR-1204', pct: 37, status: 'Blocked', created: '2026-01-02T10:00:00.000+0000', summary: 'Small', description: 'The sixth one.' }
+    ].forEach((r, i) => { const $li = U._item(r).appendTo($ul); if (i === 0) { U._hideButton(r.key).appendTo($li); } });
+    const lis = Array.prototype.slice.call(document.querySelectorAll('#jita-sd-list > li'));
+    const keyOf = (li) => li.getAttribute('data-jita-key'), sum = (li) => li.querySelector('.jita-sd-sum');
+    const tip = () => document.getElementById('jita-sd-tip');
+    const up = () => { const t = tip(); return !!t && getComputedStyle(t).display !== 'none'; };
+    const title = () => (up() ? tip().querySelector('.jita-sd-tip-title').textContent : '');
+    const has = (c) => !!tip() && tip().classList.contains(c);
+    const over = (el) => el.dispatchEvent(new MouseEvent('mouseenter'));
+    const out = (el) => el.dispatchEvent(new MouseEvent('mouseleave'));
+    const down = (el) => el.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0 }));
+    const press = (el) => { down(el); el.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, button: 0 })); };
+    const esc = () => document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    // What the pointer would reach in the middle of the card's heading: the card, or what lies under it.
+    const atTip = () => { const b = box(tip()), e = document.elementFromPoint(b.l + b.w / 2, b.t + Math.min(b.h / 2, 30)); return !e ? null : (tip().contains(e) ? 'card' : (e.id || e.tagName)); };
+    const acts = () => Array.prototype.map.call(tip().querySelectorAll('.jita-sd-tip-act'), (b) => ({ text: b.textContent, title: b.title, off: b.disabled }));
+    const SHOW = U.TIP_SHOW_MS, HIDE = U.TIP_HIDE_MS, WATCH = U.TIP_WATCH_MS;
+    let shows = 0;
+    const show0 = U._showTip;
+    U._showTip = function () { shows++; return show0.apply(this, arguments); };
+    const m = { panel: box($g[0]), list: box($ul[0]), vh: window.innerHeight, hovers: [] };
+
+    // the pointer crossing three cards
+    over(lis[0]); await wait(40); out(lis[0]); over(lis[1]); await wait(40); out(lis[1]); over(lis[3]); await wait(40); out(lis[3]);
+    await wait(SHOW + HIDE + 60);
+    m.crossed = { shows: shows, up: up() };
+
+    // resting on a card of the left column, one of the right, and the last
+    for (const i of [0, 3, 5]) {
+        over(lis[i]);
+        await wait(SHOW - 70);
+        const early = up();
+        await wait(70 + 60);
+        const t = tip(), cs = t ? getComputedStyle(t) : null;
+        const h = { key: keyOf(lis[i]), early: early, up: up(), tip: box(t), row: box(lis[i]), width: cs && cs.width, pointer: cs && cs.pointerEvents, side: has('jita-sd-tip-side'), pinned: has('jita-sd-tip-pinned'),
+            bar: !!(t && t.querySelector('.jita-sd-tip-bar')), at: up() ? atTip() : null, title: title() };
+        out(lis[i]);
+        await wait(HIDE - 70);
+        h.late = up();
+        await wait(70 + 60);
+        h.after = up();
+        m.hovers.push(h);
+    }
+
+    // a click pins: the card of the second card (right column, a long description)
+    let attached = 0;
+    const att = lis[1].querySelector('.jita-sd-link');
+    att.addEventListener('click', () => { attached++; att.classList.add('jita-sd-linking'); att.textContent = '...'; }, true);   // the row's own Attach, standing in for the real one
+    press(sum(lis[1]));
+    await wait(40);
+    let t = tip();
+    if (!t || !up()) { m.pin = { up: false }; return m; }   // nothing was pinned: the checks say so
+    const bar = t.querySelector('.jita-sd-tip-bar'), a = t.querySelector('.jita-sd-tip-title a'), x = t.querySelector('.jita-sd-tip-x');
+    if (!bar) { m.pin = { up: true, pinned: has('jita-sd-tip-pinned'), pointer: getComputedStyle(t).pointerEvents, at: atTip(), title: title() }; return m; }
+    m.pin = { up: up(), pinned: has('jita-sd-tip-pinned'), side: has('jita-sd-tip-side'), at: atTip(), pointer: getComputedStyle(t).pointerEvents, tip: box(t), row: box(lis[1]), title: title(),
+        bar: box(bar), x: box(x), xText: x ? x.textContent : '', acts: acts(), actBox: box(t.querySelector('.jita-sd-tip-act')),
+        link: a ? { text: a.textContent, href: a.getAttribute('href'), target: a.getAttribute('target'), rel: a.getAttribute('rel') } : null,
+        sh: t.scrollHeight, ch: t.clientHeight, inner: parseFloat(getComputedStyle(t).height) || 0, top: parseFloat(getComputedStyle(t).borderTopWidth) || 0 };
+    t.scrollTop = 400;
+    await wait(30);
+    m.pin.scrolled = { top: t.scrollTop, bar: box(bar), tip: box(t), under: (function () { const b = box(bar), e = document.elementFromPoint(b.l + 20, b.t + b.h / 2); return !!e && bar.contains(e); })() };
+    t.scrollTop = 0;
+    over(lis[4]); await wait(SHOW + 60);
+    m.pin.afterHover = title();
+    out(lis[4]); out(lis[1]); await wait(HIDE + 60);
+    m.pin.afterLeave = up();
+    const act = tip().querySelector('.jita-sd-tip-act');
+    if (act) { act.click(); }
+    m.pin.attached = attached; m.pin.actsAfter = acts(); m.pin.stillUp = up() && has('jita-sd-tip-pinned');
+    att.classList.remove('jita-sd-linking'); att.classList.add('jita-sd-linked'); att.textContent = 'attached';
+    await wait(WATCH + 150);
+    m.pin.followed = acts();
+    down(tip().querySelector('.jita-sd-tip-desc'));
+    m.pin.inside = up();
+
+    // letting go
+    esc();
+    m.esc = { up: up(), heard: escSeen };
+    esc();
+    m.esc.heardAfter = escSeen;
+    press(sum(lis[0])); await wait(40);
+    m.again = { up: up(), title: title(), acts: up() ? acts() : [] };
+    down(document.getElementById('page-under'));
+    m.outside = up();
+    press(sum(lis[0])); await wait(40);
+    const first = up();
+    press(sum(lis[0])); await wait(40);
+    m.same = { first: first, second: up() };
+    press(sum(lis[0])); await wait(40);
+    press(sum(lis[4])); await wait(40);
+    m.other = { up: up(), pinned: has('jita-sd-tip-pinned'), title: title(), tip: box(tip()) || {}, row: box(lis[4]) };
+    esc();
+
+    // what pins nothing
+    press(lis[2].querySelector('a')); await wait(40);
+    m.own = { link: up() };
+    press(lis[2].querySelector('.jita-sd-link')); await wait(40);
+    m.own.attach = up();
+    const rg = document.createRange();
+    rg.selectNodeContents(sum(lis[2]));
+    window.getSelection().removeAllRanges(); window.getSelection().addRange(rg);
+    press(sum(lis[2])); await wait(40);
+    m.own.marked = up();
+    window.getSelection().removeAllRanges();
+
+    // a pinned card whose row leaves the page
+    press(sum(lis[5])); await wait(40);
+    const wasUp = up();
+    lis[5].parentNode.removeChild(lis[5]);
+    await wait(WATCH + 150);
+    m.gone = { before: wasUp, after: up() };
+    return m;
+}
+function cardTipChecks(m) {
+    const GAP = 10, hs = m.hovers || [], p = m.pin || {}, bad = (f) => hs.filter((h) => !f(h)).map((h) => h.key);
+    ok('Hover card: the pointer crossing three cards shows none', !!m.crossed && m.crossed.shows === 0 && !m.crossed.up, JSON.stringify(m.crossed));
+    ok('Hover card: resting on a card, it is not there 70 ms before the wait is over, and is after it', hs.length === 3 && !bad((h) => !h.early && h.up).length, JSON.stringify(hs.map((h) => [h.key, h.early, h.up])));
+    if (hs.length !== 3 || hs.some((h) => !h.tip || !h.up)) { return; }
+    ok('Hover card: from either column it stands left of the whole Triage Assistant panel, 10 px clear of it', !bad((h) => near(h.tip.r, m.panel.l - GAP)).length,
+        hs.map((h) => h.key + ' ends at x ' + r1(h.tip.r) + ', its card starts at ' + r1(h.row.l)).join('; ') + '; the panel starts at ' + r1(m.panel.l));
+    ok('Hover card: ...level with its card', !bad((h) => near(h.tip.t, h.row.t)).length, hs.map((h) => h.key + ' at y ' + r1(h.tip.t) + ', its card at ' + r1(h.row.t)).join('; '));
+    ok('Hover card: ...in its usual look, 420 px wide, with its own issue in the heading', !bad((h) => h.width === '420px' && !h.side && h.title.indexOf(h.key + ' - ') === 0).length, hs.map((h) => h.key + ': ' + h.width + (h.side ? ', narrow' : '') + ', "' + h.title.slice(0, 20) + '"').join('; '));
+    ok('Hover card: ...not pinned, and it takes no pointer: what lies under it is reached through it', !bad((h) => !h.pinned && !h.bar && h.pointer === 'none' && h.at === 'page-under').length,
+        hs.map((h) => h.key + ': ' + h.pointer + ', the pointer reaches ' + h.at + (h.pinned ? ', pinned' : '')).join('; '));
+    ok('Hover card: ...still there 70 ms before its wait to go is over, gone after it', !bad((h) => h.late && !h.after).length, JSON.stringify(hs.map((h) => [h.key, h.late, h.after])));
+    ok('Pinned card: a click on a card pins its hover card, which then takes the pointer', p.up === true && p.pinned === true && p.pointer === 'auto' && p.at === 'card' && p.title.indexOf('EDR-3 - ') === 0,
+        JSON.stringify([p.up, p.pinned, p.pointer, p.at, String(p.title).slice(0, 12)]));
+    if (!p.up || !p.tip || !p.bar || !p.x) { ok('Pinned card: it has its bar', false, JSON.stringify([!!p.tip, !!p.bar, !!p.x])); return; }
+    ok('Pinned card: it stands where the hovered one would, in the usual look', near(p.tip.r, m.panel.l - GAP) && near(p.tip.t, p.row.t) && !p.side, 'ends at x ' + r1(p.tip.r) + ', y ' + r1(p.tip.t) + ', its card at y ' + r1(p.row.t));
+    ok('Pinned card: its bar has the card\'s Attach, saying what that says on hover, and an x at the right end', p.acts.length === 1 && p.acts[0].text === 'Attach' && p.acts[0].title === 'Link this bug report as a duplicate of EDR-3' && !p.acts[0].off &&
+        p.xText === String.fromCharCode(215) && p.x.r <= p.bar.r + PX && p.x.r > p.bar.r - 4 && p.actBox && p.actBox.l >= p.bar.l - PX && p.actBox.r < p.x.l, JSON.stringify([p.acts, r1(p.x.r), r1(p.bar.r)]));
+    ok('Pinned card: its key is a link to the issue that opens in a new tab', !!p.link && p.link.text === 'EDR-3' && p.link.href === '/browse/EDR-3' && p.link.target === '_blank' && p.link.rel === 'noopener', JSON.stringify(p.link));
+    ok('Pinned card: a long description fills no more than 60% of the window\'s height, and scrolls', near(p.inner, m.vh * 0.6) && p.sh > p.ch + 400, r1(p.inner) + ' px of it in a ' + m.vh + ' px window, ' + p.sh + ' px of text in ' + p.ch);
+    ok('Pinned card: ...the bar stays at its top while the text scrolls under it, and still takes the pointer', !!p.scrolled && p.scrolled.top === 400 && near(p.scrolled.bar.t, p.scrolled.tip.t + p.top) && near(p.bar.t, p.tip.t + p.top) && p.scrolled.under,
+        JSON.stringify(p.scrolled && [p.scrolled.top, r1(p.scrolled.bar.t), r1(p.scrolled.tip.t), p.scrolled.under]) + ', before ' + r1(p.bar.t) + ' in ' + r1(p.tip.t));
+    ok('Pinned card: hovering another card changes nothing, and leaving the cards neither', p.afterHover === p.title && p.afterLeave === true, String(p.afterHover).slice(0, 20) + ' / ' + p.afterLeave);
+    ok('Pinned card: its Attach presses the card\'s own, once, and says at once what that says now (busy: off)', p.attached === 1 && p.stillUp && p.actsAfter.length === 1 && p.actsAfter[0].text === '...' && p.actsAfter[0].off,
+        JSON.stringify([p.attached, p.stillUp, p.actsAfter]));
+    ok('Pinned card: ...and follows what it says later', p.followed.length === 1 && p.followed[0].text === 'attached' && p.followed[0].off, JSON.stringify(p.followed));
+    ok('Pinned card: a press inside it keeps it', p.inside === true);
+    ok('Pinned card: Esc lets go of it and is heard by nothing else; with none pinned, Esc is left to the page', !!m.esc && m.esc.up === false && m.esc.heard === 0 && m.esc.heardAfter === 1, JSON.stringify(m.esc));
+    ok('Pinned card: the first card\'s has its Attach and its Hide (an icon, named by its hover text)', !!m.again && m.again.up && m.again.title.indexOf('EDR-48213 - ') === 0 && m.again.acts.map((b) => b.text).join('|') === 'Attach|Hide' &&
+        m.again.acts[1].title === 'Hide EDR-48213 from suggestions for a while', JSON.stringify(m.again));
+    ok('Pinned card: a press elsewhere on the page lets go', m.outside === false);
+    ok('Pinned card: a click on the same card again lets go', !!m.same && m.same.first === true && m.same.second === false, JSON.stringify(m.same));
+    ok('Pinned card: a click on another card pins that one, level with it', !!m.other && m.other.up && m.other.pinned && m.other.title.indexOf('EDR-91 - ') === 0 && near(m.other.tip.t, m.other.row.t) && near(m.other.tip.r, m.panel.l - GAP),
+        JSON.stringify(m.other && [m.other.up, m.other.pinned, m.other.title.slice(0, 12), r1(m.other.tip.t), r1(m.other.row.t)]));
+    ok('Pinned card: a click on a card\'s key link, on its Attach, or one that marked its text pins nothing', !!m.own && m.own.link === false && m.own.attach === false && m.own.marked === false, JSON.stringify(m.own));
+    ok('Pinned card: one whose card left the page goes by itself', !!m.gone && m.gone.before === true && m.gone.after === false, JSON.stringify(m.gone));
+}
+
 // ================= 3. Settings =================
 // Every tab clicked in turn: the box, and every tab button, measured with each open.
 async function settingsView() {
@@ -1964,6 +2135,7 @@ const ZD_PAGE = { page: zendeskPage.toString(), html: ISSUE_PAGES.NEW, menu: ISS
 const VIEWS = [
     { title: 'Members', page: membersView, check: membersChecks },
     { title: 'Cards', page: cardsView, check: cardsChecks },
+    { title: 'Cards, hover card', page: cardTipView, check: cardTipChecks },
     { title: 'Settings', page: settingsView, check: settingsChecks },
     { title: 'Quality control', page: qcView, check: qcChecks },
     { title: 'Lead duties tabs', page: ldTabsView, check: ldTabsChecks },

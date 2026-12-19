@@ -411,7 +411,7 @@ const crash = (s) => JiTA.logsig._crashOf(s);
         /…$/.test(R._said({ sig: C, msg: 'x'.repeat(400) })) && R._said({ sig: '[stacktrace] spam guard tripped|a.py:f>b.py:g' }) === 'spam guard tripped' && R._said({ sig: C, msg: 'short' }) === 'short');
 
     // ================= the row =================
-    JiTA.ui._showTip = () => {}; JiTA.ui._hideTip = () => {};
+    JiTA.ui._tipFor = () => {}; JiTA.ui._hideTip = () => {};
     JiTA.util.shortDate = () => '';   // cardfoot-check.js covers the footer's date
     Object.assign(JiTA.ui, eval('({' + line('    PROGRESS_RE: ') + member('    _mark: function (cls, glyph, title, count) {') + object('    STATUS_CAT: {') + member('    _statusCat: function (r) {') +
         member('    _meta: function (r) {') + member('    _foot: function (r, opts) {') + member('    _row: function (r, target, action, opts) {') + '})'));
