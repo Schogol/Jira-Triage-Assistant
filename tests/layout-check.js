@@ -1176,41 +1176,109 @@ async function issueView(data) {
 
     // ---- the buttons: added by the script itself, added once, and back after Jira draws their row again ----
     await waitFor(() => document.getElementById('translateButton'), 'the buttons');
-    const trigger = q(SELECTORS.QUICK_ADD_TRIGGER), holder = q('#jita-hbtns'), row = q('.icon-row') || q('.old-toolbar');
+    const trigger = q(SELECTORS.QUICK_ADD_TRIGGER), holder = q('#jita-hbtns'), row = q('.icon-row') || q('.old-toolbar'), sum = q(SELECTORS.SUMMARY_HEADING);
     const ids = ['closeButton', 'convertToDefectButton', 'GMButton', 'translateButton'];
+    // The new page, where the holder stands: right after the box of the title's line (the box holds the title's own box
+    // and the row of icon buttons), or in that row; and what the row holds then.
+    const place = () => {
+        const h = q('#jita-hbtns'), prev = h && h.previousSibling, wrap = q(SELECTORS.SUMMARY_WRAP);
+        return h ? { cls: h.className, under: !!prev && prev.nodeType === 1 && !!wrap && prev.contains(wrap) && prev.contains(row), last: row.lastElementChild === h, rowKids: row.children.length } : null;
+    };
     const buttons = () => ids.map((id) => {
         const b = document.getElementById(id), last = b && b.lastElementChild;
         return b ? { id: id, text: b.textContent, cls: b.className, label: last && last.tagName === 'SPAN' ? last.textContent : null, box: box(b), cut: b.scrollWidth > b.clientWidth + 1, parent: tid(b.parentElement) } : null;
     });
     const order = () => qa('#closeButton, #convertToDefectButton, #GMButton, #translateButton').map((b) => b.id);
-    m.buttons = { list: buttons(), order: order(), row: box(row), holders: qa('#jita-hbtns').length, holderLast: !!holder && holder.parentElement === row && row.lastElementChild === holder,
+    m.buttons = { list: buttons(), order: order(), row: box(row), holders: qa('#jita-hbtns').length, place: place(), title: box(sum), line: box(holder && holder.previousElementSibling),
         afterTrigger: !!trigger && trigger.nextElementSibling === document.getElementById('closeButton'), agents: box(q(SELECTORS.HEADER_AGENTS) || trigger) };
     const convertCss = getComputedStyle(document.getElementById('convertToDefectButton'));
     m.buttons.look = { cursor: convertCss.cursor, nowrap: convertCss.whiteSpace };
     addButtons(); addButtons();
-    m.buttons.again = { holders: qa('#jita-hbtns').length, buttons: order().length };
+    // ...nor a second handler on a button: each has the one of its click and the one that gives the focus up
+    m.buttons.again = { holders: qa('#jita-hbtns').length, buttons: order().length, handlers: ids.map((id) => (($._data(document.getElementById(id), 'events') || {}).click || []).length) };
     if (holder) { holder.remove(); } else { ids.forEach((id) => { document.getElementById(id).remove(); }); }
     ensureButtonsPresent();
-    m.buttons.back = { order: order(), holders: qa('#jita-hbtns').length };
+    m.buttons.back = { order: order(), holders: qa('#jita-hbtns').length, place: place() };
+    // A button clicked with the mouse gives the focus up, one pressed by keyboard keeps it: a real click on each, counting
+    // one click (the mouse) or none (Enter, Space). What the click itself starts is left out here, and bound again after.
+    const press = (id, clicks) => {
+        const b = document.getElementById(id);
+        b.focus();
+        const had = document.activeElement === b;
+        b.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: clicks }));
+        const has = document.activeElement === b;
+        b.blur();
+        return !had ? 'never had' : has ? 'kept' : 'given up';
+    };
+    $('#' + ids.join(', #')).off('click.jita');
+    m.buttons.focus = { mouse: ids.map((id) => press(id, 1)), keys: ids.map((id) => press(id, 0)) };
+    addButtons();
     if (holder) {
         const h = () => q('#jita-hbtns'), crumbText = q(issueItem + ' span'), convert = () => document.getElementById('convertToDefectButton');
-        // The row is found with any of its three icon buttons there: each taken out in turn (with the box of its own, if it has one).
+        const lineBox = q('.title-line').parentElement;   // the box of the title's line: what the holder follows
+        // The row is found with two or three of its icon buttons there: each taken out in turn (with the box of its own, if it
+        // has one). With one alone it is a box around that one (the row holds nothing else now), and the title's line is found
+        // all the same.
         const homes = [SELECTORS.HEADER_QUICK, SELECTORS.HEADER_ADD, SELECTORS.HEADER_AGENTS].map((sel) => { const b = q(sel); return b.parentElement === row ? b : b.parentElement; });
         const without = (gone) => {
             const marks = gone.map((i) => { const mark = document.createComment(''); homes[i].replaceWith(mark); return [mark, homes[i]]; });
             const a = jitaButtonAnchor();
             marks.forEach(([mark, el]) => { mark.replaceWith(el); });
-            return !!a && a.row === row;
+            return !!a && a.under === lineBox && (gone.length < 2 ? a.row === row : a.row !== row && a.row.contains(row));
         };
         m.buttons.rows = [without([]), without([0]), without([2]), without([0, 2]), without([0, 1]), without([1, 2])];
         // ...and when the first button's own box holds more than the button (a tooltip, say), with and without Agents
         const extra = homes[0].appendChild(document.createElement('span'));
         m.buttons.rows.push(without([]), without([2]));
         extra.remove();
-        // A holder put in a box around the row (the row had not all its buttons yet) is moved into the row.
+        // In a column too narrow for the four on one line they wrap, none past the column's edge.
+        const narrowCol = h().parentElement;
+        narrowCol.style.width = '260px';
+        m.buttons.narrow = { col: box(narrowCol), list: buttons().map((x) => x.box) };
+        narrowCol.style.width = '';
+        // ...and in a box that sets what it holds in its middle, they still start at its left
+        narrowCol.style.alignItems = 'center';
+        m.buttons.middle = { col: box(narrowCol), holder: box(h()) };
+        narrowCol.style.alignItems = '';
+        // A holder standing elsewhere (put in before the title was drawn) is moved back under the title's line; and one
+        // in the right box but not right after the line (Jira drew the line anew beside it) as well.
         document.body.appendChild(h());
         ensureButtonsPresent();
-        m.buttons.moved = { holders: qa('#jita-hbtns').length, last: row.lastElementChild === h(), order: order() };
+        m.buttons.moved = { holders: qa('#jita-hbtns').length, place: place(), order: order() };
+        h().parentElement.insertBefore(h(), h().parentElement.firstChild);
+        ensureButtonsPresent();
+        m.buttons.front = place();
+        // While the title is edited its heading is gone, its box is not: the buttons stay.
+        const wrap = q(SELECTORS.SUMMARY_WRAP), edit = document.createElement('textarea'), under = () => { const a = jitaButtonAnchor(); return a ? a.under : undefined; };
+        sum.replaceWith(edit);
+        ensureButtonsPresent();
+        m.buttons.edited = place();
+        edit.replaceWith(sum);
+        // The box to stand after (read, nothing moved): the line's own box, in the title's block. With the boxes around
+        // it rows instead of columns, the first one up whose parent stacks what it holds; none outside the header; where
+        // no header is known, none more than three boxes up; and none when the title and the icon buttons share no box.
+        const block = lineBox.parentElement, col = block.parentElement, head = q(SELECTORS.ISSUE_HEADER);
+        const asRows = (els, fn) => { els.forEach((el) => { el.style.flexDirection = 'row'; }); const r = fn(); els.forEach((el) => { el.style.flexDirection = ''; }); return r; };
+        const headless = (fn) => { head.id = ''; const r = fn(); head.id = 'jira-issue-header'; return r; };
+        m.buttons.climb = {
+            plain: under() === lineBox,
+            up: asRows([block], () => under() === block),
+            top: asRows([block, col], () => under() === col),
+            inHeader: asRows([block, col], () => { head.style.display = 'flex'; const r = under(); head.style.display = ''; return r === null; }),
+            noHeader: headless(() => under() === lineBox),
+            noHeaderFar: asRows([block, col], () => headless(() => under() === null)),
+            apart: (() => { const mark = document.createComment(''); wrap.replaceWith(mark); document.body.appendChild(wrap); const r = under(); mark.replaceWith(wrap); return r === null; })(),
+            byHeading: (() => { const id = wrap.getAttribute('data-testid'); wrap.setAttribute('data-testid', 'a-name-not-known'); const r = under(); wrap.setAttribute('data-testid', id); return r === lineBox; })()
+        };
+        // With no title drawn at all there is no line to stand under: the holder is the last thing in the row of icon
+        // buttons, in its look there, and it goes under the title once that is drawn.
+        const gone = document.createComment('');
+        wrap.replaceWith(gone);
+        ensureButtonsPresent();
+        m.buttons.bare = place();
+        gone.replaceWith(wrap);
+        ensureButtonsPresent();
+        m.buttons.drawn = place();
         // Jira keeps the row from one issue to the next: another bug report (converted already), a defect, and back.
         jitaConvertBusy['EBR-1002'] = 'EDR-5';
         crumbText.textContent = 'EBR-1002';
@@ -1221,7 +1289,7 @@ async function issueView(data) {
         m.buttons.defect = { holders: qa('#jita-hbtns').length, buttons: order().length };
         crumbText.textContent = 'EBR-1001';
         ensureButtonsPresent();
-        m.buttons.home = { order: order(), disabled: convert().disabled, last: row.lastElementChild === h() };
+        m.buttons.home = { order: order(), disabled: convert().disabled, place: place() };
     }
 
     // ---- the dates ----
@@ -1364,8 +1432,10 @@ function issueShared(t, m) {
         b.order.join() + ' / ' + list.map((x) => x.text).join('|'));
     if (list.length !== 4) { return false; }
     ok(t + ': each button\'s label is its last child, a span (the Convert spinner is drawn before it)', list.every((x, i) => x.label === BUTTON_TEXT[i]), list.map((x) => x.label).join('|'));
-    ok(t + ': adding them again adds nothing', b.again.buttons === 4 && b.again.holders === b.holders, JSON.stringify(b.again));
+    ok(t + ': adding them again adds nothing, no second handler on a button either', b.again.buttons === 4 && b.again.holders === b.holders && b.again.handlers.join() === '2,2,2,2', JSON.stringify(b.again));
     ok(t + ': taken out by Jira drawing their row again, they are put back', b.back.order.join() === BUTTON_IDS.join() && b.back.holders === b.holders, JSON.stringify(b.back));
+    ok(t + ': a button clicked with the mouse gives the focus up, and the ring the page draws around it', b.focus.mouse.join() === 'given up,given up,given up,given up', b.focus.mouse.join());
+    ok(t + ': ...one pressed by keyboard keeps it', b.focus.keys.join() === 'kept,kept,kept,kept', b.focus.keys.join());
     ok(t + ': Jira\'s own Created and Updated at the foot of the column are hidden', m.nativeDates.length === 2 && m.nativeDates.every((s) => s === false), JSON.stringify(m.nativeDates));
     ok(t + ': the status patched by hand changes its text and nothing else', m.patched === true && m.statusAfter.text === 'Attached', JSON.stringify(m.statusAfter));
     const s = m.side;
@@ -1384,18 +1454,38 @@ function issueChecks(m) {
     const t = 'Issue page';
     ok(t + ': the page is known as the new make', m.newPage === true, String(m.newPage));
     if (!issueShared(t, m)) { return; }
-    const b = m.buttons, list = b.list;
-    ok(t + ': the buttons stand in one holder, the last thing in the title\'s row of icon buttons', b.holders === 1 && b.holderLast && list.every((x) => x.parent === 'jita-hbtns'), JSON.stringify({ holders: b.holders, last: b.holderLast }));
+    const b = m.buttons, list = b.list, p = b.place || {}, under = (x) => !!x && x.under === true && x.cls === 'jita-under' && x.rowKids === 3 && !x.last;
+    ok(t + ': the buttons stand in one holder, on a line of its own right after the box of the title\'s line', b.holders === 1 && under(p) && list.every((x) => x.parent === 'jita-hbtns'), JSON.stringify({ holders: b.holders, place: b.place }));
+    ok(t + ': ...which leaves the row of icon buttons to Jira\'s three, and the title the whole line up to them', p.rowKids === 3 && !!b.line && near(b.row.w, 3 * 32 + 2 * 4) && b.title.w >= b.line.w - b.row.w - 8 - PX,
+        'title ' + r1(b.title.w) + ' wide, icon buttons ' + r1(b.row.w) + ', of a line of ' + r1(b.line && b.line.w) + '; the row holds ' + p.rowKids);
     ok(t + ': they are text buttons of their own make, their labels whole', list.every((x) => x.cls === 'jita-hbtn' && !x.cut && x.box.w > 40), list.map((x) => x.cls + ' ' + r1(x.box.w) + (x.cut ? ' cut' : '')).join(', '));
-    ok(t + ': the row is found with any of its icon buttons there, one alone too', b.rows.length === 8 && b.rows.every(Boolean), JSON.stringify(b.rows));
-    ok(t + ': a holder standing in a box around the row is moved into it, buttons and all', b.moved.holders === 1 && b.moved.last && b.moved.order.join() === BUTTON_IDS.join(), JSON.stringify(b.moved));
+    ok(t + ': the row is found with two or three of its icon buttons there; with one alone a box around it, and the title\'s line all the same', b.rows.length === 8 && b.rows.every(Boolean), JSON.stringify(b.rows));
+    ok(t + ': taken out with their holder, they are put back under the title\'s line', under(b.back.place), JSON.stringify(b.back));
+    ok(t + ': a holder standing elsewhere is moved back under the line, buttons and all', b.moved.holders === 1 && under(b.moved.place) && b.moved.order.join() === BUTTON_IDS.join(), JSON.stringify(b.moved));
+    ok(t + ': ...and so is one in the right box that does not follow the line', under(b.front), JSON.stringify(b.front));
+    ok(t + ': while the title is edited, its heading gone, the buttons stay under the line', under(b.edited), JSON.stringify(b.edited));
+    const c = b.climb;
+    ok(t + ': the holder follows the line\'s own box where that stands in a column, with or without a header known around it', c.plain === true && c.noHeader === true, JSON.stringify(c));
+    ok(t + ': ...or the first box up from it whose parent stacks what it holds', c.up === true && c.top === true, JSON.stringify(c));
+    ok(t + ': ...none outside the header, none more than three boxes up where no header is known, none when title and icon buttons share no box', c.inHeader === true && c.noHeaderFar === true && c.apart === true, JSON.stringify(c));
+    ok(t + ': a title whose box is not known is found by its heading', c.byHeading === true, JSON.stringify(c));
+    ok(t + ': with no title drawn the holder is the last thing in the row of icon buttons, in its look there', !!b.bare && b.bare.under === false && b.bare.last === true && b.bare.cls === '' && b.bare.rowKids === 4, JSON.stringify(b.bare));
+    ok(t + ': ...and goes under the title once that is drawn', under(b.drawn), JSON.stringify(b.drawn));
     ok(t + ': on another bug report in the same row, Convert to Defect is set for that report', b.next.key === 'EBR-1002' && b.next.disabled === true && /EDR-5/.test(b.next.title || ''), JSON.stringify(b.next));
     ok(t + ': on a defect the buttons go', b.defect.holders === 0 && b.defect.buttons === 0, JSON.stringify(b.defect));
-    ok(t + ': ...and are there again on a bug report, Convert to Defect free', b.home.order.join() === BUTTON_IDS.join() && b.home.disabled === false && b.home.last, JSON.stringify(b.home));
+    ok(t + ': ...and are there again on a bug report, Convert to Defect free', b.home.order.join() === BUTTON_IDS.join() && b.home.disabled === false && under(b.home.place), JSON.stringify(b.home));
     ok(t + ': the buttons take a click and keep their label on one line', b.look.cursor === 'pointer' && b.look.nowrap === 'nowrap', JSON.stringify(b.look));
-    ok(t + ': ...as high as the icon buttons and on their line, to their right, none over another',
-        list.every((x) => near(x.box.h, b.agents.h) && near(x.box.t, b.agents.t)) && list.every((x, i) => x.box.l >= (i ? list[i - 1].box.r : b.agents.r) - PX),
-        'icons at y ' + r1(b.agents.t) + ', ' + r1(b.agents.h) + ' high, to x ' + r1(b.agents.r) + '; buttons ' + list.map((x) => r1(x.box.l) + '-' + r1(x.box.r) + ' y ' + r1(x.box.t) + ' h ' + r1(x.box.h)).join(', '));
+    ok(t + ': ...as high as the icon buttons, on one line under the title and the icon buttons, from the title\'s left edge on, none over another',
+        list.every((x) => near(x.box.h, b.agents.h) && near(x.box.t, list[0].box.t)) && list[0].box.t >= Math.max(b.title.b, b.agents.b) - PX && near(list[0].box.l, b.title.l) &&
+        list.every((x, i) => !i || x.box.l >= list[i - 1].box.r - PX),
+        'title x ' + r1(b.title.l) + ' to y ' + r1(b.title.b) + ', icons ' + r1(b.agents.h) + ' high to y ' + r1(b.agents.b) + '; buttons ' + list.map((x) => r1(x.box.l) + '-' + r1(x.box.r) + ' y ' + r1(x.box.t) + ' h ' + r1(x.box.h)).join(', '));
+    ok(t + ': in a box that sets what it holds in its middle they still start at its left', near(b.middle.holder.l, b.middle.col.l) && b.middle.holder.w < b.middle.col.w - 100,
+        'holder ' + r1(b.middle.holder.l) + '-' + r1(b.middle.holder.r) + ' in ' + r1(b.middle.col.l) + '-' + r1(b.middle.col.r));
+    const nw = b.narrow;
+    ok(t + ': in a column too narrow for the four on a line they wrap, none past the column\'s edge and none over another',
+        new Set(nw.list.map((x) => Math.round(x.t))).size >= 2 && nw.list.every((x) => x.l >= nw.col.l - PX && x.r <= nw.col.r + PX) &&
+        nw.list.every((x, i) => nw.list.every((y, j) => i === j || x.r <= y.l + PX || y.r <= x.l + PX || x.b <= y.t + PX || y.b <= x.t + PX)),
+        'column ' + r1(nw.col.l) + '-' + r1(nw.col.r) + '; buttons ' + nw.list.map((x) => r1(x.l) + '-' + r1(x.r) + ' y ' + r1(x.t)).join(', '));
     const d = m.dates;
     ok(t + ': the dates go on top of the right column, the last thing in the box of the status', !!d && d.row === 'work-item-layout.layout-sidebar.sticky-status-container' && d.flow && d.last, JSON.stringify(d && { row: d.row, flow: d.flow, last: d.last }));
     ok(t + ': ...under the status, in the flow of the page, inside that box', !!d && d.pos === 'static' && d.box.t >= d.status.b - PX && d.box.l >= d.rowBox.l - PX && d.box.r <= d.rowBox.r + PX && d.box.b <= d.rowBox.b + PX,

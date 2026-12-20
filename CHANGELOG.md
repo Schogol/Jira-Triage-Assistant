@@ -14,6 +14,13 @@ with JiTA.changelog.parse; tests/changelog-check.js fails the build on any line 
 node tests/release.js patch --fix "..." (or minor --feature "...") does the first three: see tests/README.md.
 -->
 
+## 3.72.2 (2026-12-20)
+
+### Fixed issues
+
+- New issue page: Close, Convert to Defect, Assign to GM and Translate stand on a line of their own under the title, which has its whole line again instead of being squeezed beside them.
+- Close, Convert to Defect, Assign to GM and Translate no longer keep a focus border after a click with the mouse.
+
 ## 3.72.1 (2026-12-20)
 
 ### Fixed issues
