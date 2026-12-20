@@ -14,6 +14,12 @@ with JiTA.changelog.parse; tests/changelog-check.js fails the build on any line 
 node tests/release.js patch --fix "..." (or minor --feature "...") does the first three: see tests/README.md.
 -->
 
+## 3.72.1 (2026-12-20)
+
+### Fixed issues
+
+- Detail view: a report you close is struck through in the list even when you go straight on to the next one, and leaves the list as soon as you have moved on, not up to a minute later.
+
 ## 3.72.0 (2026-12-19)
 
 ### New features

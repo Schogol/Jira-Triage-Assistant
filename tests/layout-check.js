@@ -2119,6 +2119,8 @@ async function dvLiveView(data) {
     // ---- the page shows the open issue closed (Jira's own status menu): its card follows by itself ----
     const btn = $(SELECTORS.STATUS_FIELD_WRAP).find('button').first()[0];
     m.watch = null;
+    m.stir = null;
+    if (btn) { btn.click(); m.stir = D._stirred; D._stirred = null; }   // the status menu used: noticed, for a reader who goes straight on
     if (btn && lozenge) {
         single[open] = mk(open, shut);
         btn.textContent = 'Closed';
@@ -2149,6 +2151,15 @@ async function dvLiveView(data) {
     await sleep(100);
     await frame();
     m.lag = { line: keyLine('EBR-2020'), n: cards().length };   // the search still calls it open
+
+    // ---- on to another issue: the card kept for its reader goes at once, and nothing else moves ----
+    D._nav = () => {};   // the made-up page has no router to go anywhere
+    list.scrollTop = cardOf('EBR-2015').offsetTop + 7;
+    await frame();
+    const f0 = firstSeen(), n0 = cards().length, had = !!cardOf(open);
+    cardOf('EBR-2021').click();
+    await frame();
+    m.moved = { had: had, before: n0, n: cards().length, still: !!cardOf(open), lit: lit(), first0: f0, first: firstSeen(), foot: q('#jdv-foot').textContent };
     return m;
 }
 function dvLiveChecks(m) {
@@ -2171,8 +2182,13 @@ function dvLiveChecks(m) {
         ok(t + ': ...dimmed, marked as the open one, and saying why on hover', /\bgone\b/.test(m.kept.cls) && /\bon\b/.test(m.kept.cls) && Math.abs(parseFloat(m.kept.opacity) - 0.55) < 0.01 && m.kept.title === 'No longer in this list', J(m.kept));
         ok(t + ': ...the footer counts the list without it', m.kept.foot === '28 of 28', m.kept.foot);
     }
+    ok(t + ': a click on the status of the open issue is noticed, for a reader who closes it and goes straight on', m.stir === m.open, String(m.stir));
     ok(t + ': an issue closed by an action is struck through at once, before any search', m.told === true && m.struck.line === 'line-through' && m.struck.searches === 0, J(m.struck));
     ok(t + ': ...and stays so when the search that follows still calls it open', m.lag.line === 'line-through' && m.lag.n === 29, J(m.lag));
+    ok(t + ': on to another issue, the card that was kept for its reader goes at once', !!m.moved && m.moved.had === true && m.moved.before === 29 && m.moved.n === 28 && m.moved.still === false && m.moved.lit === 'EBR-2021', J(m.moved));
+    if (m.moved) {
+        ok(t + ': ...and the card first on screen has not moved, nor the footer', m.moved.first.key === m.moved.first0.key && near(m.moved.first.top, m.moved.first0.top) && m.moved.foot === '28 of 28', J(m.moved.first0) + ' -> ' + J(m.moved.first) + ' / ' + m.moved.foot);
+    }
 }
 
 const ISSUE_PAGES = require('./issuepage-fixture.js');
