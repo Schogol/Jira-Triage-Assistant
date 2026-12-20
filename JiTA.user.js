@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name        Jira Triage Assistant
-// @version     3.72.0
+// @version     3.72.1
 // @author      ISD BH Schogol, ISD Tulwar
 // @description Adds a Translate, Assign to GM, Convert to Defect and Close button to Jira, parses Log Files submitted from the EVE client, suggests similar existing defects on bug reports, and (on a defect) lists the open bug reports that best match it, brings back Jira's detail view (the issue list beside the open issue), and reads + translates text you select in screenshot attachments (in-browser OCR)
 // @updateURL   https://github.com/Schogol/Jira-Triage-Assistant/raw/main/JiTA.user.js
@@ -11,8 +11,8 @@
 // @match       https://fenriscreations.atlassian.net/wiki*
 // @match       https://*.cdn.prod.atlassian-dev.net/*
 // @require     https://ajax.googleapis.com/ajax/libs/jquery/3.7.1/jquery.min.js#sha256=/JqT3SQfawRcv/BIHPThkBvs0OEvtFFmqPF/lYI/Cxo=
-// @resource    changelog https://raw.githubusercontent.com/Schogol/Jira-Triage-Assistant/main/CHANGELOG.md?v=3.72.0
-// @resource    settingswindow https://raw.githubusercontent.com/Schogol/Jira-Triage-Assistant/main/settings-window.json?v=3.72.0
+// @resource    changelog https://raw.githubusercontent.com/Schogol/Jira-Triage-Assistant/main/CHANGELOG.md?v=3.72.1
+// @resource    settingswindow https://raw.githubusercontent.com/Schogol/Jira-Triage-Assistant/main/settings-window.json?v=3.72.1
 // @resource    eveplaces https://raw.githubusercontent.com/Schogol/Jira-Triage-Assistant/main/eve-places.json?v=2026-12-06
 // @resource    evetypes https://raw.githubusercontent.com/Schogol/Jira-Triage-Assistant/main/eve-types.json?v=2026-12-06
 // @resource    evemessages https://raw.githubusercontent.com/Schogol/Jira-Triage-Assistant/main/eve-messages.json?v=2026-12-06
@@ -20393,6 +20393,8 @@ JiTA.dv = {
     LIVE_MAX: 300,                  // a list loaded deeper than this is not read again by itself (the Refresh button does)
     LIVE_SINGLE: 3,                 // up to this many issues changed at once are each read by themselves (changed)
     LIVE_SURE_MS: 700,              // a status on screen that differs from the card's is believed after reading so this long
+    LIVE_FOLLOW: [1000, 2000, 4000],   // an issue whose status is being changed is read again after these waits, until its card shows it (_follow)
+    LIVE_LAG_MS: 2000,              // the search still told the old story of an issue read by itself: the list is read again this soon
     // Offered in the sort menu. Anything else a JQL orders by still shows, under its own name.
     SORTS: [['created', 'Created'], ['updated', 'Updated'], ['priority', 'Priority'], ['status', 'Status'],
         ['key', 'Key'], ['assignee', 'Assignee'], ['summary', 'Summary'], ['rank', 'Rank']],
@@ -20448,6 +20450,8 @@ JiTA.dv = {
     _openSeen: null,    // { key, status, at }: the status the issue on screen shows against its card, and since when (_watchOpen)
     _openTold: {},      // key -> the status on screen its card was last read again for
     _openTimer: null,
+    _stirred: null,     // the issue on screen whose status menu was used (_stir): followed when its reader goes on (_moved)
+    _following: {},     // key -> true while its status is being followed (_follow)
 
     // ---- query text -------------------------------------------------------------------------------------------
     // A JQL string literal. Everything user-picked goes through here, so a status or a name with a quote in it
@@ -20648,6 +20652,7 @@ JiTA.dv = {
         D._liveStop();
         D._refreshing = null;
         clearTimeout(D._openTimer); D._openTimer = null; D._openSeen = null;
+        D._stirred = null;
     },
 
     _mount: function () {
@@ -20845,6 +20850,7 @@ JiTA.dv = {
         document.addEventListener('keydown', D._onKeyCapture, true);  // capture: Esc closes our popover before Jira sees it
         document.addEventListener('mousedown', D._onDocDown, true);
         window.addEventListener('click', D._onLinkClick, true);      // window capture: a sidebar filter is ours before Jira's router sees it
+        document.addEventListener('click', D._onStatusClick, true);   // capture: the status menu of the issue on screen was used (_stir)
         window.addEventListener('popstate', function () { setTimeout(function () { try { D.ensure(); } catch (e) { /* ignore */ } }, 0); });
         window.addEventListener('resize', function () { try { D._place(); } catch (e) { /* ignore */ } });
         document.addEventListener('visibilitychange', function () { try { D._onVisible(); } catch (e) { /* ignore */ } });
@@ -21101,8 +21107,12 @@ JiTA.dv = {
     _merge: function (fresh, token) {
         var D = JiTA.dv, old = D._issues, oldIdx = D._index, act = D._activeKey, now = Date.now(), at = {}, i;
         // An issue read by itself a moment ago is as that read found it: the search tells the old story for a while yet.
+        // As long as it does (behind), the list is read again soon, so an issue closed here leaves the list when the
+        // search has heard of it, not a minute later.
+        var behind = false;
         for (i = 0; i < fresh.length; i++) {
             var t = D._touched[fresh[i].key];
+            if (t && now - t.at < D.LIVE_TRUST_MS && D._sig(fresh[i]) !== D._sig(t.it)) { behind = true; }
             if (t && now - t.at < D.LIVE_TRUST_MS) { fresh[i] = D._copyOf(t.it); }
             at[fresh[i].key] = i;
         }
@@ -21130,6 +21140,7 @@ JiTA.dv = {
         D._saveCache();
         D._gmAsk();
         if (isNew) { D._left(act, !!token); }
+        if (behind) { D._liveArm(D.LIVE_LAG_MS); }
     },
 
     // The issue being read was not in the list as just read. Its card is read again by itself, which shows why: closed
@@ -21252,11 +21263,75 @@ JiTA.dv = {
         } catch (e) { return Promise.resolve(false); }
     },
 
+    // An issue whose status is being changed on its page (Jira's status menu, the Close button, which clicks it): the
+    // page may show the new status before Jira has saved it, and a reader who goes straight on to the next issue is not
+    // there to be seen waiting for it. So the issue is read at once and, as long as its card still shows the status it
+    // had, again after each wait of LIVE_FOLLOW. The read that brings another status ends it, and the list is read
+    // again a moment later, when Jira's search knows too; reads that bring nothing new leave the list alone. One at a
+    // time per issue. A tab nobody is looking at asks nothing and reads the list on coming back. Tells whether it began.
+    _follow: function (key) {
+        var D = JiTA.dv, gen = D._gen, n = 0;
+        if (D._stirred === key) { D._stirred = null; }   // followed now: not once more when its reader goes on
+        if (!D._mounted || D._index[key] == null || D._following[key]) { return false; }
+        if (!D._seen()) { D._readAt = 0; return false; }
+        var was = D._issues[D._index[key]].status;
+        var end = function () { delete D._following[key]; };
+        var read = function () {
+            D._touch(key).then(function () {
+                var i = D._index[key];
+                if (gen !== D._gen || !D._mounted || i == null) { end(); return; }   // another query, the list gone, or the issue out of it
+                if (D._issues[i].status !== was) { end(); D._liveArm(D.LIVE_AFTER_MS); return; }
+                if (n >= D.LIVE_FOLLOW.length) { end(); return; }
+                setTimeout(read, D.LIVE_FOLLOW[n++]);
+            }, end);
+        };
+        D._following[key] = true;
+        read();
+        return true;
+    },
+
+    // The status menu of the issue on screen was used, by hand or by the Close button: its status may be about to
+    // change. Kept for when its reader goes on (_moved); as long as they stay, the page itself is watched (_watchOpen).
+    _stir: function (key) {
+        var D = JiTA.dv;
+        if (D._mounted && key && key === D._locKey() && D._index[key] != null) { D._stirred = key; }
+    },
+    _onStatusClick: function (e) {
+        try {
+            var t = e && e.target;
+            if (t && t.closest && t.closest(SELECTORS.STATUS_FIELD_WRAP)) { JiTA.dv._stir(JiTA.dv._crumbKey()); }
+        } catch (err) { /* nothing to follow */ }
+    },
+
+    // A card kept only for its reader (its issue left the list while they read it) goes once they read another one.
+    _dropKept: function () {
+        var D = JiTA.dv, act = D._activeKey, n = D._issues.length;
+        D._issues = D._issues.filter(function (it) { return !it.kept || it.key === act; });
+        if (D._issues.length === n) { return false; }
+        D._reindex();
+        D._patchList();
+        return true;
+    },
+
+    // The reader went on from one issue (prev) to another. A card kept only for them goes at once. And the issue they
+    // left is followed when its status was being changed there: its status menu was used (_stir), or its page, still
+    // on screen, shows another status than its card, one not acted on yet (_openTold).
+    _moved: function (prev) {
+        var D = JiTA.dv, stirred = D._stirred;
+        D._stirred = null;
+        D._dropKept();
+        if (!prev || D._index[prev] == null) { return; }
+        var card = D._issues[D._index[prev]].status, st = (D._crumbKey() === prev) ? jitaStatusText() : '';
+        var differs = !!(st && card && st.toLowerCase() !== card.toLowerCase() && D._openTold[prev] !== st);
+        if (differs) { D._openTold[prev] = st; }
+        if (stirred === prev || differs) { D._follow(prev); }
+    },
+
     // The issue on screen shows another status than its card in the list: closed here (the Close button, Jira's own
-    // status menu), attached, or changed by somebody else before it was opened. Its card follows. Told by the status
-    // lozenge, looked at whenever the page changes and at every tick, and believed only once it has read the same for
-    // LIVE_SURE_MS: a page going from one issue to the next may show the last one's status for a moment. Once per issue
-    // and status, so a status Jira words differently on the page than in its answers costs one read and no more.
+    // status menu), attached, or changed by somebody else before it was opened. Its card follows (_follow). Told by the
+    // status lozenge, looked at whenever the page changes and at every tick, and believed only once it has read the same
+    // for LIVE_SURE_MS: a page going from one issue to the next may show the last one's status for a moment. Once per
+    // issue and status, so a status Jira words differently on the page than in its answers costs a few reads and no more.
     _watchOpen: function () {
         var D = JiTA.dv, was = D._openSeen;
         D._openSeen = null;
@@ -21267,7 +21342,7 @@ JiTA.dv = {
         var card = D._issues[i].status;
         if (!card || card.toLowerCase() === st.toLowerCase() || D._openTold[key] === st) { return; }
         var since = (was && was.key === key && was.status === st) ? was.at : Date.now(), left = D.LIVE_SURE_MS - (Date.now() - since);
-        if (left <= 0) { D._openTold[key] = st; D.changed(key); return; }
+        if (left <= 0) { D._openTold[key] = st; D._follow(key); return; }
         D._openSeen = { key: key, status: st, at: since };
         D._openTimer = setTimeout(D._watchOpen, Math.max(50, left));
     },
@@ -21325,7 +21400,9 @@ JiTA.dv = {
     _select: function (key, how) {
         var D = JiTA.dv;
         if (!key) { return; }
+        var prev = D._activeKey;
         D._activeKey = key;
+        if (prev !== key) { D._moved(prev); }
         D._syncActive(true);
         if (how === 'key') { D._navSoon(key); return; }
         clearTimeout(D._stepTimer); D._stepTimer = null; D._target = null;
@@ -21366,7 +21443,9 @@ JiTA.dv = {
         if (!loc || loc === D._lastLoc) { return; }
         D._lastLoc = loc;
         if (D._stepTimer) { return; }   // mid-step: the highlight leads the URL on purpose
+        var prev = D._activeKey;
         D._activeKey = loc;
+        if (prev !== loc) { D._moved(prev); }
         D._syncActive(true);
         D._seek();
     },

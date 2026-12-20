@@ -1,6 +1,7 @@
 // mutate-dv-live.js - breaks, one at a time, what keeps the detail view's list live (v3.70.0): the list read again by
 // itself (when, how deep, what drops it), the issue being read kept though it left, one issue read by itself after a
-// change, the status on screen watched against its card, and the redraw that touches only what changed. Requires
+// change, the status on screen watched against its card, an issue whose status is being changed followed and a search
+// that is behind asked again soon (v3.72.1), the kept card going with its reader, and the redraw that touches only what changed. Requires
 // dv-check.js to go red. A crashed harness counts as red, and so does one that ends without its closing line (a check
 // left waiting for an answer that never comes).
 const fs = require('fs');
@@ -24,6 +25,18 @@ const LOOK = "if (!st || i == null || key !== D._locKey()) { return; }";
 const AGREE = "if (!card || card.toLowerCase() === st.toLowerCase() || D._openTold[key] === st) { return; }";
 const SINCE = "var since = (was && was.key === key && was.status === st) ? was.at : Date.now(),";
 const VIS = "if (!D._mounted || !D._seen() || Date.now() - D._readAt < D.LIVE_BACK_MS) { return; }";
+const BEHIND = "if (t && now - t.at < D.LIVE_TRUST_MS && D._sig(fresh[i]) !== D._sig(t.it)) { behind = true; }";
+const F_STIR = "if (D._stirred === key) { D._stirred = null; }   // followed now";
+const F_GUARD = "if (!D._mounted || D._index[key] == null || D._following[key]) { return false; }";
+const F_OUT = "if (gen !== D._gen || !D._mounted || i == null) { end(); return; }";
+const F_NEW = "if (D._issues[i].status !== was) { end(); D._liveArm(D.LIVE_AFTER_MS); return; }";
+const STIR = "if (D._mounted && key && key === D._locKey() && D._index[key] != null) { D._stirred = key; }";
+const CLICK = "if (t && t.closest && t.closest(SELECTORS.STATUS_FIELD_WRAP)) { JiTA.dv._stir(JiTA.dv._crumbKey()); }";
+const DROP = "D._issues = D._issues.filter(function (it) { return !it.kept || it.key === act; });";
+const DROPPED = "if (D._issues.length === n) { return false; }\n        D._reindex();\n        D._patchList();\n        return true;";
+const MOVED = "var D = JiTA.dv, stirred = D._stirred;\n        D._stirred = null;\n        D._dropKept();";
+const DIFFERS = "var differs = !!(st && card && st.toLowerCase() !== card.toLowerCase() && D._openTold[prev] !== st);";
+const LEFTIT = "if (stirred === prev || differs) { D._follow(prev); }";
 const muts = [
     // when
     ['a timer set again leaves the one before running', "clearTimeout(D._liveTimer);\n        D._liveTimer = setTimeout(D._liveTick, ms);", "D._liveTimer = setTimeout(D._liveTick, ms);"],
@@ -46,7 +59,7 @@ const muts = [
     ['opening the list again reads nothing', "if (!s.collapsed) { D._syncActive(true); D._onVisible(); }", "if (!s.collapsed) { D._syncActive(true); }"],
     ['leaving leaves the timer running', "D._liveStop();\n        D._refreshing = null;\n        clearTimeout(D._openTimer);", "D._refreshing = null;\n        clearTimeout(D._openTimer);"],
     ['leaving keeps the refresh under way', "D._liveStop();\n        D._refreshing = null;\n        clearTimeout(D._openTimer);", "D._liveStop();\n        clearTimeout(D._openTimer);"],
-    ['leaving keeps the wait on the status', "clearTimeout(D._openTimer); D._openTimer = null; D._openSeen = null;\n    },", "},"],
+    ['leaving keeps the wait on the status', "clearTimeout(D._openTimer); D._openTimer = null; D._openSeen = null;\n        D._stirred = null;\n    },", "D._stirred = null;\n    },"],
     ['a list still in memory is never read again', "D._liveArm(Math.max(0, D.LIVE_MS - (Date.now() - D._readAt)));", "/* mutated */"],
     ['a list still in memory waits a full minute more', "D._liveArm(Math.max(0, D.LIVE_MS - (Date.now() - D._readAt)));", "D._liveArm(D.LIVE_MS);"],
     ['a list long in memory is due in the past', "D._liveArm(Math.max(0, D.LIVE_MS - (Date.now() - D._readAt)));", "D._liveArm(D.LIVE_MS - (Date.now() - D._readAt));"],
@@ -181,7 +194,7 @@ const muts = [
     ['any number of issues is read one by one', "if (mine.length > D.LIVE_SINGLE) { return Promise.resolve(false); }", "/* mutated */"],
     ['LIVE_SINGLE issues are already too many', "if (mine.length > D.LIVE_SINGLE) { return Promise.resolve(false); }", "if (mine.length >= D.LIVE_SINGLE) { return Promise.resolve(false); }"],
     ['only the first read tells', "return r.indexOf(true) >= 0; });", "return r[0] === true; });"],
-    ['a failure inside reaches the action', "} catch (e) { return Promise.resolve(false); }\n    },\n\n    // The issue on screen shows", "} catch (e) { throw e; }\n    },\n\n    // The issue on screen shows"],
+    ['a failure inside reaches the action', "} catch (e) { return Promise.resolve(false); }\n    },\n\n    // An issue whose status", "} catch (e) { throw e; }\n    },\n\n    // An issue whose status"],
     ['an action that re-reads the issue does not tell the list', "try { JiTA.dv.changed(jitaCurrentKey()); } catch (e2) { /* the detail view's list is not up */ }", "/* mutated */"],
     ['...or fails with it', "try { JiTA.dv.changed(jitaCurrentKey()); } catch (e2) { /* the detail view's list is not up */ }", "JiTA.dv.changed(jitaCurrentKey());"],
     ['reports leaving the open set are not told to the list', "try { JiTA.dv.changed(keys); } catch (e) { /* the list is not up */ }", "/* mutated */"],
@@ -200,12 +213,81 @@ const muts = [
     ['another issue is not waited for afresh', SINCE, "var since = (was && was.status === st) ? was.at : Date.now(),"],
     ['every look starts the wait anew', SINCE, "var since = Date.now(),"],
     ['believed at first sight', "left = D.LIVE_SURE_MS - (Date.now() - since);", "left = 0;"],
-    ['never believed', "if (left <= 0) { D._openTold[key] = st; D.changed(key); return; }", "/* mutated */"],
-    ['what was acted on is not remembered', "if (left <= 0) { D._openTold[key] = st; D.changed(key); return; }", "if (left <= 0) { D.changed(key); return; }"],
-    ['the card is not read when the status is believed', "if (left <= 0) { D._openTold[key] = st; D.changed(key); return; }", "if (left <= 0) { D._openTold[key] = st; return; }"],
+    ['never believed', "if (left <= 0) { D._openTold[key] = st; D._follow(key); return; }", "/* mutated */"],
+    ['what was acted on is not remembered', "if (left <= 0) { D._openTold[key] = st; D._follow(key); return; }", "if (left <= 0) { D._follow(key); return; }"],
+    ['the card is not read when the status is believed', "if (left <= 0) { D._openTold[key] = st; D._follow(key); return; }", "if (left <= 0) { D._openTold[key] = st; return; }"],
     ['nothing looks again after the wait', "D._openTimer = setTimeout(D._watchOpen, Math.max(50, left));", "/* mutated */"],
     ['the wait is not remembered', "D._openSeen = { key: key, status: st, at: since };", "/* mutated */"],
-    ['the page is not looked at when it changes', "D._markSidebar();\n        D._watchOpen();\n    },", "D._markSidebar();\n    },"]
+    ['the page is not looked at when it changes', "D._markSidebar();\n        D._watchOpen();\n    },", "D._markSidebar();\n    },"],
+    // a search that is behind (v3.72.1)
+    ['a search that is behind is not noticed', BEHIND, "/* mutated */"],
+    ['a search counts as behind for ever', BEHIND, "if (t && D._sig(fresh[i]) !== D._sig(t.it)) { behind = true; }"],
+    ['a search that agrees still counts as behind', BEHIND, "if (t && now - t.at < D.LIVE_TRUST_MS) { behind = true; }"],
+    ['a search that is behind is not asked again soon', "if (behind) { D._liveArm(D.LIVE_LAG_MS); }", "/* mutated */"],
+    ['a search that is behind is asked again a minute later', "if (behind) { D._liveArm(D.LIVE_LAG_MS); }", "if (behind) { D._liveArm(D.LIVE_MS); }"],
+    ['the list is hurried at every read', "if (behind) { D._liveArm(D.LIVE_LAG_MS); }", "D._liveArm(D.LIVE_LAG_MS);"],
+    ['leaving the issue view remembers whose status menu was used', "D._openSeen = null;\n        D._stirred = null;\n    },", "D._openSeen = null;\n    },"],
+    // an issue whose status is being changed is followed
+    ['a followed issue is followed once more when left', F_STIR, "/* mutated */   // followed now"],
+    ['following one issue forgets another\'s status menu', F_STIR, "D._stirred = null;   // followed now"],
+    ['followed while the list is not up', F_GUARD, "if (D._index[key] == null || D._following[key]) { return false; }"],
+    ['an issue the list does not hold is followed', F_GUARD, "if (!D._mounted || D._following[key]) { return false; }"],
+    ['two follows of one issue at once', F_GUARD, "if (!D._mounted || D._index[key] == null) { return false; }"],
+    ['a hidden tab follows', "if (!D._seen()) { D._readAt = 0; return false; }", "/* mutated */"],
+    ['a hidden tab that followed nothing does not count its list as old', "if (!D._seen()) { D._readAt = 0; return false; }", "if (!D._seen()) { return false; }"],
+    ['a follow never ends', "var end = function () { delete D._following[key]; };", "var end = function () {};"],
+    ['a follow goes on after a new query', F_OUT, "if (!D._mounted || i == null) { end(); return; }"],
+    ['a follow goes on for a list that is gone', F_OUT, "if (gen !== D._gen || i == null) { end(); return; }"],
+    ['an issue that left the list is not survived', F_OUT, "if (gen !== D._gen || !D._mounted) { end(); return; }"],
+    ['the new status does not end the follow', F_NEW, "/* mutated */"],
+    ['the first read ends the follow whatever it brings', F_NEW, "if (true) { end(); D._liveArm(D.LIVE_AFTER_MS); return; }"],
+    ['the list is not read again once the status is new', F_NEW, "if (D._issues[i].status !== was) { end(); return; }"],
+    ['the list is read a full minute after the new status', F_NEW, "if (D._issues[i].status !== was) { end(); D._liveArm(D.LIVE_MS); return; }"],
+    ['the new status leaves the follow marked as under way', F_NEW, "if (D._issues[i].status !== was) { D._liveArm(D.LIVE_AFTER_MS); return; }"],
+    ['a status that never changes is read for ever', "if (n >= D.LIVE_FOLLOW.length) { end(); return; }", "/* mutated */"],
+    ['the last wait is not used', "if (n >= D.LIVE_FOLLOW.length) { end(); return; }", "if (n >= D.LIVE_FOLLOW.length - 1) { end(); return; }"],
+    ['a follow given up stays marked as under way', "if (n >= D.LIVE_FOLLOW.length) { end(); return; }", "if (n >= D.LIVE_FOLLOW.length) { return; }"],
+    ['every wait is the first', "setTimeout(read, D.LIVE_FOLLOW[n++]);", "setTimeout(read, D.LIVE_FOLLOW[0]); n++;"],
+    ['the issue is not read a second time', "setTimeout(read, D.LIVE_FOLLOW[n++]);", "n++;"],
+    ['a follow is not marked as under way', "D._following[key] = true;\n        read();", "read();"],
+    ['a follow reads nothing', "D._following[key] = true;\n        read();", "D._following[key] = true;"],
+    // the status menu of the issue on screen
+    ['the status menu counts while the list is not up', STIR, "if (key && key === D._locKey() && D._index[key] != null) { D._stirred = key; }"],
+    ['the status menu counts for a key the address does not name', STIR, "if (D._mounted && key && D._index[key] != null) { D._stirred = key; }"],
+    ['the status menu counts for an issue the list does not hold', STIR, "if (D._mounted && key && key === D._locKey()) { D._stirred = key; }"],
+    ['the status menu used is not remembered', STIR, "/* mutated */"],
+    ['any click counts as the status menu', CLICK, "if (t) { JiTA.dv._stir(JiTA.dv._crumbKey()); }"],
+    ['a click in the status field is nothing', CLICK, "/* mutated */"],
+    ['another part of the page is taken for the status field', CLICK, "if (t && t.closest && t.closest(SELECTORS.VC_DETAILS_GROUP)) { JiTA.dv._stir(JiTA.dv._crumbKey()); }"],
+    ['a click that cannot be read is not survived', "} catch (err) { /* nothing to follow */ }", "} catch (err) { throw err; }"],
+    ['clicks are not listened for', "document.addEventListener('click', D._onStatusClick, true);", "/* mutated */"],
+    ['clicks are heard only after Jira took them', "document.addEventListener('click', D._onStatusClick, true);", "document.addEventListener('click', D._onStatusClick, false);"],
+    // going on to another issue
+    ['the kept card goes while it is read', DROP, "D._issues = D._issues.filter(function (it) { return !it.kept; });"],
+    ['the kept card never goes', DROP, "/* mutated */"],
+    ['the list is drawn again though no card went', DROPPED, "D._reindex();\n        D._patchList();\n        return true;"],
+    ['the index keeps the card that went', DROPPED, "if (D._issues.length === n) { return false; }\n        D._patchList();\n        return true;"],
+    ['the card that went stays on screen', DROPPED, "if (D._issues.length === n) { return false; }\n        D._reindex();\n        return true;"],
+    ['the status menu used on an issue is never forgotten', MOVED, "var D = JiTA.dv, stirred = D._stirred;\n        D._dropKept();"],
+    ['going on leaves the kept card', MOVED, "var D = JiTA.dv, stirred = D._stirred;\n        D._stirred = null;"],
+    ['an issue left that the list does not hold is not survived', "if (!prev || D._index[prev] == null) { return; }\n        var card", "if (!prev) { return; }\n        var card"],
+    ['the status of whatever is on screen is taken for the issue left', "st = (D._crumbKey() === prev) ? jitaStatusText() : '';", "st = jitaStatusText();"],
+    ['leaving: a page with no status counts as another status', DIFFERS, "var differs = !!(card && st.toLowerCase() !== card.toLowerCase() && D._openTold[prev] !== st);"],
+    ['leaving: a card without a status counts as another status', DIFFERS, "var differs = !!(st && st.toLowerCase() !== card.toLowerCase() && D._openTold[prev] !== st);"],
+    ['leaving: the case of the status matters', DIFFERS, "var differs = !!(st && card && st !== card && D._openTold[prev] !== st);"],
+    ['leaving: a status acted on already is acted on again', DIFFERS, "var differs = !!(st && card && st.toLowerCase() !== card.toLowerCase());"],
+    ['leaving: the page never counts', DIFFERS, "var differs = false;"],
+    ['leaving: what was acted on is not remembered', "if (differs) { D._openTold[prev] = st; }", "/* mutated */"],
+    ['leaving: the status menu used does not count', LEFTIT, "if (differs) { D._follow(prev); }"],
+    ['leaving: the page does not count', LEFTIT, "if (stirred === prev) { D._follow(prev); }"],
+    ['leaving: the status menu used on any issue counts for the one left', LEFTIT, "if (stirred || differs) { D._follow(prev); }"],
+    ['the issue left is never followed', LEFTIT, "/* mutated */"],
+    ['a click on another card is not a move', "if (prev !== key) { D._moved(prev); }", "/* mutated */"],
+    ['the issue being read clicked again is a move', "if (prev !== key) { D._moved(prev); }", "D._moved(prev);"],
+    ['a click moves before the new issue is the one read', "D._activeKey = key;\n        if (prev !== key) { D._moved(prev); }", "if (prev !== key) { D._moved(prev); }\n        D._activeKey = key;"],
+    ['going on by a link is not a move', "if (prev !== loc) { D._moved(prev); }", "/* mutated */"],
+    ['the address naming the issue being read is a move', "if (prev !== loc) { D._moved(prev); }", "D._moved(prev);"],
+    ['a link moves before the new issue is the one read', "D._activeKey = loc;\n        if (prev !== loc) { D._moved(prev); }", "if (prev !== loc) { D._moved(prev); }\n        D._activeKey = loc;"]
 ];
 let allRed = true;
 muts.forEach(([name, a, b]) => {
