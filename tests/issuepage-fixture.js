@@ -19,6 +19,10 @@ const CSS = '<style>' +
     'label { display: block; font-size: 12px; } section { display: block; }' +
     '</style>';
 
+// Jira's own dates stand at the foot of the right column, in both makes: Created and Updated, and on an issue that has
+// been resolved a third row, Resolved (its name read in Jira's own script; drawn only while the issue has that date).
+const RESOLVED_ROW = '<div data-testid="resolved-date.ui.read.meta-date"><span>Resolved yesterday</span></div>';
+
 // ---- the page as it is now ----
 const crumb = (key) => '<a data-testid="issue.views.issue-base.foundation.breadcrumbs.current-issue.item" href="/browse/' + key + '"><span>' + key + '</span></a>';
 // One field: an unnamed box, in it the field with its label, its value and (pinned by an admin) a handle to drag it by.
@@ -136,7 +140,7 @@ const NEW = CSS + '<div id="jira-page-layout-main" data-testid="page-layout.main
                     group('zendesk-support-issue-context', 'Zendesk Support', '', true, '<div data-vc="context-group-zendesk-support-issue-context-body"><label for="ticket-list-subdomain">Select Zendesk subdomain</label></div>') +
                 '</div></div>') +
         '</div>' +
-        '<div><div data-testid="created-date.ui.read.meta-date"><span>Created 3 days ago</span></div><div data-testid="updated-date.ui.read.meta-date"><span>Updated yesterday</span></div></div>' +
+        '<div><div data-testid="created-date.ui.read.meta-date"><span>Created 3 days ago</span></div><div data-testid="updated-date.ui.read.meta-date"><span>Updated yesterday</span></div>' + RESOLVED_ROW + '</div>' +
         '</div>' +
     '</div>' +
     '</div></div></div>';
@@ -162,7 +166,7 @@ const OLD = CSS + '<div id="jira-page-layout-main" role="main"><div class="old-c
             oldField('assignee', 'Assignee', 'Unassigned') + oldField('labels', 'Labels', 'Russian') + oldField('duedate', 'Due date', 'None')) + '</div>' +
         oldGroup('development-context-panel', 'Development', '', '<span>Create branch</span>') +
         oldGroup('more-fields', 'More fields', 'Environment, Original estimate', oldField('environment', 'Environment', 'None')) +
-        '<div><div data-testid="created-date.ui.read.meta-date"><span>Created 3 days ago</span></div><div data-testid="updated-date.ui.read.meta-date"><span>Updated yesterday</span></div></div>' +
+        '<div><div data-testid="created-date.ui.read.meta-date"><span>Created 3 days ago</span></div><div data-testid="updated-date.ui.read.meta-date"><span>Updated yesterday</span></div>' + RESOLVED_ROW + '</div>' +
     '</div>' +
     '</div></div>';
 

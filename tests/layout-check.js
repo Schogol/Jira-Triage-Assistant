@@ -1296,8 +1296,28 @@ async function issueView(data) {
     const tgt = jitaDatesTarget(), dates = tgt ? jitaNewDatesEl(m.key, tgt) : null, statusBox = q(SELECTORS.STATUS_FIELD_WRAP);
     m.dates = tgt ? { row: tid(tgt.row), flow: !!tgt.flow, last: tgt.row.lastElementChild === dates, pos: getComputedStyle(dates).position, box: box(dates), rowBox: box(tgt.row), status: box(statusBox) } : null;
     if (dates) { dates.remove(); }
+    // ...and on a resolved issue the dates as the script itself reads and paints them, Jira's answer played here (the
+    // look the page watcher took at this issue was answered "no network": forgotten for this, and put back after it)
+    const ajax0 = $.ajax, asked = [], kids = (el) => Array.prototype.slice.call(el.children);
+    $.ajax = (o) => { asked.push(o.url); return $.Deferred().resolve({ fields: { created: '2026-12-14T12:00:00.000+0000', updated: '2026-12-16T12:00:00.000+0000', resolutiondate: '2026-12-15T12:00:00.000+0000' } }).promise(); };
+    delete jitaDatesFail[m.key];
+    delete jitaDatesCache[m.key];
+    jitaShowIssueDates();
+    $.ajax = ajax0;
+    const painted = q('#jita-issue-dates');
+    m.resolved = { asked: asked, rows: painted ? kids(painted).map((r) => ({ text: kids(r).map((s) => s.textContent).join(' '), box: box(r), date: box(r.lastElementChild) })) : [],
+        box: box(painted), rowBox: box(tgt && tgt.row), status: box(statusBox) };
+    if (painted) { painted.remove(); }
+    delete jitaDatesCache[m.key];
+    jitaDatesFail[m.key] = Date.now();
+    // Jira's own three at the foot of the column are hidden; a date row that the script shows nowhere is left as it is.
+    const lastOwn = q('[data-testid="resolved-date.ui.read.meta-date"]'), dueRow = document.createElement('div');
+    dueRow.setAttribute('data-testid', 'due-date.ui.read.meta-date');
+    dueRow.textContent = 'Due tomorrow';
+    if (lastOwn) { lastOwn.parentElement.appendChild(dueRow); }
     jitaHideNativeDates();
-    m.nativeDates = qa('[data-testid$="meta-date"]').map(shown);
+    m.nativeDates = qa('[data-testid$="meta-date"]').map((n) => tid(n).split('-date.')[0] + (shown(n) ? ' shown' : ' hidden'));
+    dueRow.remove();
 
     // ---- the status, read and patched by hand ----
     m.patched = JiTA.ui.softRefreshStatus('Attached');
@@ -1436,7 +1456,13 @@ function issueShared(t, m) {
     ok(t + ': taken out by Jira drawing their row again, they are put back', b.back.order.join() === BUTTON_IDS.join() && b.back.holders === b.holders, JSON.stringify(b.back));
     ok(t + ': a button clicked with the mouse gives the focus up, and the ring the page draws around it', b.focus.mouse.join() === 'given up,given up,given up,given up', b.focus.mouse.join());
     ok(t + ': ...one pressed by keyboard keeps it', b.focus.keys.join() === 'kept,kept,kept,kept', b.focus.keys.join());
-    ok(t + ': Jira\'s own Created and Updated at the foot of the column are hidden', m.nativeDates.length === 2 && m.nativeDates.every((s) => s === false), JSON.stringify(m.nativeDates));
+    ok(t + ': Jira\'s own Created, Updated and Resolved at the foot of the column are hidden, a date shown nowhere else is left', m.nativeDates.join() === 'created hidden,updated hidden,resolved hidden,due shown', m.nativeDates.join());
+    const rs = m.resolved;
+    ok(t + ': a resolved issue\'s dates are read once, Resolved with them, and stand as three rows: Created, Updated, Resolved', rs.asked.length === 1 && /\?fields=created,updated,resolutiondate$/.test(rs.asked[0]) &&
+        rs.rows.map((r) => r.text).join('|') === 'Created 14 Dec 2026|Updated 16 Dec 2026|Resolved 15 Dec 2026', rs.asked.join() + ' / ' + rs.rows.map((r) => r.text).join('|'));
+    ok(t + ': ...one under the other, each as wide as the others, their dates ending at one edge',
+        rs.rows.length === 3 && rs.rows.every((r, i) => (!i || r.box.t >= rs.rows[i - 1].box.b - PX) && near(r.box.w, rs.rows[0].box.w) && near(r.date.r, rs.rows[0].date.r)),
+        rs.rows.map((r) => 'y ' + r1(r.box.t) + '-' + r1(r.box.b) + ' w ' + r1(r.box.w) + ' date to ' + r1(r.date.r)).join(', '));
     ok(t + ': the status patched by hand changes its text and nothing else', m.patched === true && m.statusAfter.text === 'Attached', JSON.stringify(m.statusAfter));
     const s = m.side;
     ok(t + ': the Triage Assistant card is put in the right column, with its list', s.made === true && s.list && /\bjita-side-card\b/.test(s.cls), JSON.stringify({ made: s.made, list: s.list, cls: s.cls }));
@@ -1490,6 +1516,9 @@ function issueChecks(m) {
     ok(t + ': the dates go on top of the right column, the last thing in the box of the status', !!d && d.row === 'work-item-layout.layout-sidebar.sticky-status-container' && d.flow && d.last, JSON.stringify(d && { row: d.row, flow: d.flow, last: d.last }));
     ok(t + ': ...under the status, in the flow of the page, inside that box', !!d && d.pos === 'static' && d.box.t >= d.status.b - PX && d.box.l >= d.rowBox.l - PX && d.box.r <= d.rowBox.r + PX && d.box.b <= d.rowBox.b + PX,
         d ? d.pos + ', dates y ' + r1(d.box.t) + '-' + r1(d.box.b) + ', status to ' + r1(d.status.b) + ', box to ' + r1(d.rowBox.b) : 'no target');
+    const rs = m.resolved;
+    ok(t + ': ...a resolved issue\'s three rows too', !!rs.box && rs.box.t >= rs.status.b - PX && rs.box.l >= rs.rowBox.l - PX && rs.box.r <= rs.rowBox.r + PX && rs.box.b <= rs.rowBox.b + PX,
+        rs.box ? 'dates y ' + r1(rs.box.t) + '-' + r1(rs.box.b) + ', status to ' + r1(rs.status.b) + ', box to ' + r1(rs.rowBox.b) : 'not painted');
     ok(t + ': the status patched by hand keeps its two icons, and the buttons beside it', m.statusAfter.icons === 2 && m.statusAfter.buttons.join('|') === 'Attached|1|More actions', JSON.stringify(m.statusAfter));
     const s = m.side;
     ok(t + ': the card stands between Details and Development', /reorder-section\.details$/.test(s.prev) && /reorder-section\.dev$/.test(s.next) && /reorder-section\.details$/.test(s.anchor), s.prev + ' / ' + s.next + ' / ' + s.anchor);
@@ -1525,6 +1554,9 @@ function issueOldChecks(m) {
     ok(t + ': the buttons follow the quick-add button, in its look, with no holder', b.holders === 0 && b.afterTrigger && list.every((x) => x.cls === 'css-trigger' && x.parent !== 'jita-hbtns'), JSON.stringify({ holders: b.holders, after: b.afterTrigger, cls: list.map((x) => x.cls) }));
     const d = m.dates;
     ok(t + ': the dates go in the bar of the action icons, set at its left', !!d && d.row === 'jira-issue-header-actions' && !d.flow && d.pos === 'absolute', JSON.stringify(d && { row: d.row, flow: d.flow, pos: d.pos }));
+    const rs = m.resolved;
+    ok(t + ': ...a resolved issue\'s three rows not past the bar\'s top or bottom', !!rs.box && rs.box.t >= rs.rowBox.t - PX && rs.box.b <= rs.rowBox.b + PX,
+        rs.box ? 'dates y ' + r1(rs.box.t) + '-' + r1(rs.box.b) + ', bar ' + r1(rs.rowBox.t) + '-' + r1(rs.rowBox.b) : 'not painted');
     const s = m.side;
     ok(t + ': the card follows the Details slot, copied from a Jira group', s.prev === 'issue-view-context-items-details-panel-slot' && /\bjita-ta-native\b/.test(s.cls), s.prev + ' / ' + s.cls);
     ok(t + ': Declutter lists the fields and the groups, a group\'s name without its sub-title', m.fields.map((f) => f.label).join('|') === 'Assignee|Labels|Due date|Environment' && m.sections.map((x) => x.name).join('|') === 'Details|Development|More fields',
