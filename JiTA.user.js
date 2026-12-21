@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name        Jira Triage Assistant
-// @version     3.72.2
+// @version     3.72.3
 // @author      ISD BH Schogol, ISD Tulwar
 // @description Adds a Translate, Assign to GM, Convert to Defect and Close button to Jira, parses Log Files submitted from the EVE client, suggests similar existing defects on bug reports, and (on a defect) lists the open bug reports that best match it, brings back Jira's detail view (the issue list beside the open issue), and reads + translates text you select in screenshot attachments (in-browser OCR)
 // @updateURL   https://github.com/Schogol/Jira-Triage-Assistant/raw/main/JiTA.user.js
@@ -11,8 +11,8 @@
 // @match       https://fenriscreations.atlassian.net/wiki*
 // @match       https://*.cdn.prod.atlassian-dev.net/*
 // @require     https://ajax.googleapis.com/ajax/libs/jquery/3.7.1/jquery.min.js#sha256=/JqT3SQfawRcv/BIHPThkBvs0OEvtFFmqPF/lYI/Cxo=
-// @resource    changelog https://raw.githubusercontent.com/Schogol/Jira-Triage-Assistant/main/CHANGELOG.md?v=3.72.2
-// @resource    settingswindow https://raw.githubusercontent.com/Schogol/Jira-Triage-Assistant/main/settings-window.json?v=3.72.2
+// @resource    changelog https://raw.githubusercontent.com/Schogol/Jira-Triage-Assistant/main/CHANGELOG.md?v=3.72.3
+// @resource    settingswindow https://raw.githubusercontent.com/Schogol/Jira-Triage-Assistant/main/settings-window.json?v=3.72.3
 // @resource    eveplaces https://raw.githubusercontent.com/Schogol/Jira-Triage-Assistant/main/eve-places.json?v=2026-12-06
 // @resource    evetypes https://raw.githubusercontent.com/Schogol/Jira-Triage-Assistant/main/eve-types.json?v=2026-12-06
 // @resource    evemessages https://raw.githubusercontent.com/Schogol/Jira-Triage-Assistant/main/eve-messages.json?v=2026-12-06
@@ -606,14 +606,16 @@ var jitaButtonObserver = new MutationObserver(function () {
 if (!JITA_NO_JIRA_UI) { jitaButtonObserver.observe(document.body, { childList: true, subtree: true }); }
 
 
-// ---- Surface the issue's Created / Updated dates at the TOP of the header ----
-// Jira only renders Created/Updated ("N ago") at the very BOTTOM of the right context column, so you have to
-// scroll to see them. Mirror them into the top header bar (the empty space between the breadcrumb and the
-// lock / watch / share / … action icons) so they're visible at a glance. Same-origin REST read, cached per
-// issue. Always on for issue pages; cheap early-exit once mounted for the current issue.
-var jitaDatesCache = {};   // issueKey -> { created, updated, at } ISO strings + when they were fetched
+// ---- Surface the issue's Created / Updated / Resolved dates at the TOP of the header ----
+// Jira only renders Created/Updated ("N ago"), and Resolved on an issue that has been resolved, at the very BOTTOM of
+// the right context column, so you have to scroll to see them. Mirror them into the top header bar (the empty space
+// between the breadcrumb and the lock / watch / share / … action icons) so they're visible at a glance. Same-origin
+// REST read, cached per issue. Always on for issue pages; cheap early-exit once mounted for the current issue.
+var jitaDatesCache = {};   // issueKey -> { created, updated, resolved, at, native } ISO strings (resolved: null on an issue never
+                           // resolved) + when they were fetched, and whether Jira's own Resolved row was on the page then
 var jitaDatesFail = {};    // issueKey -> when its last fetch failed
 var JITA_DATES_TTL_MS = 60 * 1000;   // refetch dates this old (an edit moves Updated), and retry a failed fetch after this
+var JITA_NATIVE_RESOLVED = '[data-testid="resolved-date.ui.read.meta-date"]';   // Jira's own Resolved row, drawn only while the issue has a resolved date
 
 // Find where to drop the dates element. The lock / watch / share / … icons live in the sticky header bar
 // #jira-issue-header-actions, which spans the full width of the issue's right-most context column but only
@@ -644,7 +646,13 @@ function jitaShowIssueDates() {
     // Jira's own dates are hidden (jitaHideNativeDates), so these are the only ones on screen: they used to be fetched
     // once per tab, so a later visit showed the first visit's Updated, and a fetch that failed once never ran again.
     var now = Date.now(), c = jitaDatesCache[key];
-    var due = (!c || now - c.at >= JITA_DATES_TTL_MS) && !(jitaDatesFail[key] && now - jitaDatesFail[key] < JITA_DATES_TTL_MS);
+    // Jira draws its own Resolved row the moment an issue is closed, and jitaHideNativeDates hides it at once. So when
+    // that row has come since the dates were read, and they hold no Resolved, they are read again now, not a minute on
+    // (once: what a read made with the row there answers is taken as it is, until the row goes and comes again).
+    var nat = !!document.querySelector(JITA_NATIVE_RESOLVED);
+    if (c && !nat) { c.native = false; }
+    var closedSince = !!c && nat && !c.native && !c.resolved;
+    var due = (!c || now - c.at >= JITA_DATES_TTL_MS || closedSince) && !(jitaDatesFail[key] && now - jitaDatesFail[key] < JITA_DATES_TTL_MS);
     var existing = document.getElementById('jita-issue-dates');
     var el = (existing && existing.getAttribute('data-key') === key && existing.isConnected) ? existing : null;
     if (el && (!due || el.getAttribute('data-fetching'))) { return; }   // shown, and fresh or on its way
@@ -656,7 +664,7 @@ function jitaShowIssueDates() {
         el = jitaNewDatesEl(key, tgt);
     }
 
-    function paint(created, updated) {
+    function paint(d) {
         if (el.getAttribute('data-key') !== key || !el.isConnected) { return; }   // navigated away meanwhile
         el.textContent = '';
         function part(label, iso) {
@@ -673,20 +681,21 @@ function jitaShowIssueDates() {
             row.appendChild(val);
             el.appendChild(row);
         }
-        part('Created', created);
-        part('Updated', updated);
+        part('Created', d.created);
+        part('Updated', d.updated);
+        part('Resolved', d.resolved);   // Jira's order; no row on an issue never resolved
     }
 
-    if (c) { paint(c.created, c.updated); }
+    if (c) { paint(c); }
     if (!due) { return; }
     el.setAttribute('data-fetching', '1');
-    $.ajax({ url: 'https://fenriscreations.atlassian.net/rest/api/2/issue/' + key + '?fields=created,updated', dataType: 'json' })
+    $.ajax({ url: 'https://fenriscreations.atlassian.net/rest/api/2/issue/' + key + '?fields=created,updated,resolutiondate', dataType: 'json' })
         .done(function (d) {
             var f = (d && d.fields) || {};
             delete jitaDatesFail[key];
-            jitaDatesCache[key] = { created: f.created || null, updated: f.updated || null, at: Date.now() };
+            jitaDatesCache[key] = { created: f.created || null, updated: f.updated || null, resolved: f.resolutiondate || null, native: nat, at: Date.now() };
             el.removeAttribute('data-fetching');
-            paint(jitaDatesCache[key].created, jitaDatesCache[key].updated);
+            paint(jitaDatesCache[key]);
         })
         .fail(function () {
             jitaDatesFail[key] = Date.now();
@@ -702,8 +711,8 @@ function jitaNewDatesEl(key, tgt) {
     el.setAttribute('data-key', key);
     // Absolutely positioned near the LEFT edge of the sticky header bar (its positioning context), vertically
     // centered with the icons. A small left inset (not 0) clears the bar's left clip/overflow so the first
-    // characters aren't cut off. Two stacked rows; each row is a flex with the LABEL left and the DATE pushed
-    // to the right (margin-left:auto), and the rows stretch to the same width so the dates line up right-bound.
+    // characters aren't cut off. Two stacked rows, three on a resolved issue; each row is a flex with the LABEL left and
+    // the DATE pushed to the right (margin-left:auto), and the rows stretch to the same width so the dates line up right-bound.
     el.style.cssText = (tgt.flow ? 'margin-top:6px; width:fit-content; min-width:190px;' : 'position:absolute; left:24px; top:50%; transform:translateY(-50%);') +
         ' display:flex; flex-direction:column; gap:1px;' +
         ' font-size:12px; line-height:1.35; color:var(--ds-text-subtle,#8c9bab); white-space:nowrap; user-select:none;';
@@ -712,14 +721,14 @@ function jitaNewDatesEl(key, tgt) {
     return el;
 }
 
-// Jira renders the issue's Created/Updated timestamps a second time at the very BOTTOM of the right context
-// column (the spot you'd otherwise have to scroll to). Now that we mirror them into the top header, hide that
-// native block so the date isn't shown twice. Jira gives those rows stable testids
-// ("created-date.ui.read.meta-date" / "updated-date.ui.read.meta-date"), so we target exactly those two: a suffix
-// match also hid any other date Jira lists there, such as Resolved, which is not mirrored anywhere. Idempotent.
+// Jira renders the issue's Created/Updated/Resolved timestamps a second time at the very BOTTOM of the right context
+// column (the spot you'd otherwise have to scroll to). Now that we mirror them into the top header, hide those
+// native rows so no date is shown twice. Jira gives them stable testids ("created-date.ui.read.meta-date",
+// "updated-date...", "resolved-date..."), so we target exactly the three that are mirrored: a suffix match would
+// also hide any other date Jira comes to list there, with nothing showing it anywhere. Idempotent.
 function jitaHideNativeDates() {
     var nodes = document.querySelectorAll(
-        '[data-testid="created-date.ui.read.meta-date"], [data-testid="updated-date.ui.read.meta-date"]');
+        '[data-testid="created-date.ui.read.meta-date"], [data-testid="updated-date.ui.read.meta-date"], ' + JITA_NATIVE_RESOLVED);
     for (var i = 0; i < nodes.length; i++) {
         var n = nodes[i];
         if (n.getAttribute('data-jita-hidden-dates')) { continue; }   // already hidden

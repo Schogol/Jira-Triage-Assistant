@@ -6,13 +6,26 @@ const src = fs.readFileSync(process.env.JITA_SRC || require('path').join(__dirna
 const H = 'pageui-check.js';
 const muts = [
     // ---- header dates ----
-    [H, 'dates are never refetched', 'var due = (!c || now - c.at >= JITA_DATES_TTL_MS) &&', 'var due = (!c) &&'],
+    [H, 'dates are never refetched', 'var due = (!c || now - c.at >= JITA_DATES_TTL_MS || closedSince) &&', 'var due = (!c || closedSince) &&'],
     [H, 'a failed fetch is retried at once', ' && !(jitaDatesFail[key] && now - jitaDatesFail[key] < JITA_DATES_TTL_MS);', ';'],
     [H, 'a refetch already on its way is started again', "    if (el && (!due || el.getAttribute('data-fetching'))) { return; }", '    if (el && !due) { return; }'],
     [H, 'a failed fetch leaves its element', "            if (!jitaDatesCache[key] && el.parentNode) { el.parentNode.removeChild(el); }   // gone, so a later pass tries again\n", ''],
     [H, 'a failure is not remembered', '            jitaDatesFail[key] = Date.now();\n', ''],
-    [H, 'fetched dates carry no time', 'updated: f.updated || null, at: Date.now() };', 'updated: f.updated || null };'],
-    [H, 'cached dates wait for the refetch', '    if (c) { paint(c.created, c.updated); }\n', ''],
+    [H, 'fetched dates carry no time', 'native: nat, at: Date.now() };', 'native: nat };'],
+    [H, 'cached dates wait for the refetch', '    if (c) { paint(c); }\n', ''],
+    // ---- the Resolved date (v3.72.3) ----
+    [H, 'Resolved is not asked for', "'?fields=created,updated,resolutiondate'", "'?fields=created,updated'"],
+    [H, 'Resolved is asked for and not kept', 'resolved: f.resolutiondate || null, ', 'resolved: null, '],
+    [H, 'Resolved is not shown', "        part('Resolved', d.resolved);   // Jira's order; no row on an issue never resolved\n", ''],
+    [H, 'Resolved stands above Updated', "        part('Updated', d.updated);\n        part('Resolved', d.resolved);", "        part('Resolved', d.resolved);\n        part('Updated', d.updated);"],
+    [H, 'Resolved gets a row on an issue never resolved', '            if (!iso) { return; }\n            var row = document.createElement', '            var row = document.createElement'],
+    [H, 'an issue closed on the page waits its minute', ' || closedSince) &&', ') &&'],
+    [H, 'an open issue is read at every look', 'var closedSince = !!c && nat && !c.native && !c.resolved;', 'var closedSince = !!c && !c.native && !c.resolved;'],
+    [H, 'a resolved issue is read again when Jira draws its row', 'var closedSince = !!c && nat && !c.native && !c.resolved;', 'var closedSince = !!c && nat && !c.native;'],
+    [H, 'an answer without Resolved is asked for over and over', 'var closedSince = !!c && nat && !c.native && !c.resolved;', 'var closedSince = !!c && nat && !c.resolved;'],
+    [H, 'the row there at the read is not remembered', 'native: nat, at: Date.now() };', 'native: false, at: Date.now() };'],
+    [H, 'the row is remembered as there at every read', 'native: nat, at: Date.now() };', 'native: true, at: Date.now() };'],
+    [H, 'the going of Jira\'s row is not noticed', '    if (c && !nat) { c.native = false; }\n', ''],
     // ---- declutter ----
     [H, 'only what this pass found is reconciled', '            if (keep.indexOf(hidden[h]) !== -1) { continue; }', '            if (true) { continue; }'],
     [H, 'detection runs with nothing configured', '        if (cfg && (cfg.fields.length || cfg.sections.length)) {', '        if (cfg) {'],

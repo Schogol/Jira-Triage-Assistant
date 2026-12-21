@@ -125,6 +125,11 @@ const muts = [
     [ISSUE, 'the dates on the new page are set as in the old bar', 'return top ? { row: top, before: null, flow: true } : null;', 'return top ? { row: top, before: null } : null;'],
     [ISSUE, 'dates in the flow are positioned all the same', "el.style.cssText = (tgt.flow ? 'margin-top:6px;", "el.style.cssText = (false ? 'margin-top:6px;"],
     [OLDP, "the old bar's dates are put in the flow", "el.style.cssText = (tgt.flow ? 'margin-top:6px;", "el.style.cssText = (true ? 'margin-top:6px;"],
+    // ...Resolved with them (v3.72.3)
+    [ISSUE, "Jira's own Resolved stays at the foot of the column", `[data-testid="updated-date.ui.read.meta-date"], ' + JITA_NATIVE_RESOLVED);`, `[data-testid="updated-date.ui.read.meta-date"]');`],
+    [OLDP, 'every date row at the foot is hidden, shown on top or not', `[data-testid="updated-date.ui.read.meta-date"], ' + JITA_NATIVE_RESOLVED);`, `[data-testid="updated-date.ui.read.meta-date"], [data-testid$="-date.ui.read.meta-date"]');`],
+    [ISSUE, 'the rows of the dates stand side by side', "' display:flex; flex-direction:column; gap:1px;'", "' display:flex; flex-direction:row; gap:1px;'"],
+    [OLDP, 'a date follows its label, wherever that ends', "            val.style.marginLeft = 'auto';", "            val.style.marginLeft = '0';"],
     // the cards
     [ISSUE, 'the card is copied from a Jira group on the new page too', '        if (!jitaNewIssuePage()) {\n            var inners = document.querySelectorAll(', '        if (true) {\n            var inners = document.querySelectorAll('],
     [ISSUE, "the new page's Details section is no place for the cards", ', [data-testid="work-item-layout.layout-sidebar.reorder-section.details"]\',', "',"],

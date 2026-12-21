@@ -14,6 +14,12 @@ with JiTA.changelog.parse; tests/changelog-check.js fails the build on any line 
 node tests/release.js patch --fix "..." (or minor --feature "...") does the first three: see tests/README.md.
 -->
 
+## 3.72.3 (2026-12-20)
+
+### Fixed issues
+
+- Issue page: on a resolved issue the Resolved date now stands on top of the right column with Created and Updated, instead of alone at the foot of the column. An issue you close gets it there at once.
+
 ## 3.72.2 (2026-12-20)
 
 ### Fixed issues

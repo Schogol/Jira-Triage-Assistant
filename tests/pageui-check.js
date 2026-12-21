@@ -1,6 +1,7 @@
 // pageui-check.js - small page fixes (v3.38.20). Evals the real code against stubs:
 //  - the header's Created / Updated dates are refetched once they are a minute old (they were fetched once per tab),
 //    and a failed fetch is retried a minute later instead of never
+//  - a resolved issue's Resolved date is shown under them (v3.72.3), and an issue closed on the page gets it at once
 //  - declutter un-hides whatever its pass does not keep (a container hidden while a section title stood alone stayed
 //    hidden until reload), and does no detection with nothing configured or off an issue
 //  - the Extra Buttons setting changed in another tab updates this tab's copy, and switching on goes through the
@@ -35,23 +36,23 @@ function Node(tag) {
     return n;
 }
 const row0 = Node('header');
-let issueKey = 'EBR-1', now = 1000000, ajax = [];
+let issueKey = 'EBR-1', now = 1000000, ajax = [], nativeResolved = false;   // nativeResolved: Jira's own Resolved row is on the page
 const realNow = Date.now;
 Date.now = () => now;
 global.issueItem = '#crumb';
 global.document = {
-    querySelector: (s) => (s === issueItem && issueKey ? { textContent: issueKey } : null),
+    querySelector: (s) => (s === issueItem && issueKey ? { textContent: issueKey } : s === JITA_NATIVE_RESOLVED && nativeResolved ? {} : null),
     getElementById: (id) => { const walk = (n) => { for (const k of n.kids) { if (k.id === id) { return k; } const f = walk(k); if (f) { return f; } } return null; }; return walk(row0); },
     createElement: (t) => Node(t.toUpperCase())
 };
 global.jitaDatesTarget = () => ({ row: row0, before: null });
-global.JiTA = { util: { fmtDate: (iso) => iso.slice(0, 10) } };
+global.JiTA = { util: { fmtDate: (iso) => String(iso).slice(0, 10) } };
 global.$ = { ajax: (o) => { const r = { url: o.url, done(fn) { r.d = fn; return r; }, fail(fn) { r.f = fn; return r; } }; ajax.push(r); return r; } };
-(0, eval)(src.split('\n').filter((l) => /^var (jitaDatesCache|jitaDatesFail|JITA_DATES_TTL_MS) = /.test(l)).map((l) => l.replace(/^var /, 'global.')).join('\n'));
+(0, eval)(src.split('\n').filter((l) => /^var (jitaDatesCache|jitaDatesFail|JITA_DATES_TTL_MS|JITA_NATIVE_RESOLVED) = /.test(l)).map((l) => l.replace(/^var /, 'global.')).join('\n'));
 (0, eval)(fnSrc('jitaShowIssueDates'));
 if (src.indexOf('\nfunction jitaNewDatesEl(') >= 0) { (0, eval)(fnSrc('jitaNewDatesEl')); }
 const shown = () => { const el = document.getElementById('jita-issue-dates'); return el ? el.textContent : null; };
-const answer = (r, created, updated) => r.d({ fields: { created: created, updated: updated } });
+const answer = (r, created, updated, resolved) => { if (r) { r.d({ fields: { created: created, updated: updated, resolutiondate: resolved === undefined ? null : resolved } }); } };
 
 jitaShowIssueDates();
 ok('an issue\'s dates are fetched once', ajax.length === 1 && shown() === '…', ajax.length + ' / ' + shown());
@@ -89,6 +90,80 @@ ok('...and waits a minute before the next try', ajax.length === 5, String(ajax.l
 issueKey = 'EBR-1';   // back to the first issue, whose dates are long stale by now
 jitaShowIssueDates();
 ok('going back to an issue shows its last dates at once while they are fetched again', shown() === 'Created2026-09-01Updated2026-10-03' && ajax.length === 6, shown() + ' / ' + ajax.length);
+
+// Resolved: asked for with the other two, and a third row on an issue that has been resolved
+ok('Resolved is asked for with Created and Updated', ajax.every((r) => /\?fields=created,updated,resolutiondate$/.test(r.url)), ajax[0].url);
+issueKey = 'EBR-3';
+nativeResolved = true;   // a closed issue, Jira's own row drawn already
+jitaShowIssueDates();
+answer(ajax[6], '2026-11-01T10:00', '2026-11-03T10:00', '2026-11-02T10:00');
+ok('a resolved issue shows Resolved as a third row, after Updated', shown() === 'Created2026-11-01Updated2026-11-03Resolved2026-11-02', shown());
+const rows = document.getElementById('jita-issue-dates').kids;
+ok('...each row made the same way: its label, then its date', rows.length === 3 && rows.every((r) => r.kids.length === 2) && rows[2].kids[0].textContent === 'Resolved', String(rows.length));
+now += 2000;
+jitaShowIssueDates();
+ok('...and is not read again for Jira\'s row being there', ajax.length === 7, String(ajax.length));
+issueKey = 'EBR-4';
+nativeResolved = false;   // an open issue
+jitaShowIssueDates();
+answer(ajax[7], '2026-11-05T10:00', '2026-11-06T10:00', null);
+ok('an issue never resolved shows no Resolved row', shown() === 'Created2026-11-05Updated2026-11-06', shown());
+now += 2000;
+jitaShowIssueDates();
+ok('...and is not read again while it stays open', ajax.length === 8, String(ajax.length));
+nativeResolved = true;   // closed on the page: Jira draws its Resolved row
+jitaShowIssueDates();
+ok('closed on the page, its dates are read again at once, the old ones kept on screen meanwhile', ajax.length === 9 && shown() === 'Created2026-11-05Updated2026-11-06', ajax.length + ' / ' + shown());
+jitaShowIssueDates();
+ok('...once', ajax.length === 9, String(ajax.length));
+answer(ajax[8], '2026-11-05T10:00', '2026-11-07T09:00', '2026-11-07T09:00');
+ok('...and Resolved joins the other two', shown() === 'Created2026-11-05Updated2026-11-07Resolved2026-11-07', shown());
+now += 2000;
+jitaShowIssueDates();
+ok('...with nothing more to read', ajax.length === 9, String(ajax.length));
+// An answer that holds no Resolved although Jira's row is there is taken as it is: no reading it over and over.
+issueKey = 'EBR-5';
+nativeResolved = false;
+jitaShowIssueDates();
+answer(ajax[9], '2026-11-08T10:00', '2026-11-08T10:00', null);
+nativeResolved = true;   // closed before anything else looked at the page
+jitaShowIssueDates();
+ok('closed right after its read, an issue is read again all the same', ajax.length === 11, String(ajax.length));
+answer(ajax[10], '2026-11-08T10:00', '2026-11-09T10:00', null);
+now += 2000;
+jitaShowIssueDates();
+ok('an answer without Resolved, Jira\'s row there, is not asked for over and over', ajax.length === 11 && shown() === 'Created2026-11-08Updated2026-11-09', ajax.length + ' / ' + shown());
+nativeResolved = false;   // the row goes (reopened)...
+now += 2000;
+jitaShowIssueDates();
+ok('Jira\'s row going asks for nothing', ajax.length === 11, String(ajax.length));
+nativeResolved = true;    // ...and comes again (closed once more)
+now += 2000;
+jitaShowIssueDates();
+ok('...its coming again does', ajax.length === 12, String(ajax.length));
+ajax[11].f();
+jitaShowIssueDates();
+ok('a read for the row that failed waits its minute like any other', ajax.length === 12 && shown() === 'Created2026-11-08Updated2026-11-09', ajax.length + ' / ' + shown());
+now += 61000;
+jitaShowIssueDates();
+ok('...and is made again then', ajax.length === 13, String(ajax.length));
+// A read under way when the issue is closed can still answer without Resolved: the next look reads again.
+issueKey = 'EBR-6';
+nativeResolved = false;
+jitaShowIssueDates();
+nativeResolved = true;
+answer(ajax[13], '2026-11-10T10:00', '2026-11-10T10:00', null);
+jitaShowIssueDates();
+ok('a read under way while the issue was closed is followed by another', ajax.length === 15, String(ajax.length));
+// ...but a resolved issue read before Jira drew its row has its Resolved already: the row coming asks for nothing.
+issueKey = 'EBR-7';
+nativeResolved = false;
+jitaShowIssueDates();
+answer(ajax[15], '2026-11-11T10:00', '2026-11-12T10:00', '2026-11-12T10:00');
+nativeResolved = true;
+jitaShowIssueDates();
+ok('a resolved issue read before Jira drew its row is not read again when the row comes', ajax.length === 16 && shown() === 'Created2026-11-11Updated2026-11-12Resolved2026-11-12', ajax.length + ' / ' + shown());
+nativeResolved = false;
 Date.now = realNow;
 
 // ================= declutter =================
