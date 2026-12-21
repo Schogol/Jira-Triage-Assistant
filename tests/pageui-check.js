@@ -169,12 +169,26 @@ global.jitaConvertButtonState = () => {};
 global.jitaConvertClick = () => {};
 global.jitaCloseClick = () => {};   // the Close button's handler once v3.38.16 is in
 global.jitaButtonAnchor = () => ({ old: {} });   // the page as it was: the buttons follow the quick-add trigger (the new page: layout-check.js)
+(0, eval)(fnSrc('jitaUnfocus'));                   // bound to the four buttons at the end of addButtons
 global.flagOn = () => false;
 require('./logstub')(JiTA);   // the translate handler logs its failure through JiTA.log
 (0, eval)(cut('\nfunction addButtons(', '\n};\n') + '\n};');
 addButtons();
 const log0 = console.log;
 const translate = async (r) => { results = r.slice(); alerts = []; logs = []; console.log = (...a) => { logs.push(a.join(' ')); }; handler(); await flush(); await flush(); console.log = log0; };
+// ================= a clicked button gives the focus up =================
+// (That every button has this handler, once, and what a real click does: layout-check.js, in a browser.)
+let blurs = 0, unfocusThrew = null;
+const pressed = { blur: () => { blurs++; } };
+jitaUnfocus({ detail: 1, currentTarget: pressed });
+ok('a click with the mouse takes the focus off the button', blurs === 1, String(blurs));
+jitaUnfocus({ detail: 2, currentTarget: pressed });
+ok('...the second click of a double click as well', blurs === 2, String(blurs));
+jitaUnfocus({ detail: 0, currentTarget: pressed });
+ok('a press by keyboard, a click that counts no clicks, leaves the focus where it is', blurs === 2, String(blurs));
+try { jitaUnfocus(); jitaUnfocus({ detail: 1 }); jitaUnfocus({ detail: 1, currentTarget: {} }); } catch (e) { unfocusThrew = e; }
+ok('a click that names no button, or a thing that cannot give the focus up, breaks nothing', unfocusThrew === null && blurs === 2, String(unfocusThrew));
+
 (async () => {
     await translate(['title', 'desc', 'steps']);
     ok('a full translation says nothing more (control)', alerts.length === 0 && texts['#summary'] === 'title', alerts.join());

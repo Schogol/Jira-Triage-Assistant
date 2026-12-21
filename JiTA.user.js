@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name        Jira Triage Assistant
-// @version     3.72.1
+// @version     3.72.2
 // @author      ISD BH Schogol, ISD Tulwar
 // @description Adds a Translate, Assign to GM, Convert to Defect and Close button to Jira, parses Log Files submitted from the EVE client, suggests similar existing defects on bug reports, and (on a defect) lists the open bug reports that best match it, brings back Jira's detail view (the issue list beside the open issue), and reads + translates text you select in screenshot attachments (in-browser OCR)
 // @updateURL   https://github.com/Schogol/Jira-Triage-Assistant/raw/main/JiTA.user.js
@@ -11,8 +11,8 @@
 // @match       https://fenriscreations.atlassian.net/wiki*
 // @match       https://*.cdn.prod.atlassian-dev.net/*
 // @require     https://ajax.googleapis.com/ajax/libs/jquery/3.7.1/jquery.min.js#sha256=/JqT3SQfawRcv/BIHPThkBvs0OEvtFFmqPF/lYI/Cxo=
-// @resource    changelog https://raw.githubusercontent.com/Schogol/Jira-Triage-Assistant/main/CHANGELOG.md?v=3.72.1
-// @resource    settingswindow https://raw.githubusercontent.com/Schogol/Jira-Triage-Assistant/main/settings-window.json?v=3.72.1
+// @resource    changelog https://raw.githubusercontent.com/Schogol/Jira-Triage-Assistant/main/CHANGELOG.md?v=3.72.2
+// @resource    settingswindow https://raw.githubusercontent.com/Schogol/Jira-Triage-Assistant/main/settings-window.json?v=3.72.2
 // @resource    eveplaces https://raw.githubusercontent.com/Schogol/Jira-Triage-Assistant/main/eve-places.json?v=2026-12-06
 // @resource    evetypes https://raw.githubusercontent.com/Schogol/Jira-Triage-Assistant/main/eve-types.json?v=2026-12-06
 // @resource    evemessages https://raw.githubusercontent.com/Schogol/Jira-Triage-Assistant/main/eve-messages.json?v=2026-12-06
@@ -202,6 +202,7 @@ var SELECTORS = {
     HEADER_ACTIONS_ID: 'jira-issue-header-actions',   // element id: used bare (getElementById) and as '#' + id (closest)
     ADD_COMMENT_BTN:   'button[data-testid="add-comment-button"]',
     SUMMARY_HEADING:   "h1[data-testid='issue.views.issue-base.foundation.summary.heading'], h1[data-testid='work.item.summary.heading']",
+    SUMMARY_WRAP:      '[data-testid="work-item-layout.layout-header.summary-field-wrapper"]',   // the new page: the title's box, the one thing beside the row of icon buttons
     DESC_CONTAINER:    "div[data-component-selector='jira-issue-view-rich-text-inline-edit-view-container']",
     STATUS_FIELD_WRAP: "div[data-testid='issue.views.issue-base.foundation.status.status-field-wrapper'], div[data-testid='status-category-actions-container.status-category-actions-container']",
     CODE_BLOCK:        "[data-testid='code-block']",   // <span> (small files) OR <code> (large files use a different Jira layout, same testid); also spliced as CODE_BLOCK + ':contains(<header>)' by the parser
@@ -394,8 +395,10 @@ function removeFeedbackButton() {
 // error stopped the whole script from loading on a bug report opened from a link or a reload.
 var jitaConvertBusy = {};
 // The buttons' look on the new issue page, text buttons of their own (an icon button's classes leave a label no room).
-// Here for the same reason: adding the buttons at load reads both.
+// Here for the same reason: adding the buttons at load reads both. .jita-under: the holder on a line of its own under
+// the title (jitaButtonUnder), at the left whatever the box around it does with what it holds.
 var JITA_HBTN_CSS = '#jita-hbtns { display: inline-flex; align-items: center; gap: 6px; margin-left: 8px; flex-wrap: wrap; }' +
+    ' #jita-hbtns.jita-under { display: flex; margin: 6px 0 4px; align-self: flex-start; }' +
     ' .jita-hbtn { font: inherit; font-size: 13px; font-weight: 500; line-height: 1; height: 32px; padding: 0 10px; border-radius: 4px; cursor: pointer; white-space: nowrap;' +
     ' border: 1px solid var(--ds-border, #738496); background: transparent; color: var(--ds-text-subtle, #9fadbc); }' +
     ' .jita-hbtn:hover { background: var(--ds-background-neutral-subtle-hovered, rgba(161, 189, 217, 0.08)); color: var(--ds-text, #b6c2cf); }' +
@@ -442,17 +445,20 @@ function ensureButtonsPresent() {
     }
     var anchor = jitaButtonAnchor();
     if (!anchor) { return; } // action bar not ready yet
-    // ...and a holder put in while the row had not all its icon buttons stands in a box around the row: it is moved.
-    var astray = !!(holder && anchor.row && holder.parentNode !== anchor.row);
+    // ...and a holder that is not where it belongs (put in while the row had not all its icon buttons, or before the
+    // title was drawn; or Jira drew the title's line anew beside it) is moved.
+    var astray = !!(holder && anchor.row && jitaHolderAstray(holder, anchor));
     if ($('#translateButton').length && !astray) { return; }                // already present, nothing to do
     if (!$(issueItem + ':contains("EBR")').length) { return; } // not a bug report
     addButtons();
 }
 
 // Where the buttons go: { old: the quick-add trigger } on the issue page as it was (they copy its look and follow it), or
-// { row } on the page as it is now: the row of icon buttons under the title (app actions, Add to work item, Agents; the
-// three are not siblings, so the row is the lowest box holding the first and the last of those there are, and more than
-// one thing). Null while neither is drawn.
+// { row, under } on the page as it is now. row: the row of icon buttons beside the title (app actions, Add to work item,
+// Agents; the three are not siblings, so the row is the lowest box holding the first and the last of those there are, and
+// more than one thing). under: the box the buttons' holder follows, to stand on a line of its own under the title
+// (jitaButtonUnder); null where there is none, and the holder is then the last thing in the row. Null while neither
+// page's place is drawn.
 function jitaButtonAnchor() {
     var q = function (sel) { return document.querySelector(sel); };
     var old = q(SELECTORS.QUICK_ADD_TRIGGER);
@@ -461,7 +467,45 @@ function jitaButtonAnchor() {
     if (!first) { return null; }
     var last = q(SELECTORS.HEADER_AGENTS) || q(SELECTORS.HEADER_ADD) || first, row = first.parentElement;
     while (row && row !== document.body && (!row.contains(last) || row.children.length < 2)) { row = row.parentElement; }
-    return row && row !== document.body ? { row: row } : null;
+    return row && row !== document.body ? { row: row, under: jitaButtonUnder(row) } : null;
+}
+// The new page: the box after which the buttons' holder goes, so that it stands on a line of its own under the title.
+// Beside the title, in the row of icon buttons, the four buttons left the summary a third of its line (v3.72.2). The
+// title's line is the lowest box holding the summary and that row; climbing from it, the first box whose parent stacks
+// what it holds (a block, or a flex column) is the one, whatever Jira nests in between. Looked for inside the issue's
+// header only, and three boxes up where no header is around the line. Null with no summary on the page or no such box.
+// The summary is known by its box before its heading: the heading is gone while someone edits the title, and the
+// buttons are not to jump back beside it for that long.
+function jitaButtonUnder(row) {
+    var sum = document.querySelector(SELECTORS.SUMMARY_WRAP) || document.querySelector(SELECTORS.SUMMARY_HEADING);
+    var head = document.querySelector(SELECTORS.ISSUE_HEADER);
+    if (!sum) { return null; }
+    var line = row;
+    while (line && line !== document.body && !line.contains(sum)) { line = line.parentElement; }
+    if (!line || line === document.body) { return null; }   // the title and the row share no box of the page
+    var inHead = !!(head && head.contains(line));
+    for (var box = line, n = 0; box.parentElement && box !== head && (inHead || n < 3); box = box.parentElement, n++) {
+        var cs = window.getComputedStyle(box.parentElement), d = cs.display;
+        if (d === 'block' || d === 'flow-root' || (/flex$/.test(d) && /^column/.test(cs.flexDirection))) { return box; }
+    }
+    return null;
+}
+// The holder put where it belongs, or left there: right after anchor.under, or the last thing in the row of icon buttons.
+function jitaPlaceHolder(holder, anchor) {
+    if (anchor.under) {
+        if (anchor.under.nextSibling !== holder) { anchor.under.parentNode.insertBefore(holder, anchor.under.nextSibling); }
+    } else if (holder.parentNode !== anchor.row) { anchor.row.appendChild(holder); }   // new, or moved from a box around the row
+    var cls = anchor.under ? 'jita-under' : '';
+    if (holder.className !== cls) { holder.className = cls; }
+}
+function jitaHolderAstray(holder, anchor) {
+    return anchor.under ? anchor.under.nextSibling !== holder : holder.parentNode !== anchor.row;
+}
+// A header button clicked with the mouse gives the focus up again: the page draws a ring around a focused button, and
+// it stayed there until the next click elsewhere. One pressed by keyboard (a click that counts no clicks) keeps the
+// focus, and the ring that says where the keyboard is.
+function jitaUnfocus(e) {
+    if (e && e.detail > 0 && e.currentTarget && e.currentTarget.blur) { e.currentTarget.blur(); }
 }
 
 // ---- JiTA's corner pills: the ISD credits badge, the Lead-duties chip, the "What's new" pill and the credits progress toast ----
@@ -1330,14 +1374,14 @@ function addButtons() {
     var innerSpanClass = $(TRIGGER_SEL).find('span').eq(0).attr('class');
     var anchor = jitaButtonAnchor();
     if (!anchor) { return; }
-    // The new page: one holder at the end of the title's row of icon buttons, each button put in at its front, so they
-    // stand in the order they had after the old trigger (Close, Convert to Defect, Assign to GM, Translate).
+    // The new page: one holder on a line of its own under the title (jitaPlaceHolder), each button put in at its front, so
+    // they stand in the order they had after the old trigger (Close, Convert to Defect, Assign to GM, Translate).
     var holder = null;
     if (anchor.row) {
         if (!jitaHbtnCssDone) { jitaHbtnCssDone = true; try { GM_addStyle(JITA_HBTN_CSS); } catch (eCss) { /* the buttons still work unstyled */ } }
         holder = document.getElementById('jita-hbtns');
         if (!holder) { holder = document.createElement('span'); holder.id = 'jita-hbtns'; }
-        if (holder.parentNode !== anchor.row) { anchor.row.appendChild(holder); }   // new, or moved from a box around the row
+        jitaPlaceHolder(holder, anchor);
     }
 
     // Build one command-bar button (styled to match the trigger) and insert it after the trigger, unless it's
@@ -1459,6 +1503,9 @@ function addButtons() {
     addActionButton('closeButton', 'Close');
     // When the Close button is clicked we change the status to Closed by simulating clicks on the relevant buttons. This is extremely janky right now because I cant figure out a better way to do this.
     $("#closeButton").off('click.jita').on('click.jita', jitaCloseClick);
+
+    // None of the four keeps the focus, and the ring the page draws around it, after a click with the mouse.
+    $('#translateButton, #GMButton, #convertToDefectButton, #closeButton').off('click.jitafocus').on('click.jitafocus', jitaUnfocus);
 };
 
 

@@ -26,6 +26,13 @@ const muts = [
     [H, 'the wrong parts are named', "var missed = ['title', 'description', 'steps to reproduce'].filter(function (n, i) { return tr[i] === null; });",
         "var missed = ['title', 'description', 'steps to reproduce'].filter(function (n, i) { return tr[i] !== null; });"],
     [H, 'a failing translation is not caught', "            .catch(function (e) { JiTA.log('[JiTA] translate failed:', e); });", '            .catch(function () {});'],
+    // ---- a clicked button gives the focus up (v3.72.2) ----
+    [H, 'a click never takes the focus off', 'if (e && e.detail > 0 && e.currentTarget && e.currentTarget.blur) { e.currentTarget.blur(); }', 'if (e && e.detail > 0 && e.currentTarget && e.currentTarget.blur) { /* kept */ }'],
+    [H, 'only a single click takes the focus off', 'if (e && e.detail > 0 && e.currentTarget', 'if (e && e.detail === 1 && e.currentTarget'],
+    [H, 'a press by keyboard takes the focus off too', 'if (e && e.detail > 0 && e.currentTarget', 'if (e && e.currentTarget'],
+    [H, 'a click with no event breaks', 'if (e && e.detail > 0 && e.currentTarget', 'if (e.detail > 0 && e.currentTarget'],
+    [H, 'a click that names no button breaks', 'e.detail > 0 && e.currentTarget && e.currentTarget.blur) {', 'e.detail > 0 && e.currentTarget.blur) {'],
+    [H, 'a thing that cannot give the focus up breaks', 'e.detail > 0 && e.currentTarget && e.currentTarget.blur) {', 'e.detail > 0 && e.currentTarget) {'],
     // ---- launcher, wiki pills, scrollbar ----
     [H, 'a held key is a double tap', ' || e.repeat || e.isComposing) { return; }', ') { return; }'],
     [H, 'an input method\'s keys are a double tap', ' || e.repeat || e.isComposing) { return; }', ' || e.repeat) { return; }'],

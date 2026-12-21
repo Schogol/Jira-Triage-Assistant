@@ -25,7 +25,12 @@ const muts = [
     [H, 'on the new page the buttons are put after a quick-add button that is not there', [['        if (holder) {   // its label in a span', '        if (false) {   // its label in a span']]],
     [H, "a new page's button has its label as bare text", [['            b.appendChild(s);\n            holder.insertBefore', '            b.textContent = label;\n            holder.insertBefore']]],
     [H, 'the buttons are added to a place that is not there yet', [['    if (!anchor) { return; }\n    // The new page: one holder', '    // The new page: one holder']]],
-    [H, 'the holder is put in front of the icon buttons', [['if (holder.parentNode !== anchor.row) { anchor.row.appendChild(holder); }', 'if (holder.parentNode !== anchor.row) { anchor.row.insertBefore(holder, anchor.row.firstChild); }']]]
+    [H, 'the holder is put in front of the icon buttons', [['if (holder.parentNode !== anchor.row) { anchor.row.appendChild(holder); }', 'if (holder.parentNode !== anchor.row) { anchor.row.insertBefore(holder, anchor.row.firstChild); }']]],
+    // ---- the buttons on a line of their own under the title (v3.72.2) ----
+    [H, 'at load the holder goes into the row though the title is drawn', [['return row && row !== document.body ? { row: row, under: jitaButtonUnder(row) } : null;', 'return row && row !== document.body ? { row: row, under: null } : null;']]],
+    [H, "the holder is put before the box of the title's line", [['anchor.under.parentNode.insertBefore(holder, anchor.under.nextSibling);', 'anchor.under.parentNode.insertBefore(holder, anchor.under);']]],
+    [H, 'the holder under the title has the look of the one in the row', [["var cls = anchor.under ? 'jita-under' : '';", "var cls = '';"]]],
+    [H, 'the holder in the row has the look of the one under the title', [["var cls = anchor.under ? 'jita-under' : '';", "var cls = 'jita-under';"]]]
 ];
 let allRed = true;
 muts.forEach(([h, name, pairs]) => {

@@ -44,6 +44,7 @@ function El(tag) {
     const el = { tagName: String(tag).toUpperCase(), id: '', children: [], parentElement: null };
     Object.defineProperty(el, 'parentNode', { get: () => el.parentElement });
     Object.defineProperty(el, 'firstChild', { get: () => el.children[0] || null });
+    Object.defineProperty(el, 'nextSibling', { get: () => { const p = el.parentElement; return (p && p.children[p.children.indexOf(el) + 1]) || null; } });
     el.appendChild = (c) => { el.children.push(c); c.parentElement = el; return c; };
     el.insertBefore = (c, ref) => { const i = ref ? el.children.indexOf(ref) : -1; el.children.splice(i < 0 ? el.children.length : i, 0, c); c.parentElement = el; return c; };
     el.removeChild = (c) => { el.children = el.children.filter((k) => k !== c); c.parentElement = null; return c; };
@@ -61,8 +62,22 @@ const newPage = () => {
     return { row: row, querySelector: (sel) => (/content-panel-quick-action/.test(sel) ? first : /work-item-agents-button/.test(sel) ? last : null),
         getElementById: (id) => row.children.filter((c) => c.id === id)[0] || null, createElement: El };
 };
+// ...and with the title drawn as well: the title's box and that row share one line, the line stands in a box of its
+// own, and that box in a block which stacks what it holds (the fake page's other boxes set theirs side by side).
+const titledPage = () => {
+    const p = newPage(), line = p.row.parentElement, sum = El('div'), lineBox = El('div'), block = El('div'), find = p.querySelector;
+    line.insertBefore(sum, p.row);
+    lineBox.appendChild(line);
+    block.appendChild(lineBox);
+    block.css = { display: 'flex', flexDirection: 'column' };
+    p.querySelector = (sel) => (/summary-field-wrapper/.test(sel) ? sum : find(sel));
+    p.getElementById = (id) => block.children.concat(p.row.children).filter((c) => c.id === id)[0] || null;
+    p.block = block; p.lineBox = lineBox;
+    return p;
+};
+const STYLES = { getComputedStyle: (el) => el.css || { display: 'flex', flexDirection: 'row' } };
 const store = {};
-const boot = (document) => {
+const boot = (document, win) => {
 seen = { errors: [], added: [], disabled: [], css: [] };
 const ctx = {
     $, document, location: { hostname: 'fenriscreations.atlassian.net', pathname: '/browse/EBR-70152' },
@@ -72,6 +87,7 @@ const ctx = {
     setInterval: () => 1, clearInterval: () => {},
     console: { log: () => {}, warn: () => {}, error: function () { seen.errors.push([].slice.call(arguments).map(String).join(' ')); } }
 };
+if (win) { ctx.window = win; }
 let stopped = null;
 // The whole file, so every function declared further down is hoisted as in the browser; the throw stops it there.
 try { vm.runInNewContext(src.slice(0, at + CALL.length) + 'throw "' + STOP + '";\n' + src.slice(at + CALL.length), ctx, { filename: 'JiTA.user.js' }); }
@@ -85,13 +101,14 @@ ok('the four buttons are added on the spot', seen.added.length === 4, seen.added
 ok('...and Convert to Defect is set from the busy map: enabled, as nothing converts yet', seen.disabled.length === 1 && seen.disabled[0] === false, JSON.stringify(seen.disabled));
 
 // ---- the same start-up on the issue page as Jira draws it since December 2026 ----
-// The buttons go into a holder of their own at the end of the title's row of icon buttons, styled by a rule that has to
-// be declared by then as the busy map has: read while still undefined, the style added was the text "undefined".
+// The buttons go into a holder of their own, styled by a rule that has to be declared by then as the busy map has: read
+// while still undefined, the style added was the text "undefined". With no title drawn yet the holder is the last thing
+// in the title's row of icon buttons.
 const page = newPage();
 stopped = boot(page);
 const holder = page.row.children[page.row.children.length - 1];
 ok('on the new issue page the start-up gets past the first issue check as well', stopped === STOP && seen.errors.length === 0, String(stopped && (stopped.stack || stopped)) + ' ' + seen.errors.join(' | '));
-ok('...the four buttons in a holder at the end of the title\'s row, none put after a quick-add button that is not there',
+ok('...the four buttons in a holder at the end of the title\'s row (no title is drawn yet), none put after a quick-add button that is not there',
     holder.id === 'jita-hbtns' && page.row.children.length === 4 && seen.added.length === 0 &&
     holder.children.map((b) => b.id).join() === 'closeButton,convertToDefectButton,GMButton,translateButton', holder.id + ': ' + holder.children.map((b) => b.id).join() + ' / ' + seen.added.length + ' after');
 ok('...each a button of the holder\'s make, its label in a span', holder.children.every((b) => b.tagName === 'BUTTON' && b.className === 'jita-hbtn' && b.children.length === 1 && b.children[0].tagName === 'SPAN') &&
@@ -99,6 +116,19 @@ ok('...each a button of the holder\'s make, its label in a span', holder.childre
 const hcss = seen.css.filter((c) => /jita-hbtn|^undefined$/.test(String(c)));   // the start-up adds other styles too (the scrollbar's)
 ok('...and their style is there to add: declared above the first issue check', hcss.length === 1 && /\.jita-hbtn \{/.test(hcss[0]) && /#jita-hbtns \{/.test(hcss[0]), JSON.stringify(seen.css.map((c) => String(c).slice(0, 60))));
 ok('...Convert to Defect set from the busy map there too', seen.disabled.length === 1 && seen.disabled[0] === false, JSON.stringify(seen.disabled));
+
+// ---- ...and with the title drawn at load: the holder on a line of its own under the title's line (v3.72.2) ----
+// Finding that place reads the styles of the boxes around the line, at load as later, and nothing declared further down.
+const tp = titledPage();
+stopped = boot(tp, STYLES);
+const under = tp.block.children[1] || {};
+ok('with the title drawn at load too, the start-up gets past the first issue check', stopped === STOP && seen.errors.length === 0, String(stopped && (stopped.stack || stopped)) + ' ' + seen.errors.join(' | '));
+ok('...the holder right after the box of the title\'s line, in its look there, the row left to its three icon buttons',
+    tp.block.children.length === 2 && tp.block.children[0] === tp.lineBox && under.id === 'jita-hbtns' && under.className === 'jita-under' && tp.row.children.length === 3,
+    tp.block.children.map((c) => c.id || c.tagName).join() + ' / ' + under.className + ' / ' + tp.row.children.length + ' in the row');
+ok('...the four buttons in it, in their order', (under.children || []).map((b) => b.id).join() === 'closeButton,convertToDefectButton,GMButton,translateButton' && seen.added.length === 0,
+    (under.children || []).map((b) => b.id).join() + ' / ' + seen.added.length + ' after');
+ok('...and the page with no title drawn gets no look of the line under it', holder.className === '', String(holder.className));
 
 // ---- ...and on an issue page whose title row is not drawn yet: nothing to add them to, and nothing breaks ----
 stopped = boot({ querySelector: () => null, getElementById: () => null, createElement: El });

@@ -1,13 +1,17 @@
 // issuepage-fixture.js - two made-up issue pages for layout-check.js: NEW, the page as Jira draws it since December 2026
 // (its "work item" layout), and OLD, the page as it was. Each has the elements JiTA looks for, nested as on the real
 // page (written down from saved pages), with Jira's own class names left out and every text made up. The style block gives
-// the boxes a layout near the real one: two columns, the title's icon buttons in a row.
+// the boxes a layout near the real one: two columns, and the new page's header a column of boxes in which the title and
+// its icon buttons share one line (.head-col stacks what it holds, .head-row sets it side by side).
 'use strict';
 
 const CSS = '<style>' +
     '[data-testid="work-item-layout.columns"], .old-columns { display: flex; align-items: flex-start; width: 1300px; }' +
     '[data-testid="work-item-layout.content-section"], .old-main { flex: 1 1 auto; min-width: 0; padding: 0 24px; }' +
     '[data-testid="work-item-layout.sidebar-section"], .old-side { flex: 0 0 420px; padding: 0 16px; }' +
+    '.head-col { display: flex; flex-direction: column; } .head-row { display: flex; flex-direction: row; flex: 1 1 auto; min-width: 0; }' +
+    '.title-line { align-items: flex-start; gap: 8px; } .title-line > :last-child { flex: none; }' +
+    '[data-testid="work-item-layout.layout-header.summary-field-wrapper"] { flex: 1 1 auto; min-width: 0; } h1 { margin: 0; font-size: 24px; line-height: 28px; }' +
     '.icon-row, .old-toolbar { display: flex; align-items: center; gap: 4px; }' +
     '.icon-row button[data-testid], .old-toolbar button { height: 32px; min-width: 32px; }' +   // Jira's own buttons, not the ones JiTA adds to the new row
     '[data-testid="work-item-layout.layout-sidebar.sticky-status-container"] { position: sticky; top: 0; padding: 8px 0; }' +
@@ -73,15 +77,19 @@ const APPS_MENU = '<div data-testid="work-item-activity-feed.ui.buttons.apps-dro
     '<span data-item-title="true" data-testid="' + APP_VIEW + '--primitive--title"><span>Zendesk Support</span></span></div></span></button></div></div></div></div></div>';
 
 const NEW = CSS + '<div id="jira-page-layout-main" data-testid="page-layout.main" role="main"><div><div data-testid="work-item-layout.columns">' +
-    '<div data-testid="work-item-layout.content-section"><div id="jira-issue-header">' +
-        '<div data-component-selector="breadcrumbs-wrapper"><div role="list"><div role="listitem">' + crumb('EBR-1001') + '</div></div></div>' +
-        '<div><div data-testid="work-item-layout.layout-header.summary-field-wrapper"><h1 data-testid="work.item.summary.heading">A made-up report about a drone bay</h1></div>' +
-        '<div><div><div class="icon-row">' +
-            '<div role="presentation"><button type="button" aria-label="View app actions" data-testid="work-item-layout.layout-header.content-panel-quick-action--trigger"><span></span></button></div>' +
-            '<div><button type="button" aria-label="Add to work item" data-testid="work-item-quick-add.dropdown--trigger"><span></span></button></div>' +
-            '<button type="button" aria-label="Agents" data-testid="work-item-agents-button.button"><span></span></button>' +
-        '</div></div></div></div>' +
-    '</div>' +
+    // The header: one column of the breadcrumbs and the title's block. That block is a column too, of one row, of one line;
+    // in the line stand the title's box and, three boxes down, the row of icon buttons.
+    '<div data-testid="work-item-layout.content-section"><div id="jira-issue-header"><div class="head-col">' +
+        '<div class="head-row"><div data-component-selector="breadcrumbs-wrapper"><div role="list"><div role="listitem">' + crumb('EBR-1001') + '</div></div></div></div>' +
+        '<div class="head-col title-block"><div class="head-row"><div class="head-row title-line">' +
+            '<div data-testid="work-item-layout.layout-header.summary-field-wrapper"><div><h1 data-testid="work.item.summary.heading">A made-up report about a drone bay</h1></div></div>' +
+            '<div><div class="head-row"><div class="head-row icon-row">' +
+                '<div role="presentation"><button type="button" aria-label="View app actions" data-testid="work-item-layout.layout-header.content-panel-quick-action--trigger"><span></span></button></div>' +
+                '<div class="head-row"><button type="button" aria-label="Add to work item" data-testid="work-item-quick-add.dropdown--trigger"><span></span></button></div>' +
+                '<button type="button" aria-label="Agents" data-testid="work-item-agents-button.button"><span></span></button>' +
+            '</div></div></div>' +
+        '</div></div></div>' +
+    '</div></div>' +
     '<div data-testid="work-item.description-field-section"><div>' +
         '<div data-testid="work-item-layout.description-field-section.section-heading-title"><span role="heading" aria-level="2" data-testid="issue.views.common.collapsible-section.DESCRIPTION.title">Key details</span></div>' +
         box([field('rich-text.description', 'unpinned', 'Description', rich('The drone bay shows no drones after a jump.')),
