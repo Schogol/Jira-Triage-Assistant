@@ -32,7 +32,7 @@ const near = (a, b, by) => typeof a === 'number' && Math.abs(a - b) <= by;
     ok('...of the length they were learned with', near(norm, 34.18363, 0.00002), norm.toFixed(6));
     ok('...and the sum', near(sum, -0.278, 0.00002), sum.toFixed(6));
     eq('the offset', G.B, -3.2129);
-    eq('the cut: what the judged sample was drawn at', G.CUT, 0.5);
+    eq('the cut: where Schogol placed it after the second sample (v3.72.4; 0.5 before)', G.CUT, 0.3);
     eq('eight kinds of asking, each a name and a pattern', G.FAMILIES.map((f) => [typeof f[0], f[1] instanceof RegExp, f.length]), Array(8).fill(['string', true, 2]));
     eq('...no name twice', G.FAMILIES.map((f) => f[0]).filter((n, i, all) => all.indexOf(n) !== i), []);
     ok('...and none says nothing', G.FAMILIES.every((f) => f[0].trim() === f[0] && f[0].length > 3));
@@ -124,10 +124,12 @@ const near = (a, b, by) => typeof a === 'number' && Math.abs(a - b) <= by;
     w = worker(Object.assign({}, CFG, { GM: Object.assign({}, CFG.GM, { CUT: 3 }) }), caches);
     eq('the cut is the one it was given', Object.keys((await w.marks({ keys: ['EBR-1', 'EBR-2', 'EBR-6'] })).results), ['EBR-6']);
     {
-        // The real weights, and a vector that scores above the cut by them: probe 3 does (0.32) only under a lower cut.
-        const real = { MODEL_VERSION: G.MODEL, GM: Object.assign({}, FW, { CUT: 0.3 }) };
+        // The real weights and the real cut: probe 3 scores 0.32 by them, just above the cut, and probe 1 far below it.
+        const real = { MODEL_VERSION: G.MODEL, GM: FW };
         const v = worker(real, { ebr: [rec('EBR-7', new Float32Array(probe(2)), 'ebr-7 my quest is bugged'), rec('EBR-8', new Float32Array(probe(0)), 'ebr-8 my quest is bugged')], defects: [] });
-        eq('with the real weights: the report that scores above the cut, and what its wording asks for', (await v.marks({ keys: ['EBR-7', 'EBR-8'] })).results, { 'EBR-7': 'a mission' });
+        eq('with the real weights and cut: the report that scores above the cut, and what its wording asks for', (await v.marks({ keys: ['EBR-7', 'EBR-8'] })).results, { 'EBR-7': 'a mission' });
+        const was = worker({ MODEL_VERSION: G.MODEL, GM: Object.assign({}, FW, { CUT: 0.5 }) }, { ebr: [rec('EBR-7', new Float32Array(probe(2)), 'ebr-7 my quest is bugged')], defects: [] });
+        eq('...which the cut of before (0.5) left without a tag', (await was.marks({ keys: ['EBR-7'] })).results, {});
     }
     const onmsg = body.slice(body.indexOf('    self.onmessage = async function (e) {'));
     ok('the worker answers the request by its name', /else if \(type === 'gmMarks'\) \{ result = await gmMarks\(payload\); \}/.test(onmsg));
