@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name        Jira Triage Assistant
-// @version     3.72.3
+// @version     3.72.4
 // @author      ISD BH Schogol, ISD Tulwar
 // @description Adds a Translate, Assign to GM, Convert to Defect and Close button to Jira, parses Log Files submitted from the EVE client, suggests similar existing defects on bug reports, and (on a defect) lists the open bug reports that best match it, brings back Jira's detail view (the issue list beside the open issue), and reads + translates text you select in screenshot attachments (in-browser OCR)
 // @updateURL   https://github.com/Schogol/Jira-Triage-Assistant/raw/main/JiTA.user.js
@@ -11,8 +11,8 @@
 // @match       https://fenriscreations.atlassian.net/wiki*
 // @match       https://*.cdn.prod.atlassian-dev.net/*
 // @require     https://ajax.googleapis.com/ajax/libs/jquery/3.7.1/jquery.min.js#sha256=/JqT3SQfawRcv/BIHPThkBvs0OEvtFFmqPF/lYI/Cxo=
-// @resource    changelog https://raw.githubusercontent.com/Schogol/Jira-Triage-Assistant/main/CHANGELOG.md?v=3.72.3
-// @resource    settingswindow https://raw.githubusercontent.com/Schogol/Jira-Triage-Assistant/main/settings-window.json?v=3.72.3
+// @resource    changelog https://raw.githubusercontent.com/Schogol/Jira-Triage-Assistant/main/CHANGELOG.md?v=3.72.4
+// @resource    settingswindow https://raw.githubusercontent.com/Schogol/Jira-Triage-Assistant/main/settings-window.json?v=3.72.4
 // @resource    eveplaces https://raw.githubusercontent.com/Schogol/Jira-Triage-Assistant/main/eve-places.json?v=2026-12-06
 // @resource    evetypes https://raw.githubusercontent.com/Schogol/Jira-Triage-Assistant/main/eve-types.json?v=2026-12-06
 // @resource    evemessages https://raw.githubusercontent.com/Schogol/Jira-Triage-Assistant/main/eve-messages.json?v=2026-12-06
@@ -20356,16 +20356,19 @@ JiTA.votes = {
 /* ---- GM tag: which open bug reports read like GM tickets -------------------------------------------------------
  * A score from the vector JiTA keeps of every open report anyway: the vector times W, plus B. A report at or above
  * CUT gets the GM tag in the detail view's list (JiTA.dv._gmAsk asks, the ranking worker's gmMarks does the sums; no
- * model runs for it). The weights were learned from the bug reports that were handed to the GMs in the past, and CUT
- * was set from a sample Schogol judged by hand on 2026-12-19: of 98 reports at or above it, 94 read like GM tickets.
- * Only the clear cases: most reports that end with the GMs score lower and get no tag.
+ * model runs for it). The weights were learned from the bug reports that were handed to the GMs in the past. CUT was
+ * 0.5 at first, from a sample Schogol judged by hand on 2026-12-19: of 98 reports at or above 0.5, 94 read like GM
+ * tickets. Since v3.72.4 it is 0.3, Schogol's decision of 2026-12-25: a plain GM ticket (a career agent to reset)
+ * scored 0.33 and had no tag. Of 17 reports judged between 0.3 and 0.5, 13 read like GM tickets, so down there the tag
+ * is wrong more often than above. Still the clearer cases only: most reports that end with the GMs score lower and
+ * get no tag.
  * The weights belong to one embedding model (MODEL). Under another JiTA.MODEL_VERSION nothing is tagged until they are
  * learned again: a vector of another model means nothing to them.
  * FAMILIES: what such a report asks for, by its wording - the first that matches, for the tag's hover text only. They
  * decide no tag. */
 JiTA.gmtag = {
     MODEL: 'gte-small-v6-tx',
-    CUT: 0.5,
+    CUT: 0.3,
     B: -3.2129,
     W: [
         -1.6137, 0.1304, 1.5998, -1.1559, -1.8264, 0.0563, 4.6159, 1.902, -0.3096, 1.6531, 2.421, -2.7069, -0.1595, 0.059, 0.9263, -0.585,

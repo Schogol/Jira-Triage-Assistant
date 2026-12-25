@@ -59,9 +59,10 @@ famMuts.push(['a kind is left out', famLines[2] + '\n', '']);
 
 const muts = [
     // the constant
-    ['the weights are said to be another model\'s', "    MODEL: 'gte-small-v6-tx',\n    CUT: 0.5,", "    MODEL: 'gte-small-v5',\n    CUT: 0.5,"],
-    ['the cut is lower', "    CUT: 0.5,\n    B: -3.2129,", "    CUT: 0.4,\n    B: -3.2129,"],
-    ['the cut is higher', "    CUT: 0.5,\n    B: -3.2129,", "    CUT: 0.6,\n    B: -3.2129,"],
+    ['the weights are said to be another model\'s', "    MODEL: 'gte-small-v6-tx',\n    CUT: 0.3,", "    MODEL: 'gte-small-v5',\n    CUT: 0.3,"],
+    ['the cut is lower', "    CUT: 0.3,\n    B: -3.2129,", "    CUT: 0.2,\n    B: -3.2129,"],
+    ['the cut is higher', "    CUT: 0.3,\n    B: -3.2129,", "    CUT: 0.4,\n    B: -3.2129,"],
+    ['the cut is back where it was before v3.72.4', "    CUT: 0.3,\n    B: -3.2129,", "    CUT: 0.5,\n    B: -3.2129,"],
     ['the offset is off by a hundredth', "    B: -3.2129,\n    W: [", "    B: -3.2029,\n    W: ["],
     ['the offset has the other sign', "    B: -3.2129,\n    W: [", "    B: 3.2129,\n    W: ["],
     ['a weight is off by a thousandth', TAIL, "-0.1797, -3.025, -1.0048"],
@@ -116,7 +117,7 @@ const muts = [
     ['the reports below the cut are named', NAMED, NAMED.replace("s >= G.CUT", "s < G.CUT")],
     ['every report with a score is named', NAMED, NAMED.replace("s !== null && s >= G.CUT", "s !== null")],
     ['a vector with no score is named under a low cut', NAMED, NAMED.replace("s !== null && ", '')],
-    ['the cut is a fixed number', NAMED, NAMED.replace("s >= G.CUT", "s >= 0.5")],
+    ['the cut is a fixed number', NAMED, NAMED.replace("s >= G.CUT", "s >= 0.3")],
     ['the worker gives no reason', NAMED, NAMED.replace("SH.gmReason(e.hay, G)", "''")],
     ['the reason is read from the title alone', NAMED, NAMED.replace("SH.gmReason(e.hay, G)", "SH.gmReason(e.summary, G)")],
     ['the worker scores with other weights than it was given', "var s = SH.gmScore(e.vec, G);", "var s = SH.gmScore(e.vec, { B: 0, W: e.vec });"],

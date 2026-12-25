@@ -14,6 +14,12 @@ with JiTA.changelog.parse; tests/changelog-check.js fails the build on any line 
 node tests/release.js patch --fix "..." (or minor --feature "...") does the first three: see tests/README.md.
 -->
 
+## 3.72.4 (2026-12-25)
+
+### Fixed issues
+
+- Detail view: the GM tag marks more bug reports that read like GM tickets, less clear ones too (a career agent to reset, for example). On those it is wrong more often than before, so read the report before you hand it over.
+
 ## 3.72.3 (2026-12-20)
 
 ### Fixed issues
